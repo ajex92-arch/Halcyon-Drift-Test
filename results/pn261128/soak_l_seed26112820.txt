@@ -1,0 +1,255 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+preset: pick = minion_cap:on,lance_role:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote
+difficulty: none (no human seat), both teams earn x1.00
+features: surrender, ms, minion_cap, lance_role, bomber_role, redeploy, gear_mk2, node_persist, admiral_sinks
+match: role=spectator variants={ "retreat": "systems_failure", "escort_wing": "extra", "siege_fix": "off", "breach": "off", "ms_cap": "off", "attrition": "off", "surrender": "vote", "breach_extra": "off", "ms_soft": "off", "waves_late": "off", "lanespawn": "off", "eff": "off", "ms": "nosmall", "minion_cap": "on", "escort_pd": "off", "lance_role": "on", "routing_payoff": "off", "jungle_big": "off", "zoom_max": "off", "bomber_role": "both", "slipstream": "off", "redeploy": "on", "recall": "off", "respawn": "off", "respawn_site": "off", "bay_shop": "off", "respawn_curve": "off", "bayA": "off", "econ": "off", "bounties": "off", "gear_mk2": "on", "buyback": "off", "doctrine": "off", "catchup": "off", "pilot_mining": "off", "ms_spend_weak": "off", "morale": "off", "group_late": "off", "salvage_core": "off", "jungle_scale": "off", "node_persist": "on", "epic": "off", "beacons": "off", "camp4": "off", "feats": "off", "assets": "off", "orders": "off", "fortify": "off", "admiral_smart": "off", "ms_move": "off", "home_vision": "off", "mutiny": "off", "admiral_sinks": "fleet", "fleet_cap": "30", "ai_calib": "off", "ail_c4_flak": "off" } rocks=3749 nodes=26 camps=14 route_nodes=611
+build: unknown
+YARD t=1500 team=0 saves for a Destroyer (2200): the treasury 5551
+YARD t=1500 team=0 buys a Destroyer (2200): the treasury 5551 and the income 0 a second pay it within 20 seconds
+YARD t=1500 team=0 buys Fighter x3 (450): the fleet is 1 of 57 wanted by 25:00, the treasury 5551, 5801 to spare, the income 0 a second
+YARD t=1500 team=1 saves for a Destroyer (2200): the treasury 4203
+YARD t=1500 team=1 buys a Destroyer (2200): the treasury 4203 and the income 0 a second pay it within 20 seconds
+YARD t=1500 team=1 buys Fighter x3 (450): the fleet is 1 of 57 wanted by 25:00, the treasury 4203, 4453 to spare, the income 0 a second
+YARD t=1501 team=0 buys Fighter x3 (450): the fleet is 4 of 57 wanted by 25:01, the treasury 2704, 2504 to spare, the income 0 a second
+YARD t=1521 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1521 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1522 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1539 team=1 holds Mining drone (200): the treasury 19 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1540 team=1 holds Mining drone (200): the treasury 22 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1541 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1541 team=0 holds Fighter x3 (450): the treasury 199 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1541 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1541 team=1 holds Mining drone (200): the treasury 25 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1542 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1542 team=0 holds Fighter x3 (450): the treasury 202 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1549 team=0 holds Mining drone (200): the treasury 23 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1567 team=0 goes on with Fighter x3 (450): the treasury 57 pays it now or nothing else waits
+YARD t=1567 team=0 goes on with Fighter x3 (450): the treasury 57 pays it now or nothing else waits
+YARD t=1567 team=0 goes on with Mining drone (200): the treasury 57 pays it now or nothing else waits
+YARD t=1568 team=0 holds Fighter x3 (450): the treasury 60 and the income 6 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1569 team=0 holds Fighter x3 (450): the treasury 63 and the income 6 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1571 team=1 goes on with Mining drone (200): the treasury 295 pays it now or nothing else waits
+YARD t=1571 team=1 goes on with Mining drone (200): the treasury 295 pays it now or nothing else waits
+YARD t=1571 team=1 goes on with Mining drone (200): the treasury 295 pays it now or nothing else waits
+YARD t=1571 team=1 holds Fighter x3 (450): the treasury 295 and the income 6 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1573 team=0 goes on with Fighter x3 (450): the treasury 55 pays it now or nothing else waits
+YARD t=1573 team=0 goes on with Fighter x3 (450): the treasury 55 pays it now or nothing else waits
+YARD t=1576 team=0 saves for a Destroyer (2200): the treasury 349
+YARD t=1576 team=1 saves for a Destroyer (2200): the treasury 395
+YARD t=1595 team=1 goes on with Fighter x3 (450): the treasury 230 pays it now or nothing else waits
+YARD t=1603 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1607 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1630 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1633 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=1598.5 team=0 reason=pilots_down dur=44.0 result=docked hull=battlecruiser resupplies=0
+YARD t=1644 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1653 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1656 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1664 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1670 team=1 buys a Destroyer (2200): the treasury 1194 and the income 50 a second pay it within 20 seconds
+YARD t=1673 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1676 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1684 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1693 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1696 team=1 buys Fighter x3 (450): the fleet is 17 of 57 wanted by 28:16, the treasury 221, 221 to spare, the income 58 a second
+YARD t=1704 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1707 team=1 buys Ion Frigate x1 (1250): the fleet is 20 of 57 wanted by 28:27, the treasury 362, 362 to spare, the income 71 a second
+YARD t=1713 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1718 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1727 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1727 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1733 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1743 team=1 buys Lance Fighter x3 (900): the fleet is 27 of 57 wanted by 29:03, the treasury 535, 610 to spare, the income 64 a second
+YARD t=1747 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1753 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1755 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1757 team=0 gives up saving for a Destroyer after 180 seconds: the money goes to the fleet
+YARD t=1757 team=0 buys Ion Frigate x1 (1250): the fleet is 43 of 57 wanted by 29:17, the treasury 831, 831 to spare, the income 58 a second
+FIELD_TRIP t=1684.5 team=0 reason=pilots_down dur=76.0 result=docked hull=battlecruiser resupplies=0
+YARD t=1764 team=0 buys Lance Fighter x3 (900): the fleet is 42 of 57 wanted by 29:24, the treasury 1353, 1353 to spare, the income 64 a second
+YARD t=1767 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1770 team=1 saves for a Destroyer (2200): the treasury 1642
+YARD t=1773 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1775 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1786 team=1 buys a Destroyer (2200): the treasury 1602 and the income 72 a second pay it within 20 seconds
+YARD t=1787 team=1 buys Logistics Corvette x1 (500): the fleet is 37 of 57 wanted by 29:47, the treasury 2001, 2001 to spare, the income 75 a second
+YARD t=1795 team=0 buys Logistics Corvette x1 (500): the fleet is 38 of 57 wanted by 29:55, the treasury 358, 358 to spare, the income 55 a second
+YARD t=1802 team=1 buys Fighter x3 (450): the fleet is 37 of 57 wanted by 30:02, the treasury 383, 383 to spare, the income 72 a second
+YARD t=1803 team=0 buys Fighter x3 (450): the fleet is 39 of 57 wanted by 30:03, the treasury 512, 512 to spare, the income 65 a second
+YARD t=1804 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1813 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1823 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=1645.0 team=1 reason=defend dur=183.0 result=destroyed hull=battlecruiser resupplies=0
+YARD t=1833 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1840 team=0 buys Flak Frigate x1 (1100): the fleet is 45 of 57 wanted by 30:40, the treasury 1182, 1182 to spare, the income 61 a second
+YARD t=1842 team=1 buys Flak Frigate x1 (1100): the fleet is 42 of 57 wanted by 30:42, the treasury 598, 598 to spare, the income 64 a second
+YARD t=1843 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1848 team=0 buys Fighter x3 (450): the fleet is 46 of 57 wanted by 30:48, the treasury 1152, 1152 to spare, the income 68 a second
+YARD t=1850 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1853 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1863 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1863 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1867 team=1 saves for a Destroyer (2200): the treasury 1047
+YARD t=1873 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1883 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1894 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1897 team=1 buys a Destroyer (2200): the treasury 2275 and the income 75 a second pay it within 20 seconds
+FIELD_TRIP t=1862.0 team=1 reason=defend dur=38.0 result=destroyed hull=destroyer resupplies=0
+YARD t=1903 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1910 team=1 buys Fighter x3 (450): the fleet is 45 of 57 wanted by 31:50, the treasury 46, 46 to spare, the income 69 a second
+YARD t=1915 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1924 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1930 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1935 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1938 team=0 saves for a Destroyer (2200): the treasury 10
+YARD t=1944 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=1934.0 team=1 reason=defend dur=15.0 result=destroyed hull=flak resupplies=0
+YARD t=1950 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1955 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1964 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1970 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1973 team=1 saves for a Destroyer (2200): the treasury 1443
+YARD t=1978 team=0 buys a Destroyer (2200): the treasury 1225 and the income 55 a second pay it within 20 seconds
+YARD t=1984 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=1990 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=1985.0 team=1 reason=defend dur=10.0 result=destroyed hull=fighter resupplies=0
+YARD t=2002 team=1 buys a Destroyer (2200): the treasury 2038 and the income 65 a second pay it within 20 seconds
+YARD t=2004 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2010 team=0 buys Bomber x3 (1050): the fleet is 56 of 57 wanted by 33:30, the treasury 216, 216 to spare, the income 61 a second
+YARD t=2010 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2024 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2030 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2031.0 team=1 reason=defend dur=9.0 result=destroyed hull=fighter resupplies=0
+YARD t=2046 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2047 team=0 buys Ion Frigate x1 (1250): the fleet is 55 of 57 wanted by 34:07, the treasury 678, 678 to spare, the income 55 a second
+FIELD_TRIP t=1969.5 team=0 reason=pilots_down dur=79.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2053 team=0 buys Support Corvette x1 (550): the fleet is 54 of 57 wanted by 34:13, the treasury 58, 58 to spare, the income 58 a second
+YARD t=2061 team=0 buys Fighter x3 (450): the fleet is 55 of 57 wanted by 34:21, the treasury 298, 298 to spare, the income 62 a second
+YARD t=2064 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2066 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2080 team=0 buys Fighter x3 (450): the fleet is 56 of 57 wanted by 34:40, the treasury 993, 993 to spare, the income 51 a second
+FIELD_TRIP t=2076.0 team=1 reason=defend dur=6.0 result=destroyed hull=fighter resupplies=0
+FIELD_TRIP t=2063.5 team=0 reason=pilots_down dur=21.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2084 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2085 team=0 saves for a Destroyer (2200): the treasury 1224
+YARD t=2086 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2098 team=1 saves for a Destroyer (2200): the treasury 2272
+YARD t=2098 team=1 buys a Destroyer (2200): the treasury 2272 and the income 76 a second pay it within 20 seconds
+YARD t=2105 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2107 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2112 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2125 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2119.0 team=1 reason=defend dur=11.0 result=destroyed hull=fighter resupplies=0
+YARD t=2130 team=0 buys a Destroyer (2200): the treasury 1266 and the income 54 a second pay it within 20 seconds
+YARD t=2134 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2145 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2154 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2165 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2099.5 team=0 reason=pilots_down dur=69.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2174 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2174 team=1 saves for a Destroyer (2200): the treasury 1458
+YARD t=2180 team=1 buys a Destroyer (2200): the treasury 1836 and the income 75 a second pay it within 20 seconds
+FIELD_TRIP t=2168.0 team=1 reason=defend dur=14.0 result=destroyed hull=fighter resupplies=0
+YARD t=2185 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2194 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2208 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2214 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2223 team=0 buys Flak Frigate x1 (1100): the fleet is 56 of 57 wanted by 37:03, the treasury 2366, 2366 to spare, the income 57 a second
+YARD t=2226 team=0 saves for a Destroyer (2200): the treasury 1275
+YARD t=2226 team=0 buys a Destroyer (2200): the treasury 1275 and the income 53 a second pay it within 20 seconds
+YARD t=2228 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2221.0 team=1 reason=defend dur=11.0 result=destroyed hull=fighter resupplies=0
+YARD t=2234 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2248 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2254 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2256 team=1 saves for a Destroyer (2200): the treasury 1638
+YARD t=2259 team=1 buys a Destroyer (2200): the treasury 1863 and the income 69 a second pay it within 20 seconds
+YARD t=2261 team=0 buys Lance Fighter x3 (900): the fleet is 48 of 57 wanted by 37:41, the treasury 114, 114 to spare, the income 61 a second
+YARD t=2268 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2269 team=0 buys Logistics Corvette x1 (500): the fleet is 49 of 57 wanted by 37:49, the treasury 534, 534 to spare, the income 68 a second
+YARD t=2274 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2271.0 team=1 reason=defend dur=9.0 result=destroyed hull=fighter resupplies=0
+YARD t=2284 team=0 buys Fighter x3 (450): the fleet is 46 of 57 wanted by 38:04, the treasury 291, 291 to spare, the income 52 a second
+YARD t=2288 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2294 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2218.5 team=0 reason=pilots_down dur=89.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2308 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2315 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2323 team=0 buys Ion Frigate x1 (1250): the fleet is 44 of 57 wanted by 38:43, the treasury 535, 535 to spare, the income 54 a second
+YARD t=2324 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2320.0 team=1 reason=defend dur=7.0 result=destroyed hull=fighter resupplies=0
+YARD t=2328 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2335 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2336 team=0 saves for a Destroyer (2200): the treasury 952
+YARD t=2348 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2351 team=1 saves for a Destroyer (2200): the treasury 2087
+YARD t=2351 team=1 buys a Destroyer (2200): the treasury 2087 and the income 73 a second pay it within 20 seconds
+YARD t=2355 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2368 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2375 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2368.0 team=1 reason=defend dur=7.0 result=destroyed hull=fighter resupplies=0
+YARD t=2380 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2389 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2399 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2408 team=0 buys a Destroyer (2200): the treasury 1410 and the income 61 a second pay it within 20 seconds
+YARD t=2409 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2411 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2419 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2423 team=0 buys Fighter x3 (450): the fleet is 50 of 57 wanted by 40:23, the treasury 44, 44 to spare, the income 59 a second
+FIELD_TRIP t=2417.0 team=1 reason=defend dur=7.0 result=destroyed hull=fighter resupplies=0
+YARD t=2429 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2436 team=1 saves for a Destroyer (2200): the treasury 1696
+YARD t=2436 team=1 buys a Destroyer (2200): the treasury 1696 and the income 71 a second pay it within 20 seconds
+YARD t=2439 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2449 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2457 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2459 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2462 team=0 buys Bomber x3 (1050): the fleet is 55 of 57 wanted by 41:02, the treasury 267, 267 to spare, the income 59 a second
+YARD t=2469 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2474 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2475 team=0 holds Bomber x3 (1050): the treasury 54 and the income 49 a second do not pay it within 20 seconds, so the next item may start
+FIELD_TRIP t=2466.0 team=1 reason=defend dur=13.0 result=destroyed hull=fighter resupplies=0
+YARD t=2486 team=0 goes on with Bomber x3 (1050): the treasury 69 pays it now or nothing else waits
+YARD t=2490 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2497 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2498 team=0 saves for a Destroyer (2200): the treasury 51
+FIELD_TRIP t=2353.5 team=0 reason=pilots_down dur=154.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2510 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2517 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2530 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2523.0 team=1 reason=defend dur=7.0 result=destroyed hull=fighter resupplies=0
+YARD t=2536 team=1 saves for a Destroyer (2200): the treasury 2309
+YARD t=2536 team=1 buys a Destroyer (2200): the treasury 2309 and the income 78 a second pay it within 20 seconds
+YARD t=2537 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2550 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2561 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2570 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2581 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+FIELD_TRIP t=2574.0 team=1 reason=defend dur=8.0 result=destroyed hull=fighter resupplies=0
+YARD t=2587 team=0 buys a Destroyer (2200): the treasury 1563 and the income 56 a second pay it within 20 seconds
+YARD t=2590 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2601 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2610 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2610 team=0 buys Flak Frigate x1 (1100): the fleet is 54 of 57 wanted by 43:30, the treasury 458, 458 to spare, the income 59 a second
+YARD t=2612 team=1 saves for a Destroyer (2200): the treasury 1459
+YARD t=2621 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2630 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2633 team=1 buys a Destroyer (2200): the treasury 1884 and the income 65 a second pay it within 20 seconds
+FIELD_TRIP t=2627.0 team=1 reason=defend dur=7.0 result=destroyed hull=fighter resupplies=0
+FIELD_TRIP t=2522.5 team=0 reason=pilots_down dur=114.0 result=docked hull=battlecruiser resupplies=0
+YARD t=2637 team=0 buys Support Corvette x1 (550): the fleet is 55 of 57 wanted by 43:57, the treasury 842, 842 to spare, the income 56 a second
+t=44:00  sim 1269.6 ms/sim-s  worst tick 43.9 ms  units=259 ships=93 minions=74 drones=28 projectiles=152 fps=38
+  Halcyon tr=1066 ore=88743 fac=8 tech=53 turrets=3 killed_turrets=2 K/D=5/28 avg_cr=2345 ms=87% sh=3% flying={ "fighter": 35, "destroyer": 5, "lance": 7, "logistics": 2, "flak": 4, "ion": 1, "bomber": 4 }
+  Cinder tr=353 ore=88922 fac=8 tech=53 turrets=8 killed_turrets=20 K/D=2/50 avg_cr=4922 ms=97% sh=100% flying={ "fighter": 27, "destroyer": 1, "lance": 5, "flak": 1, "battlecruiser": 1 }
+YARD t=2641 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2641 team=0 buys Fighter x3 (450): the fleet is 56 of 57 wanted by 44:01, the treasury 402, 402 to spare, the income 67 a second
+YARD t=2650 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2662 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2670 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2670 team=0 saves for a Destroyer (2200): the treasury 224
+YARD t=2682 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2690 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=2697 team=0 buys a Destroyer (2200): the treasury 1115 and the income 56 a second pay it within 20 seconds
+FIELD_TRIP t=2686.5 team=0 reason=pilots_down dur=13.5 result=match_end hull=battlecruiser resupplies=0
+FIELD_TRIP t=2679.0 team=1 reason=defend dur=21.0 result=match_end hull=fighter resupplies=1
+FUN_JSON {"admiral_decisions_late":73,"admiral_decisions_per_min_late":2.433,"adv":[[1530,0.11],[1560,0.23],[1590,0.56],[1620,1.67],[1650,-0.07],[1680,-0.28],[1710,1.0],[1740,0.3],[1770,-1.51],[1800,-2.4],[1830,-1.04],[1860,0.38],[1890,0.0],[1920,2.23],[1950,4.1],[1980,5.2],[2010,8.05],[2040,9.55],[2070,9.56],[2100,11.92],[2130,14.23],[2160,15.09],[2190,13.19],[2220,15.59],[2250,16.75],[2280,16.18],[2310,14.61],[2340,15.41],[2370,15.75],[2400,16.01],[2430,16.95],[2460,16.36],[2490,16.12],[2520,14.94],[2550,15.02],[2580,14.8],[2610,15.0],[2640,14.19],[2670,13.86]],"adv_alt_at":{},"adv_at":{},"adv_l15":null,"adv_lead_changes":1,"asset_kill_share":0.78,"asset_kills":224,"assisted_kill_share":0.084,"assisted_kills":24,"avg_dead_secs_per_death":5.3,"big_flak_pd_kill_share":0.681,"big_flak_pd_kills":47,"big_pilot_kills":69,"big_pos_gap":2.47,"burst_death_share_small":0.075,"close_out_secs":-1,"comeback":false,"comeback15":null,"damage_hook":true,"dead_late":0.214,"deaths_by":{"minion":120,"mothership":22,"other":1,"pilot":287,"turret":16},"deaths_late":393,"deaths_per_pilot_per_10min":22.3,"decided_to_end_min":13.0,"earn_spread":1.473,"earned_by_reason":{"assist":4844,"derelict":6310,"drone":70,"escort":17782,"kill":1764,"minion":3398,"minion assist":280,"ore":64392,"ore stolen":119,"repair bay":200,"repair drone":90,"stipend":15250,"turret":1050,"ward":30},"earned_total":133582,"ended":false,"ended_by":"none","even15":null,"fight2":{"count":1,"max":73,"time_share":0.838},"fight_max_pilots":62,"fight_mean":{"early":null,"late":56.5,"mid":null},"fight_p90_late":67.0,"fight_ramp":null,"fight_samples":{"early":0,"late":503,"mid":0},"fight_time_share":0.888,"fights":1,"fights_per_10min":0.5,"final_push_secs":-1,"first_blood_min":26.63,"first_death_min":26.11,"hull_minutes":{"battlecruiser":42.0,"bomber":26.0,"destroyer":69.0,"fighter":1129.0,"flak":58.0,"ion":25.0,"lance":152.0,"logistics":20.0,"support":4.0},"hull_variety":0.445,"kills_per_min":22.3,"late_presence":15.6,"late_presence_windows":4,"late_spend_ratio":0.98,"late_start":true,"lead_changes":3,"leader_at":{},"low_kp_pilots":2.0,"max_worth_ratio":1.27,"minutes":45.0,"money_30":{"pilot_credits_avg":1621,"t":1800,"treasury_c":159,"treasury_h":772},"money_end":{"pilot_credits_avg":3624,"treasury_c":1759,"treasury_h":1339},"monsters_killed":33,"ms_big_damage_share":null,"ms_first_hull_hit_min":[30.9,27.43],"ms_hull":[[1560,1.0,1.0],[1620,1.0,1.0],[1680,1.0,0.998],[1740,1.0,0.998],[1800,1.0,0.998],[1860,1.0,0.998],[1920,0.988,0.998],[1980,0.985,0.998],[2040,0.98,0.979],[2100,0.976,0.979],[2160,0.972,0.979],[2220,0.95,0.979],[2280,0.943,0.979],[2340,0.935,0.979],[2400,0.922,0.979],[2460,0.914,0.979],[2520,0.9,0.979],[2580,0.892,0.979],[2640,0.88,0.979]],"ms_hull_dmg":[{"minion":3280},{"big_pilot":481,"minion":11}],"ms_limbo_secs":0,"ms_loser_big_dmg":0,"ms_loser_hull_dmg":0,"ms_pressure_onset_min":37.08,"obs_minutes":20.0,"pilot_float_30":1621,"pilot_involved_death_share":0.379,"pilot_kill_share":0.643,"pilot_kill_share_late":0.677,"pilot_kills":287,"pilot_kills_late25":287,"pilot_table":[{"a":0,"cs":"Lancer","d":2,"earned":13812,"k":1,"sa":0,"sd":0,"sk":0,"skill":0.657,"slot":0,"t":0},{"a":9,"cs":"Wren","d":4,"earned":12474,"k":2,"sa":0,"sd":0,"sk":0,"skill":0.681,"slot":1,"t":0},{"a":0,"cs":"Kestrel","d":14,"earned":10633,"k":0,"sa":0,"sd":14,"sk":0,"skill":0.679,"slot":2,"t":0},{"a":0,"cs":"Marlin","d":0,"earned":17015,"k":0,"sa":0,"sd":0,"sk":0,"skill":0.49,"slot":3,"t":0},{"a":3,"cs":"Sable","d":10,"earned":9880,"k":2,"sa":11,"sd":6,"sk":5,"skill":0.977,"slot":4,"t":0},{"a":4,"cs":"Ash","d":5,"earned":13827,"k":1,"sa":0,"sd":2,"sk":1,"skill":0.657,"slot":0,"t":1},{"a":12,"cs":"Brand","d":1,"earned":17302,"k":0,"sa":0,"sd":0,"sk":0,"skill":0.681,"slot":1,"t":1},{"a":0,"cs":"Coil","d":9,"earned":11237,"k":0,"sa":0,"sd":9,"sk":3,"skill":0.679,"slot":2,"t":1},{"a":0,"cs":"Drake","d":2,"earned":16687,"k":0,"sa":0,"sd":2,"sk":0,"skill":0.49,"slot":3,"t":1},{"a":1,"cs":"Ember","d":17,"earned":10711,"k":0,"sa":7,"sd":16,"sk":4,"skill":0.977,"slot":4,"t":1}],"pilots":10,"pk_early":0,"pk_ramp":null,"play_income_share":0.135,"probe":"fun_probe","rta_all_s":47.5,"rta_dropped":4,"rta_late_dropped":4,"rta_late_n":46,"rta_late_s":47.6,"rta_n":60,"secs_cap":2700,"seed":26112820,"ship_deaths":446,"siege_assaults":6,"siege_assaults_short":0,"siege_bite_rate":0.0,"siege_bites":0,"siege_undecided":1,"size_impact":{"big":{"impact":156.45,"minutes":78.92},"medium":{"impact":4.0,"minutes":0.0},"small":{"impact":237.7,"minutes":79.85}},"size_minutes":[79.85,0.0,46.68,32.23],"size_parity":0.586,"skill_earned_rho":-0.591,"skill_jitter":true,"skill_rho_small":0.541,"small_kills_late25":214,"small_late_kill_share":0.746,"start_min":25.0,"strain_uptime":[0.216,0.243],"team_variants":[{},{}],"time_share":{"dead":0.199,"docked":0.007,"engaged":0.424,"near":0.176,"travel":0.194},"travel_split":{"commute":0.179,"idle":0.016},"treasury_all":{"income":[60841,73803],"spent":[65502,78043]},"treasury_float_late":725.0,"treasury_late":{"income":108892,"spent":106724},"ttk_big_isolated":[35.3],"ttk_big_supported":[23.9,10.8,8.0,19.5,17.6,11.5,40.1,9.4,14.6,40.5,11.8,19.1,21.4,11.0,7.6,11.6,5.0,16.2,19.0,16.1,65.3,15.9,13.2,17.2,50.1,11.7,13.8,8.8,13.2,14.0,9.6,61.5],"ttk_small_med_s":3.35,"ttk_small_n":411,"turret_losses":23,"turrets_destroyed":[2,21],"unattended_turret_loss_share":0.652,"unattended_turret_losses":15,"usage":{"hyperspace_launches":13,"hyperspace_launches_team0":7,"hyperspace_launches_team1":6,"lance_prey_picks":46,"mk2_purchases":22,"persist_rebuilds":17,"redeploy_turret_landings":12,"small_siege_skips":588,"torpedo_dud":1,"torpedo_dud_small":1,"torpedo_lane_hit_centre":20,"torpedo_lane_hit_centre_big":5,"torpedo_lane_hit_centre_medium":13,"torpedo_lane_hit_centre_small":1,"torpedo_lane_hit_centre_structure":1,"torpedo_lane_hit_left":11,"torpedo_lane_hit_left_big":4,"torpedo_lane_hit_left_medium":6,"torpedo_lane_hit_left_small":1,"torpedo_lane_hit_right":14,"torpedo_lane_hit_right_big":5,"torpedo_lane_hit_right_medium":8,"torpedo_lane_hit_right_structure":1,"torpedo_runs_ai_cancel_lost":10,"torpedo_runs_ai_cancel_lost_big":2,"torpedo_runs_ai_cancel_lost_medium":7,"torpedo_runs_ai_cancel_lost_structure":1,"torpedo_runs_ai_cancel_off_line":23,"torpedo_runs_ai_cancel_off_line_big":1,"torpedo_runs_ai_cancel_off_line_medium":20,"torpedo_runs_ai_cancel_off_line_structure":2,"torpedo_runs_ai_cancel_stopped":2,"torpedo_runs_ai_cancel_stopped_medium":2,"torpedo_runs_ai_cancel_target":10,"torpedo_runs_ai_cancel_target_big":2,"torpedo_runs_ai_cancel_target_medium":6,"torpedo_runs_ai_cancel_target_ms":1,"torpedo_runs_ai_cancel_target_structure":1,"torpedo_runs_ai_cancelled":45,"torpedo_runs_ai_commit":72,"torpedo_runs_ai_commit_big":11,"torpedo_runs_ai_commit_medium":55,"torpedo_runs_ai_commit_ms":1,"torpedo_runs_ai_commit_structure":5,"torpedo_runs_ai_declined_cover":5,"torpedo_runs_ai_launched":27,"torpedo_runs_ai_launched_big":6,"torpedo_runs_ai_launched_medium":20,"torpedo_runs_ai_launched_structure":1,"torpedo_runs_cancel_input":45,"torpedo_runs_cancelled":45,"torpedo_runs_launched":27,"torpedo_runs_started":72,"torpedo_shot_down":16,"torpedo_shot_down_by_bolt":8,"torpedo_shot_down_by_pd":8},"variants":{"admiral_sinks":"fleet","admiral_smart":"off","ai_calib":"off","ail_c4_flak":"off","assets":"off","attrition":"off","bayA":"off","bay_shop":"off","beacons":"off","bomber_role":"both","bounties":"off","breach":"off","breach_extra":"off","buyback":"off","camp4":"off","catchup":"off","doctrine":"off","econ":"off","eff":"off","epic":"off","escort_pd":"off","escort_wing":"extra","feats":"off","fleet_cap":"30","fortify":"off","gear_mk2":"on","group_late":"off","home_vision":"off","jungle_big":"off","jungle_scale":"off","lance_role":"on","lanespawn":"off","minion_cap":"on","morale":"off","ms":"nosmall","ms_cap":"off","ms_move":"off","ms_soft":"off","ms_spend_weak":"off","mutiny":"off","node_persist":"on","orders":"off","pilot_mining":"off","recall":"off","redeploy":"on","respawn":"off","respawn_curve":"off","respawn_site":"off","retreat":"systems_failure","routing_payoff":"off","salvage_core":"off","siege_fix":"off","slipstream":"off","surrender":"vote","waves_late":"off","zoom_max":"off"},"version":2,"winner":-1,"worth":[[1530,270,270],[1560,677,677],[1590,4123,3947],[1620,7125,5619],[1650,10119,8841],[1680,16704,14485],[1710,19341,20853],[1740,24875,23513],[1770,30718,29682],[1800,33906,34678],[1830,38882,39124],[1860,43115,44681],[1890,47234,48636],[1920,52516,54372],[1950,55557,59008],[1980,61208,64431],[2010,65775,68519],[2040,69724,73639],[2070,74524,77994],[2100,78122,84657],[2130,83556,88171],[2160,87457,93417],[2190,91832,97464],[2220,97423,101641],[2250,100031,106421],[2280,105452,110819],[2310,108999,115779],[2340,114453,120656],[2370,117799,124918],[2400,122591,129161],[2430,127624,133767],[2460,131221,138176],[2490,136935,143549],[2520,140014,147086],[2550,144903,152096],[2580,148253,156287],[2610,155008,160494],[2640,158502,164906],[2670,163218,169349]]}
