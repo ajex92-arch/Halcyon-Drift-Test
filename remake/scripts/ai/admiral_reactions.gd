@@ -3,7 +3,7 @@ extends RefCounted
 ## WHAT THIS IS: the computer Admiral's reactions to what happens to its team (RT5 build 4a): a build that
 ## cannot start, a fleet at its limit, the base under attack, a pilot's ship lost. Each reaction is one switch of
 ## the Admiral's profile (react_build_blocked, react_cap_full, react_under_attack, react_ship_lost). All four are
-## off in every profile until the lead's switch-on commit, and with a switch off its reaction sends no order, writes
+## off in the table, on for the computer seats of a match since T-144; with a switch off its reaction sends no order, writes
 ## no log line and changes nothing in the match.
 ##
 ## HOW IT WORKS: once a think, before step 1 of AdmiralAI's list, think() reads this team's new records from the

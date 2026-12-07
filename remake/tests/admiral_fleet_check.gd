@@ -1506,15 +1506,29 @@ func _goal_replay_cases() -> void:
 	_check("goalreplay: at the logged tick replay_ai sets the goal lane the log has", fleet.influence.goal == lane, fleet.influence.goal)
 	_check("goalreplay: ... and the \"lane\" rally then reads it (the front point of that lane)", _prod().rally_point("lane", 0, 0) == ai.lanes.front_point(lane), str(_prod().rally_point("lane", 0, 0)))
 	# A goal line of a team with no fleet layer is skipped, not an error.
-	var other := 1 if world.admiral_ai.size() > 1 and world.admiral_ai[1] != null and (world.admiral_ai[1] as AdmiralAI).fleet == null else -1
-	player._file({"field": true, "apply_tick": base + 5, "team": other if other >= 0 else 0, "op": "goal", "a": "top", "b": ""})
+	# Since T-144 team 1 has a fleet layer, so the case takes it away on purpose and puts it back right after the case. The line's goal is a
+	# lane other than team 0's goal, so a line that reached team 0's fleet would show.
+	var ai1: AdmiralAI = null
+	if world.admiral_ai.size() > 1 and world.admiral_ai[1] != null:
+		ai1 = world.admiral_ai[1] as AdmiralAI
+	var fleet1: AdmiralFleet = null
+	if ai1 != null:
+		fleet1 = ai1.fleet
+		ai1.fleet = null
+	var other := 1 if ai1 != null and ai1.fleet == null else -1
+	var line_goal := "bot" if lane == "top" else "top"
+	player._file({"field": true, "apply_tick": base + 5, "team": other if other >= 0 else 0, "op": "goal", "a": line_goal, "b": ""})
 	var keep := fleet.influence.goal
 	world.tick_count = base + 5
 	if other >= 0:
 		q.replay_ai(0)
 		_check("goalreplay: a goal line of a team with no fleet layer changes nothing here", fleet.influence.goal == keep)
 	else:
+		_check("goalreplay: the no-fleet case ran (a team without a fleet layer was found)", other >= 0)
 		player.due(base + 5)
+	# Team 1's fleet layer goes back.
+	if ai1 != null:
+		ai1.fleet = fleet1
 	# A decided record: filed under its decision tick, queued (not applied) by replay_ai, once.
 	var pt := Order.point(Vector2(1000.0, 2000.0))
 	var late := Order.make(OrderKinds.MOVE, 0, Rules.ADMIRAL_SEAT, false, {}, [4], "point", pt)

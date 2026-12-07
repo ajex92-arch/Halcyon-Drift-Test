@@ -46,7 +46,7 @@ const OLD_NUMBERS := {
 const WEAK_DIFFERS := ["plan_gap_s", "bays", "wards", "siege", "mover", "buys", "is_weak"]
 ## The keys that stay off in every profile until their build wires them (their names are not read yet).
 const LATER_OFF := ["win_odds_mark"]
-## The four event-reaction switches (RT5 build 4a): wired (AdmiralReactions reads them) and off in every profile until the lead's switch-on commit.
+## The four event-reaction switches (RT5 build 4a): wired (AdmiralReactions reads them) and off in the table; on for the computer seats of a match since T-144.
 const REACT_SWITCHES := ["react_build_blocked", "react_cap_full", "react_ship_lost", "react_under_attack"]
 ## The numbers of the reactions, in thousandths, the same in every profile: key -> [value, low, high].
 const REACT_NUMBERS := {
@@ -57,7 +57,7 @@ const REACT_NUMBERS := {
 	"react_resend_gap_s": [5000, 1000, 600000],
 }
 
-## The fleet play's switch (RT8 build 8a): off in every profile until the lead's switch-on commit.
+## The fleet play's switch (RT8 build 8a): off in the table; on for the computer seats of a match since T-144.
 const FLEET_SWITCH := "fleet_play"
 ## The fleet play's numbers (RT8 build 8a), in thousandths, the same in every profile: key -> [value, low, high]. The
 ## help rule is a 0/1 switch row (0 = the lane in worst need first, a human pilot's lane wins a tie).
@@ -104,6 +104,7 @@ func setup(w: World) -> void:
 	_profiles()
 	_delay_gap()
 	_options()
+	_match_defaults()
 	_wired()
 	_presets()
 	if w != null:
@@ -308,14 +309,58 @@ func _options() -> void:
 	_check("for_team: team 0 stays standard with its own sets", t0.profile_name == "standard" and t0.i("drone_base") == 7 and t0.f("siege_power_edge") == 1.5 and not t0.on("is_weak"))
 	_check("for_team: team 1 is weak with its own sets", t1.profile_name == "weak" and t1.i("drone_base") == 7 and t1.f("plan_gap_s") == 60.0 and t1.f("siege_power_edge") == 1.2 and t1.on("is_weak"))
 	var plain := AdmiralProfile.for_team(0, {})
-	_check("for_team: no options gives the standard record", plain.values() == AdmiralProfile.make("standard", 0).values())
+	_check("for_team: no options gives the standard record with the five T-144 switches on", _is_match_standard(plain))
 	# --admiral-ai=weak is exactly the weak profile.
 	var weak_ref := AdmiralProfile.make("weak", 1).values()
-	_check("legacy: --admiral-ai=weak is the weak profile for team 1 and standard for team 0", AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values() == weak_ref and AdmiralProfile.for_team(0, {"admiral-ai": "weak"}).values() == AdmiralProfile.make("standard", 0).values())
+	_check("legacy: --admiral-ai=weak is the weak profile for team 1 and the match standard (five switches on) for team 0", AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values() == weak_ref and _is_match_standard(AdmiralProfile.for_team(0, {"admiral-ai": "weak"})))
 	_check("legacy: weak1 is weak for team 1, weak0 for team 0, weakboth for both", AdmiralProfile.for_team(1, {"admiral-ai": "weak1"}).on("is_weak") and AdmiralProfile.for_team(0, {"admiral-ai": "weak0"}).on("is_weak") and not AdmiralProfile.for_team(1, {"admiral-ai": "weak0"}).on("is_weak")
 		and AdmiralProfile.for_team(0, {"admiral-ai": "weakboth"}).on("is_weak") and AdmiralProfile.for_team(1, {"admiral-ai": "weakboth"}).on("is_weak"))
 	_check("legacy: --admiral-profile=1:weak equals --admiral-ai=weak", AdmiralProfile.for_team(1, {"admiral-profile": "1:weak"}).values() == AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values())
 	_check("legacy: the weak profile is v0-like in everything but the weak keys", _diff(AdmiralProfile.make("weak", 1), AdmiralProfile.make("v0", 1)).size() == WEAK_DIFFERS.size() + 1)
+
+
+## The five T-144 switches, sorted.
+func _five_sorted() -> Array:
+	var five: Array = REACT_SWITCHES.duplicate()
+	five.append(FLEET_SWITCH)
+	five.sort()
+	return five
+
+
+## Is `p` the standard table column plus exactly the five T-144 switches on?
+func _is_match_standard(p: AdmiralProfile) -> bool:
+	var d := _diff(p, AdmiralProfile.make("standard", p.team))
+	d.sort()
+	return p.profile_name == "standard" and d == _five_sorted()
+
+
+## How many of the five T-144 switches are on in `p`.
+func _five_on(p: AdmiralProfile) -> int:
+	var n := 0
+	for key: String in _five_sorted():
+		if p.on(key):
+			n += 1
+	return n
+
+
+## T-144: the computer Admirals of a match start with the five switches on (AdmiralProfileData.MATCH_DEFAULTS); make(), the table and the named profiles do not.
+func _match_defaults() -> void:
+	var keys: Array = AdmiralProfileData.MATCH_DEFAULTS.keys()
+	keys.sort()
+	var ones := true
+	for key: String in AdmiralProfileData.MATCH_DEFAULTS:
+		if int(AdmiralProfileData.MATCH_DEFAULTS[key]) != 1:
+			ones = false
+	_check("match defaults: MATCH_DEFAULTS names exactly the five switches, each 1", keys == _five_sorted() and ones, str(keys))
+	_check("match defaults: for_team(0, {}) and for_team(1, {}) have the five switches on", _five_on(AdmiralProfile.for_team(0, {})) == 5 and _five_on(AdmiralProfile.for_team(1, {})) == 5)
+	_check("match defaults: an explicit standard profile has them on too", _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:standard"})) == 5)
+	_check("match defaults: v0, weak and balanced named for team 0 have them off", _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:v0"})) == 0 and _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:weak"})) == 0 and _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:balanced"})) == 0)
+	_check("match defaults: make(standard) has them off for both teams", _five_on(AdmiralProfile.make("standard", 0)) == 0 and _five_on(AdmiralProfile.make("standard", 1)) == 0)
+	var no_fleet := {"admiral-set": "0:fleet_play=0"}
+	var p0 := AdmiralProfile.for_team(0, no_fleet)
+	_check("match defaults: an --admiral-set pair still wins (fleet_play=0 leaves the four reactions on)", not p0.on("fleet_play") and _five_on(p0) == 4)
+	_check("match defaults: that pair for team 0 leaves team 1 with all five on", _five_on(AdmiralProfile.for_team(1, no_fleet)) == 5)
+	print("match defaults: 7 checks")
 
 
 ## Every key marked wired is named in a script of scripts/ai (or the weak option's file) other than the table and the record.
@@ -517,4 +562,4 @@ func _world(w: World) -> void:
 		if ai.profile == null:
 			continue
 		_check("world: team %d's weak flag agrees with AdmiralWeak.is_weak" % t, ai.weak == AdmiralWeak.is_weak(t) and ai.weak == ai.profile.on("is_weak"))
-		_check("world: team %d's parts share its record" % t, ai.siege.prof == ai.profile and ai.production.prof == ai.profile and ai.mothership_mover.prof == ai.profile and ai.field.prof == ai.profile and ai.builder.prof == ai.profile and ai.waypoint.prof == ai.profile and ai.react.prof == ai.profile and not ai.react.any_on())
+		_check("world: team %d's parts share its record" % t, ai.siege.prof == ai.profile and ai.production.prof == ai.profile and ai.mothership_mover.prof == ai.profile and ai.field.prof == ai.profile and ai.builder.prof == ai.profile and ai.waypoint.prof == ai.profile and ai.react.prof == ai.profile and ai.react.any_on() == (not ai.weak))

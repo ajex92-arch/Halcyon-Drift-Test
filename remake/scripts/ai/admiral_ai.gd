@@ -11,7 +11,7 @@ extends RefCounted
 ## the later steps):
 ##   0. Before the list, the reactions (AdmiralReactions): the team's new event
 ##      records are read, and a reaction whose profile switch is on acts (all four
-##      are off until the lead's switch-on commit).
+##      are on for the computer seats of a match since T-144, AdmiralProfile.for_team).
 ##   1. Mining drones come first. They mine ore, and delivered ore pays the
 ##      treasury and the pilots (Economy.deliver_ore), so a thin drone line
 ##      jumps every queue. The number it wants grows with match time.
@@ -35,7 +35,7 @@ extends RefCounted
 ##      (AdmiralMothershipMover).
 ##   8. Buying fleet ships: the computer's yard, the fundable head, the fill
 ##      schedule and a capital ship to save for (AdmiralProduction).
-##   8b. With the profile switch fleet_play on (RT8; off in every profile until the lead's switch-on commit), the fleet
+##   8b. With the profile switch fleet_play on (RT8; on for the computer seats of a match since T-144, AdmiralProfile.for_team), the fleet
 ##      layer plays the bought squadrons: base defence first, the goal lane, attack or retreat, help for outnumbered
 ##      pilots (AdmiralFleet).
 ##   9. Taking the field: launching the admiral's own ship when the base is
@@ -276,7 +276,7 @@ func tick(dt: float) -> void:
 	# Step 8: buy fleet ships (a weak admiral buys none).
 	if profile.on("buys"):
 		production.run(ts, spare)
-	# Step 8b (RT8): the fleet layer plays the bought squadrons (off, and not even made, until the lead's switch-on commit).
+	# Step 8b (RT8): the fleet layer plays the bought squadrons (made only when fleet_play is on: on for the computer seats of a match since T-144).
 	if fleet != null and (deputy == null or deputy.allows("fleet")):
 		fleet.think(ts)
 	# Step 9: take the field, or dock again (AdmiralField). All of the above

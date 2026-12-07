@@ -151,19 +151,19 @@ const TABLE := {
 	"strength_w_capital": [7258, 7258, 7258, 0, 10000, true, "...of one capital ship"],
 	"memory_fade_s": [90000, 90000, 90000, 1000, 3600000, true, "seconds over which where an enemy ship is fades from 1 to 0 (read while team_view is on)"],
 	"memory_stale_s": [300000, 300000, 300000, 1000, 7200000, true, "seconds a ship that is not seen still counts as existing (read while team_view is on)"],
-	# --- the event reactions (RT5 build 4a; AdmiralReactions): wired, and off in every profile until the lead's switch-on commit ---
-	"react_build_blocked": [0, 0, 0, 0, 1, true, "switch: react to a blocked build (a not-yet log line, a cancel of an item blocked by a missing unlock)"],
-	"react_cap_full": [0, 0, 0, 0, 1, true, "switch: react to a full fleet cap (the Fighter repeat goes off and stays off while an item waits for room)"],
-	"react_ship_lost": [0, 0, 0, 0, 1, true, "switch: react to lost pilots (with two or more down, the nearest free bought squadron fills in on the first dead pilot's lane)"],
-	"react_under_attack": [0, 0, 0, 0, 1, true, "switch: react to an attacked mothership (the bought squadrons within reach go to the defend point, then back to their rally)"],
+	# --- the event reactions (RT5 build 4a; AdmiralReactions): wired, off in the table and on for the computer seats of a match since T-144 ---
+	"react_build_blocked": [0, 0, 0, 0, 1, true, "switch: react to a blocked build (a not-yet log line, a cancel of an item blocked by a missing unlock); off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
+	"react_cap_full": [0, 0, 0, 0, 1, true, "switch: react to a full fleet cap (the Fighter repeat goes off and stays off while an item waits for room); off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
+	"react_ship_lost": [0, 0, 0, 0, 1, true, "switch: react to lost pilots (with two or more down, the nearest free bought squadron fills in on the first dead pilot's lane); off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
+	"react_under_attack": [0, 0, 0, 0, 1, true, "switch: react to an attacked mothership (the bought squadrons within reach go to the defend point, then back to their rally); off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
 	"react_reach_small": [12000000, 12000000, 12000000, 0, 100000000, true, "world units from the defend point within which a bought strike squadron answers the base alarm (the pilots' own reach: PilotGoals reads the standard value)"],
 	"react_reach_big": [18000000, 18000000, 18000000, 0, 100000000, true, "...and within which a bought corvette or bigger ship answers it"],
 	"react_resend_dist": [2000000, 2000000, 2000000, 0, 100000000, true, "world units the defend point must have moved before a called squadron is sent to it again"],
 	"react_resend_gap_s": [5000, 5000, 5000, 1000, 600000, true, "seconds between two sends to the same called squadron"],
 	"react_cancel_s": [60000, 60000, 60000, 0, 3600000, true, "seconds an item blocked by a missing unlock waits before the Admiral cancels it (read while react_build_blocked is on)"],
 	"win_odds_mark": [0, 0, 0, 0, 1, false, "switch: the win-odds mark (off until the fit passes its gate)"],
-	# --- fleet play (RT8 build 8a; AdmiralFleet): the switch is off in every profile until the lead's switch-on commit; the numbers are the same in every profile ---
-	"fleet_play": [0, 0, 0, 0, 1, true, "switch: the computer Admiral plays its fleet (goal lane, attack or retreat, help for outnumbered pilots) in a layer after the buying; off in every profile until the lead's switch-on commit"],
+	# --- fleet play (RT8 build 8a; AdmiralFleet): the switch is off in the table and on for the computer seats of a match since T-144; the numbers are the same in every profile ---
+	"fleet_play": [0, 0, 0, 0, 1, true, "switch: the computer Admiral plays its fleet (goal lane, attack or retreat, help for outnumbered pilots) in a layer after the buying; off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
 	"fleet_goal_hold_s": [60000, 60000, 60000, 1000, 3600000, true, "seconds the goal lane is held before it may change (a base alarm changes it at once)"],
 	"fleet_retreat_below": [350, 350, 350, 0, 1000, true, "own / (own + enemy) strength in the fight area below which the fleet falls back (a fraction)"],
 	"fleet_return_above": [600, 600, 600, 0, 1000, true, "...and above which it goes back in (a fraction)"],
@@ -206,6 +206,11 @@ const PRESETS := {
 		"fill_p1_pct": 20000, "fill_p2_pct": 55000, "fill_p3_pct": 80000, "reserve": 500000,
 	},
 }
+
+## The switches the computer Admirals of a match get when their profile is the standard one (T-144, the RT5 and RT8
+## switch-on): AdmiralProfile.for_team puts them in; the TABLE column stays 0, so make("standard"), the presets and
+## the Deputy are unchanged; an explicit --admiral-set pair still wins. A switch is stored as 1.
+const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1}
 
 ## The research order of each preset, as steps [kind, id] ("f" a facility of Tech.FACILITIES, "t" a tech of
 ## Tech.TECHS). AdmiralPlan reads them in front of its own list; Balanced has none, so it keeps the

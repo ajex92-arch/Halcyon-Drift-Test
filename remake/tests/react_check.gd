@@ -475,7 +475,7 @@ func _off_cases() -> void:
 	_check("off: the squadron, the repeat and the items are as they were", a.order.is_empty() and int(prod.repeat.get("fighter", 0)) == 1 and not prod.find(str(locked["id"])).is_empty() and not prod.find(str(waiting["id"])).is_empty())
 	_check("off: the records are still counted", int(r.counters.get("seen_blocked_unlock", 0)) == 1 and int(r.counters.get("seen_blocked_room", 0)) >= 1 and int(r.counters.get("seen_cap_full", 0)) == 1 and int(r.counters.get("seen_under_attack", 0)) == 1 and int(r.counters.get("seen_pilot_lost", 0)) == 1, str(r.counters))
 	_check("off: the ore at the cap is not counted while there is room", r.float_thinks == 0)
-	_check("off: the Admiral's own reactions are off in every profile", not ai.react.any_on() and not AdmiralProfile.make("v0", 0).on("react_cap_full") and not AdmiralProfile.make("weak", 1).on("react_under_attack"))
+	_check("off: the Admiral's own reactions are on for a match's computer seat and off in v0 and weak", ai.react.any_on() and not AdmiralProfile.make("v0", 0).on("react_cap_full") and not AdmiralProfile.make("weak", 1).on("react_under_attack"))
 	world.profiles.erase(p1)
 	world.profiles.erase(p2)
 	_alarm(P, false)
