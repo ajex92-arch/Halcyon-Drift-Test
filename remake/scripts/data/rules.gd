@@ -722,7 +722,7 @@ const VARIANT_DEFAULTS := {
 	## right after the Frigate Facility in the admiral's plan, jumps may land
 	## at a bay or a turret, 4 s spool, AI pilots jump to the front)
 	"redeploy": "off",
-	## A3 Recall (RecallFeature): "off" | "on" (key T: a 8-12 s channel that
+	## A3 Recall (RecallFeature): "off" | "on" (the period key: a 8-12 s channel that
 	## docks the ship from anywhere; AI pilots recall when far from home)
 	"recall": "off",
 	## A4 Size-scaled respawn (SizeRespawnFeature): "off" | "size" (the wait
@@ -846,6 +846,20 @@ const VARIANT_DEFAULTS := {
 	## flying into the gap and wedging there for the rest of the match. A per-team
 	## AI switch: give it with --variant-team0 / --variant-team1; no feature module.
 	"ail_c4_flak": "off",
+	## The capital handling test switch (worked in ShipStats.recompute; the
+	## module scripts/features/capital_handling.gd records its usage): "off" (today's game) | "on"
+	## (the Destroyer and the Battlecruiser, both teams: main engine push x1.30,
+	## side push, turn rate and kick cap x1.10; reverse push and top speed
+	## unchanged). A test lever to measure handling, not a rule of play: for
+	## offline test matches only (never an online match), set by the start
+	## screen's "Capital handling (test)" button or --variant=capital_handling:on.
+	## It may be on together with any other variant; stacking is reported, not barred.
+	"capital_handling": "off",
+	## The break turn test switch (PilotCombat.break_on()): "off" | "on". "on" makes every computer pilot of the
+	## enemy team fly a break turn when a small craft sits on its tail, at every difficulty level; "off" leaves it
+	## to the level table (Difficulty.BREAK_TURN: Hard, Very Hard and Extreme). No feature module. Set by the
+	## start screen's "Break turn (test)" button or --variant=break_turn:on; the match header carries it.
+	"break_turn": "off",
 }
 
 

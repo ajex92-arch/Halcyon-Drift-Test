@@ -26,6 +26,8 @@ extends RefCounted
 ## rest of the game reads (the board, the HUD, the computer's plan); holding it takes
 ## it out of there and putting it back is the "resume".
 ## A ship item makes its squad record (Squad) when it starts, so events can name it.
+## A refit item (made by DockRefit when a docked squadron is missing ships) is a ship item
+## for the record that is docked: it rebuilds the missing ships and launches the squadron.
 ## All numbers are whole; the timers of ships count ticks.
 ##
 ## WHO USES IT: TeamState makes one per team (ts.production) and ticks it; TeamTech,
@@ -112,6 +114,26 @@ func add_ship(hull: String, count: int, seat: int = Rules.ADMIRAL_SEAT, rally: S
 	item["fire"] = fire
 	item["move"] = move
 	items.append(item)
+	return item
+
+
+## Put the refit of docked record `rec` in the list: `missing` ships of its hull rebuilt for the refit price and time of
+## RtsHulls (plus what DockRepair.quote adds), at the end of the list (it can be moved, held and cancelled like any item). It
+## is a ship item with "refit" true: it takes one of the yard's places and one fleet place for each ship it rebuilds, but it
+## is outside the depth of five ship items and makes no squad record (it launches the docked one: see _progress_refit). One
+## refit for each record; the record's `refit_item` names it and its state reads 5. Returns the item.
+func add_refit(rec: Squad, missing: int) -> Dictionary:
+	var quote := DockRepair.quote(world, rec)
+	var item := _new_item(SHIP, rec.hull_id)
+	item["refit"] = true
+	item["squad"] = rec.id
+	item["count"] = missing
+	item["price"] = RtsHulls.refit_price(rec.hull_id, missing) + int(quote["ore"])
+	item["ticks"] = RtsHulls.refit_ticks(rec.hull_id, missing) + int(quote["ticks"])
+	item["seat"] = Rules.ADMIRAL_SEAT
+	items.append(item)
+	rec.refit_item = str(item["id"])
+	rec.state = 5
 	return item
 
 
@@ -214,9 +236,22 @@ func idle_whats(kind: String) -> Array:
 	return out
 
 
-## How many ship items are in the list (building, waiting and held).
+## How many ship items are in the list (building, waiting and held), not counting the refit items (a refit sits outside the depth).
 func ship_items() -> int:
-	return count_kind(SHIP)
+	var n := 0
+	for it: Dictionary in items:
+		if it["kind"] == SHIP and not bool(it.get("refit", false)):
+			n += 1
+	return n
+
+
+## How many refit items are in the list (the missing ships of a docked squadron being rebuilt), one at most for each record.
+func refit_items() -> int:
+	var n := 0
+	for it: Dictionary in items:
+		if it["kind"] == SHIP and bool(it.get("refit", false)):
+			n += 1
+	return n
 
 
 ## How many ships are building, waiting or held, counting the ships of every item.
@@ -247,7 +282,8 @@ func ore_short() -> int:
 
 ## The item's text for its state: "building 40%", "on hold", "launching", or
 ## "waiting: ore (needs 120)" / "waiting: fleet full" / "waiting: line" / "waiting: unlock
-## (needs X)" / "waiting: mothership" / "waiting: turn".
+## (needs X)" / "waiting: mothership" / "waiting: turn" / "waiting: minimum stay" (a finished refit
+## until the docked squadron has stayed inside long enough).
 func state_text(it: Dictionary) -> String:
 	if it["held"]:
 		return "on hold"
@@ -255,6 +291,8 @@ func state_text(it: Dictionary) -> String:
 		if it["kind"] == SHIP:
 			if it["why"] == "mothership":
 				return "waiting: mothership"
+			if it["why"] == "dock":
+				return "waiting: minimum stay"
 			if it["warp"]:
 				return "launching"
 		return "building %d%%" % percent(it)
@@ -290,12 +328,14 @@ func percent(it: Dictionary) -> int:
 	return clampi(int(100.0 * (1.0 - left / total)), 0, 100)
 
 
-## A plain name for item `it`, for the list rows: "Fighter x3", "Destroyer", a research or
-## module name, "Mining drone".
+## A plain name for item `it`, for the list rows: "Fighter x3", "Destroyer", "Refit Fighter" (the
+## rebuild of a docked squadron), a research or module name, "Mining drone".
 func label(it: Dictionary) -> String:
 	match str(it["kind"]):
 		SHIP:
 			var name := str(Ships.HULLS[str(it["what"])]["label"])
+			if bool(it.get("refit", false)):
+				name = "Refit " + name
 			return "%s x%d" % [name, int(it["count"])] if int(it["count"]) > 1 else name
 		RESEARCH:
 			return str(Tech.TECHS[str(it["what"])]["label"])
@@ -315,6 +355,8 @@ func tick(_dt: float) -> void:
 	_ore_turn()
 	Standin.keep_alive(world, self)
 	SquadronThink.tick_team(world, team)
+	DockRefit.tick(world, team)
+	_launch_refits()
 
 
 ## Step 1: an item that was building in the team's old queue and is not there any more
@@ -339,18 +381,46 @@ func _progress_ships() -> void:
 		Arrivals.on_progress(world, self, it)
 		if int(it["done"]) < int(it["ticks"]):
 			continue
+		if bool(it.get("refit", false)):
+			continue  # a complete refit item launches its squadron after the squadrons' thinks (_launch_refits)
 		if Arrivals.arrive(world, self, it):
 			_finish_ship(it)
 		else:
 			_set_why(it, "mothership")
 
 
+## Launch the docked squadron of every complete refit item that is not held (after the squadrons' thinks of the tick, so the
+## launched squadron reads "idle" until its next think). See _progress_refit.
+func _launch_refits() -> void:
+	for it: Dictionary in items.duplicate():
+		if it["kind"] == SHIP and bool(it.get("refit", false)) and it["running"] and not it["held"] and int(it["done"]) >= int(it["ticks"]):
+			_progress_refit(it)
+
+
+## The time of refit item `it` is complete: it launches the docked squadron (DockRefit.relaunch: the docked crews and one new
+## crew for each rebuilt ship) and finishes when it has. While the minimum stay is not over (why "dock") or the mothership
+## cannot launch (why "mothership") it waits, complete. An item whose record is gone just finishes.
+func _progress_refit(it: Dictionary) -> void:
+	var rec: Squad = world.squads.get(int(it["squad"])) as Squad
+	if rec == null:
+		_finish_ship(it)
+		return
+	var why := DockRefit.launch_block(world, rec)
+	if why != "":
+		_set_why(it, why)
+	elif DockRefit.relaunch(world, rec, self):
+		_finish_ship(it)
+
+
 ## A ship item has arrived: its reserved places go (the living ships count now), it leaves
-## the list, the event is filed, and a hull on repeat is queued again.
+## the list, the event is filed, and a hull on repeat is queued again. A refit item is never
+## queued again (the repeat is for new ships).
 func _finish_ship(it: Dictionary) -> void:
 	capacity.release(int(it["count"]))
 	items.erase(it)
 	_push("build_done", it)
+	if bool(it.get("refit", false)):
+		return
 	if int(repeat.get(str(it["what"]), 0)) == 1:
 		_requeue(it)
 
@@ -482,7 +552,8 @@ func _start(it: Dictionary) -> void:
 		SHIP:
 			it["done"] = 0
 			capacity.reserve(int(it["count"]))
-			_make_squad(it)
+			if not bool(it.get("refit", false)):
+				_make_squad(it)
 		RESEARCH:
 			ts.tech.start_research(str(it["what"]))
 		MODULE:
@@ -535,14 +606,26 @@ func cancel(id: String) -> String:
 	if it.is_empty():
 		return OrderKinds.TEXT_NO_ITEM
 	var refund := 0
+	var refit := bool(it.get("refit", false))
 	if it["started"]:
 		refund = int(it["paid"])
 		_leave_line(it)
 		if it["kind"] == SHIP:
 			capacity.release(int(it["count"]))
-			world.squads.erase(int(it["squad"]))
+			if not refit:
+				world.squads.erase(int(it["squad"]))
 		ts.treasury += float(refund)
 	items.erase(it)
+	if refit:
+		# Launch now: the rebuild is given up and the ore comes back; the docked squadron stays (it launches after the minimum
+		# stay with the ships it has).
+		var rec: Squad = world.squads.get(int(it["squad"])) as Squad
+		if rec != null:
+			rec.refit_item = ""
+			if rec.aboard > 0:
+				rec.state = Squads.STATE_DOCKED
+		_push("item_cancelled", it, {"refund": refund, "refit": 1})
+		return ""
 	_push("item_cancelled", it, {"refund": refund})
 	return ""
 

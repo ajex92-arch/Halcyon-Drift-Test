@@ -15,8 +15,13 @@ extends PanelContainer
 ##   - Collapsed, it is the title row alone: a small tab to click to open. It shows as the tab whenever
 ##     the free band of the left edge (under the me panel, or under the Admiral's alert list while the
 ##     command view shows, and above the gear slots or the command card) is lower than the open panel,
-##     unless the player opened it by hand. While a big panel is open (the hangar, the board, the help...)
-##     it steps aside completely and comes back, as the player left it, when that closes.
+##     unless the player opened it by hand. While the hangar is open the panel stays on screen beside it
+##     (and beside the death card): the hangar's left edge is a gap right of the column's right edge
+##     (HudPanels.left_for), and in a window no wider than PracticeSwitches.BESIDE_ABOVE the column shows
+##     as its tab there (beside_fits), one click opens it. Each time the hangar opens, a hand open is
+##     forgotten (beside_opened). While the Admiral board, the help, the scoreboard, the Controls page or
+##     the pause menu is open it steps aside completely and comes back, as the player left it, when that
+##     closes (HudPanels.covers_column).
 ##   - Every frame _process() rewrites the words that changed, counts down the refusal lines and
 ##     places the panel on the left edge, centred in the room between the me panel and the gear
 ##     slots. A refused press writes its reason under its button for PracticeSwitches.REFUSAL_SECONDS
@@ -29,7 +34,9 @@ extends PanelContainer
 ##     closes the panel.
 ##
 ## WHO USES IT: Hud.setup() adds one for a practice match (World.practice). It reads the World's
-## minion director and practice range and Hud's me panel, gear slots and big-panel question.
+## minion director and practice range and Hud's me panel, gear slots and big-panel questions.
+## HudPanels asks column_right() where the column ends, to keep the hangar clear of it, and calls
+## beside_opened() when the hangar opens.
 
 ## The room (pixels) kept clear above and below the panel.
 const GAP := 6.0
@@ -257,14 +264,65 @@ func _process(dt: float) -> void:
 	_refresh()
 	var hud := get_parent() as Hud
 	if hud != null and hud.me_panel != null and hud.slots != null:
-		# A big panel (the hangar, the board, the help) covers the left edge: the panel steps aside
-		# while one is open and comes back, as the player left it, when it closes.
-		visible = not hud._any_panel_open()
-		var room := measure(hud)
-		_apply_open(_open and (_force or room.x >= room.y))
+		# The hangar leaves the left edge to the panel (it opens to its right); the board, the help, the scoreboard, the
+		# Controls page and the pause menu cover it: the panel steps aside while one is open and comes back, as the
+		# player left it, when it closes.
+		visible = not hud.panels.covers_column()
+		_apply_open(wants_body(hud, hud.panels.beside_open()))
 		_place(hud)
 	else:
 		_apply_open(_open)
+
+
+## Does the panel show in full (not as the tab) now? `beside` is true while the hangar is open (or about to open). THE rule, which
+## _process() and column_right() both use, so that the hangar is laid out for the column the panel is about to have and not for the
+## one it had a frame ago: the player's choice, then the player's hand open, or else room in the band, and beside the hangar also a
+## window wider than PracticeSwitches.BESIDE_ABOVE.
+func wants_body(hud: Hud, beside: bool) -> bool:
+	if not _open:
+		return false
+	if _force:
+		return true
+	var room := measure(hud)
+	return room.x >= room.y and (not beside or beside_fits(hud.get_viewport_rect().size.x))
+
+
+## Is a window `window_width` pixels wide wide enough for the full column to stay beside the open hangar? (At 1280 or less it
+## shows as its tab there.)
+static func beside_fits(window_width: float) -> bool:
+	return window_width > PracticeSwitches.BESIDE_ABOVE
+
+
+## The hangar is about to open: a hand open lasts for one opening only, so the column follows the rule again (the tab in a window
+## that is too narrow) and one click opens it.
+func beside_opened() -> void:
+	_force = false
+	var hud := get_parent() as Hud
+	if hud != null and hud.me_panel != null and hud.slots != null:
+		_apply_open(wants_body(hud, true))
+	else:
+		_apply_open(_open)
+
+
+## The width (pixels) the panel has as the tab: its title row (the title, the gap and the arrow, as the row measures itself) plus the
+## room the panel's box keeps at both sides. It does not depend on whether the body shows now.
+func tab_width() -> float:
+	var head := _title.get_parent() as Control
+	return head.get_combined_minimum_size().x + get_theme_stylebox(&"panel").get_minimum_size().x
+
+
+## The right edge (pixels from the window's left) the column has, or will have as soon as it is next placed, while the hangar is
+## open: the "me" panel's left edge plus the panel's full width or the tab's. 0.0 when the HUD has no practice panel (a normal
+## match) or no "me" panel yet. It never reads the hangar, so the column's size depends only on the band, the window and the
+## player's choice.
+static func column_right(hud: Hud) -> float:
+	var panel := hud.get_node_or_null("PracticePanel") as PracticePanel
+	if panel == null or hud.me_panel == null or hud.slots == null:
+		return 0.0
+	var left := hud.me_panel.get_global_rect().position.x
+	if panel.wants_body(hud, true):
+		return left + float(PracticeSwitches.PANEL_WIDTH)
+	return left + panel.tab_width()
 
 
 ## The band of the left edge that nothing else uses, as Vector2(top, bottom) in pixels: under the me

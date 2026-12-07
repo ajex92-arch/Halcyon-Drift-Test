@@ -2,8 +2,8 @@ class_name FieldOrders
 extends RefCounted
 ## WHAT THIS IS: the orders the Admiral gives while flying (field mode and mode 3) from the fleet wheel (OrderWheel):
 ## Move here, Hold here, Stop, Defend here (the snapped point under the mouse), Escort me (the Admiral's own ship) and Push this lane
-## (the lane under the mouse) to the chosen squadrons, and the hulls of the build strip. The wheel's other slices (Attack-move,
-## Retreat) are orders that come with later stages: they send nothing and answer with the "later stage" text.
+## (the lane under the mouse) and Retreat (fly home and dock) to the chosen squadrons, and the hulls of the build strip. The wheel's
+## other slice (Attack-move) is an order that comes with a later stage: it sends nothing and answers with the "later stage" text.
 ##
 ## HOW IT WORKS: only static functions that take the World, so a script (the order replay test) can use them with no
 ## HUD. Every order is `world.orders.submit(Order.make(kind, team, Rules.ADMIRAL_SEAT, true, ...))` with human = true,
@@ -21,7 +21,7 @@ const NO_SQUADS := "Select squadrons first"
 ## What the text of a queued build starts with.
 const QUEUED := "Queued: "
 ## The wheel's live orders: gesture name -> the word the pop-up uses ("Move: 2 squadrons").
-const LIVE := {"move": "Move", "hold": "Hold", "stop": "Stop", "defend": "Defend", "escort": "Escort", "push": "Push lane"}
+const LIVE := {"move": "Move", "hold": "Hold", "stop": "Stop", "defend": "Defend", "escort": "Escort", "push": "Push lane", "retreat": "Retreat"}
 
 
 ## The ids of the squadrons an order from the wheel goes to: the selected ones that still have a ship, else every
@@ -36,7 +36,7 @@ static func ids_for(overlay: CommandOverlay, world: World) -> Array[int]:
 	return ids
 
 
-## Give order `name` ("move", "hold", "stop", "defend", "escort" or "push") to squadrons `ids`, `aim` being the world point Move goes to. Returns the
+## Give order `name` ("move", "hold", "stop", "defend", "escort", "push" or "retreat") to squadrons `ids`, `aim` being the world point Move goes to. Returns the
 ## refusal text, "" when the order went in; any other name is an order of a later stage (OrderKinds.TEXT_UNBUILT).
 static func give(world: World, name: String, ids: Array[int], aim: Vector2) -> String:
 	if not LIVE.has(name):
@@ -60,6 +60,16 @@ static func give(world: World, name: String, ids: Array[int], aim: Vector2) -> S
 			if lane == "":
 				return "%s: no lane there" % OrderKinds.TEXT_VALUE
 			return _send(world, OrderKinds.PUSH_LANE, "lane", lane, ids)
+		"retreat":
+			# Only the squadrons that are not already on their way home or inside (one of them would refuse the whole order).
+			var going: Array[int] = []
+			for id: int in ids:
+				var r: Squad = world.squads.get(id)
+				if r != null and r.aboard == 0 and str(r.order.get("kind", "")) != OrderKinds.RETREAT:
+					going.append(id)
+			if going.is_empty():
+				return OrderKinds.TEXT_DUPLICATE
+			return _send(world, OrderKinds.RETREAT, "none", 0, going)
 	# Hold: one order for each squadron, at its own centre.
 	var made := 0
 	for id: int in ids:

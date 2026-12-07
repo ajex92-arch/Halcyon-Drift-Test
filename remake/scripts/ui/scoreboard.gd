@@ -23,9 +23,21 @@ extends PanelContainer
 ## and "Unseen" otherwise). Your own row is in the interface's highlight colour,
 ## dead pilots grey.
 ##
+## With the rule switch "bounties" on (the feature has running_bounty), each table has an eighth column, FIGURE_TITLE ("On head"):
+## the running bounty the pilot carries, "+300" in the ace colour, and an empty cell for a pilot who carries nothing. It is written
+## for every pilot, an unseen enemy included, as the Earned column is. The title is made in code when the feature is there (the
+## grid keeps 7 columns and today's titles without it), put at index 7 of the grid, and the old cells are rebuilt at the new size.
+##
 ## WHO USES IT: HudPanels makes it from scenes/ui/scoreboard.tscn for
 ## pilots (shown while Tab is held). AdmiralBoard makes one from the same
 ## scene for its Pilots tab, setting `embedded` first.
+
+## The title of the eighth column, the running bounty a pilot carries (only with the rule switch "bounties" on).
+const FIGURE_TITLE := "On head"
+## The width of that column in pixels, as wide as its neighbours Minions and Earned.
+const FIGURE_WIDTH := 80.0
+## The columns a table has without the feature (Pilot to Status); the eighth is the figure.
+const BASE_COLUMNS := 7
 
 ## The game world (set by setup()).
 var world: World
@@ -134,6 +146,8 @@ func _refresh() -> void:
 		# one row per pilot (each row is one label per column). A new cell
 		# copies the size of the title at the top of its column.
 		var g := _grids[t]
+		if g.columns == BASE_COLUMNS and _figure_feature() != null:
+			_add_figure_column(g)
 		var need := (rows.size() + 1) * g.columns
 		while g.get_child_count() < need:
 			var title: Label = g.get_child(g.get_child_count() % g.columns)
@@ -153,6 +167,32 @@ func _refresh() -> void:
 	_fit()
 
 
+## The bounty feature when this match has it and it can say what a pilot carries (running_bounty), else null.
+func _figure_feature() -> Object:
+	var f: Object = world.features.get("bounties")
+	if f != null and f.has_method("running_bounty"):
+		return f
+	return null
+
+
+## Give grid `g` its eighth column: make the title Label (FIGURE_TITLE, the look and the width of its neighbours), put it at index 7
+## of the grid (right after the seven titles), throw away every cell after it (the old seven-column rows, which _refresh rebuilds at
+## the new size) and only then say the grid has 8 columns, so the title row never lacks a cell.
+func _add_figure_column(g: GridContainer) -> void:
+	var title := Label.new()
+	title.text = FIGURE_TITLE
+	title.theme_type_variation = &"MistText"
+	title.add_theme_font_size_override("font_size", 12)
+	title.custom_minimum_size = Vector2(FIGURE_WIDTH, 0)
+	g.add_child(title)
+	g.move_child(title, BASE_COLUMNS)
+	for i in range(g.get_child_count() - 1, BASE_COLUMNS, -1):
+		var old := g.get_child(i)
+		g.remove_child(old)
+		old.queue_free()
+	g.columns = BASE_COLUMNS + 1
+
+
 ## Feature hook: the extra heading text of team `t`: whatever the feature
 ## modules in World.features that have scoreboard_note(team) -> String say
 ## (FeatsFeature lists the team's feats). "" when no feature is on. It goes
@@ -166,6 +206,16 @@ func _feature_notes(t: int) -> String:
 		if f.has_method("scoreboard_note"):
 			out += str(f.call("scoreboard_note", t))
 	return Rules.display_label(out)
+
+
+## The tag after a pilot's callsign: "" for a computer pilot, " (you)" for the human, " (you, deputy)" while the deputy flies
+## the human's ship (Deputy.mark): the row stays yours and says who is at the controls.
+static func name_tag(p: PilotProfile) -> String:
+	if not p.is_human:
+		return ""
+	if p.state == "flying" and p.ship != null and is_instance_valid(p.ship) and Deputy.mark(p.ship) == "deputy":
+		return " (you, deputy)"
+	return " (you)"
 
 
 ## Write pilot `p` (of team `t`) into row `r` of grid `g` (row 0 is the
@@ -189,8 +239,20 @@ func _fill_row(g: GridContainer, r: int, p: PilotProfile, t: int, vt: int) -> vo
 	if p.role == "admiral":
 		status = "Admiral · " + status
 	# Step 2: the cells, left to right, and the row's colour.
-	var vals := [p.callsign + (" (you)" if p.is_human else ""), ship, p.kda(), str(p.minion_kills), str(p.monster_kills), Util.money(p.earned), status]
+	var vals := [p.callsign + Scoreboard.name_tag(p), ship, p.kda(), str(p.minion_kills), str(p.monster_kills), Util.money(p.earned), status]
+	# With the bounty feature the eighth value is the running bounty the pilot carries ("+300"), empty when they carry nothing; it is
+	# written for every pilot, an unseen enemy included, as the Earned total is.
+	var figure := 0
+	var feature := _figure_feature()
+	if feature != null:
+		figure = int(feature.call("running_bounty", p))
+	if g.columns > BASE_COLUMNS:
+		vals.append("+%d" % figure if figure > 0 else "")
 	for c in g.columns:
 		var l: Label = g.get_child((r + 1) * g.columns + c)
 		UiKit.set_text(l, vals[c])
 		l.add_theme_color_override("font_color", UiKit.accent() if p.is_human else (Palette.MIST if p.state == "dead" else Palette.ICE))
+	# Step 3: the eighth cell's colour, after the loop above has set every cell's: the ace colour for a pilot who carries a bounty,
+	# the row's usual colour for one who carries nothing.
+	if g.columns > BASE_COLUMNS and figure > 0:
+		(g.get_child((r + 1) * g.columns + BASE_COLUMNS) as Label).add_theme_color_override("font_color", Palette.ACE)

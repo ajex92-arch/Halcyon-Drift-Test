@@ -17,6 +17,9 @@ extends RefCounted
 ##     run (Ship.run_locked()) it holds its heading instead: it does not
 ##     turn, it ignores sideways thrust, and sideways drift is damped whatever
 ##     the flight assist says; the main engine and the brake still work.
+##     A hard turn costs speed on the hulls whose handling row sets turn_cost
+##     (the Scout, Fighter and Lance): the part of the steering turn above the
+##     free share (turn_free) of the turning speed shrinks the speed each tick.
 ##   - move() actually moves the ship with Godot's move_and_slide(), which
 ##     slides along anything solid instead of passing through it, adds a
 ##     small bounce, and makes hard crashes hurt (gently). Touching anything
@@ -53,9 +56,11 @@ static func fly(ship: Ship, dt: float) -> void:
 	var turn := ship.f_turn * snap * (1.0 - ship.f_bleed * speed_frac)
 	var to_face := c.face_point - ship.global_position
 	var rot0 := ship.rotation
+	var steer := 0.0
 	if not run and to_face.length_squared() > 4.0:
 		var diff := Util.ang_diff(ship.rotation, to_face.angle())
-		ship.rotation = Util.wrap_angle(ship.rotation + clampf(diff, -turn * dt, turn * dt))
+		steer = clampf(diff, -turn * dt, turn * dt)
+		ship.rotation = Util.wrap_angle(ship.rotation + steer)
 	# The pull aside of unequal engine pods (a ship with parts only; see ShipSystems.pull_aside()).
 	if not run and ship.parts != null:
 		var pull := ship.parts.pull_aside(ship.f_turn, maxf(c.forward, 0.0))
@@ -114,6 +119,12 @@ static func fly(ship: Ship, dt: float) -> void:
 		ship.velocity = f * fspd + lat * exp(-ship.f_assist * dt)
 	# A tiny drag on everything (about 1.8% of the speed per second).
 	ship.velocity *= exp(-0.018 * dt)
+	# A hard turn costs speed on a hull whose handling row sets turn_cost: the steering turn of this
+	# tick (a rate, radians per second) above the free share of the turning speed shrinks the speed.
+	if ship.f_turn_cost > 0.0:
+		var excess := maxf(0.0, absf(steer) / dt - ship.f_turn_free * ship.f_turn)
+		if excess > 0.0:
+			ship.velocity *= exp(-ship.f_turn_cost * excess * dt)
 
 	# Step 5: tell ShipVisual which engines are burning (0..1 each).
 	ship.thrust_main = c.forward if c.forward > 0.05 else 0.0

@@ -146,6 +146,19 @@ func _bump(d: Dictionary, p: PilotProfile) -> void:
 	d[p] = int(d.get(p, 0)) + 1
 
 
+## The pilot profile that dealt the killing blow `d`, or null: a bought ship's crew is not a pilot, so its blow gives null.
+static func pilot_of(d: DamageInfo) -> PilotProfile:
+	var p := d.source_profile as PilotProfile
+	if p != null and p.is_crew:
+		return null
+	return p
+
+
+## True when blow `d` is an enemy pilot's kill of ship `s` (a pilot's blow on the other team, and the victim is not a bought ship's crew).
+static func is_pilot_kill(s: Ship, d: DamageInfo) -> bool:
+	return pilot_of(d) != null and pilot_of(d).team != s.team and not (s.profile != null and s.profile.is_crew)
+
+
 ## A unit died (Events.unit_killed): `u` is the unit, `d` the killing blow.
 ## See HOW IT WORKS.
 func on_unit_killed(world: World, u: Unit, d: DamageInfo) -> void:
@@ -155,11 +168,11 @@ func on_unit_killed(world: World, u: Unit, d: DamageInfo) -> void:
 		return
 	# A minion finished off by an enemy pilot: a last hit for that ship size.
 	if u.kind == Unit.K_MINION:
-		var mk := d.source_profile as PilotProfile
+		var mk := pilot_of(d)
 		if mk != null and mk.team != u.team:
 			_add_size("minions", d.source_size)
 		return
-	if u.kind == Unit.K_SHIP:
+	if u.kind == Unit.K_SHIP and not ((u as Ship).profile != null and (u as Ship).profile.is_crew):
 		_ship_died(world, u as Ship, d)
 
 
@@ -179,7 +192,7 @@ func _ship_died(world: World, s: Ship, d: DamageInfo) -> void:
 		if cause == "pilot":
 			pilot_deaths_late += 1
 	# Step 2: the 10% contributors (Economy's assist rule) and the helpers.
-	var killer := d.source_profile as PilotProfile
+	var killer := pilot_of(d)
 	var who := Economy.contributors(world, s, WINDOW, MIN_SHARE)
 	var enemy_pilots := 0
 	for p: PilotProfile in who:
@@ -224,7 +237,7 @@ func _ship_died(world: World, s: Ship, d: DamageInfo) -> void:
 ## unit that fired: "minion", "turret", "mothership", "derelict",
 ## "repair_bay", or "other".
 func _cause(d: DamageInfo) -> String:
-	if d.source_profile != null:
+	if pilot_of(d) != null:
 		return "pilot"
 	if d.kind == Rules.W_COLLISION:
 		return "rock"

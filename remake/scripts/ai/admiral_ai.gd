@@ -131,8 +131,8 @@ var fleet: AdmiralFleet
 ## standard, v0 and weak). AdmiralPlan.next_step reads them at step 3.
 var plan_front: Array = []
 ## The deputy this Admiral is the hands of, or null for a normal computer Admiral. A deputy's Admiral skips the steps
-## that only the human seat has (Deputy.allows): the waypoint, sieges, the mothership move, the field, and the fleet
-## layer while the human is there.
+## that only the human seat has (Deputy.allows): the mothership move always, and the waypoint, sieges, the field and the
+## fleet layer while the human is there.
 var deputy: Deputy
 
 

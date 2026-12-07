@@ -385,13 +385,13 @@ func think_lane(ship: Ship) -> void:
 	brain.intent = ""
 	if brain.fallback_t > 0.0:
 		return
-	# Step 4: assault. Once the enemy mothership is in reach, big ships put
+	# Step 4: assault. Once the enemy mothership is in reach and seen, big ships put
 	# their main guns on it; their point defense and flak deal with the
 	# defenders (who respawn right there and would otherwise soak every
 	# shot).
 	if ts.siege_phase == "assault" and not ship.is_small():
 		var ems := world.mothership(1 - ship.team)
-		if ems != null and ems.alive and ems.hull_dist(ship.global_position) < PilotTargeting.main_reach(ship) * 1.05:
+		if ems != null and ems.alive and ems.visible_to(ship.team) and ems.hull_dist(ship.global_position) < PilotTargeting.main_reach(ship) * 1.05:
 			brain.target = ems
 			brain.lock_target = ems
 			brain.intent = "push"
@@ -604,7 +604,7 @@ func siege_point(lane: String, ship: Ship) -> Vector2:
 ## Jungle state. Big ships can't fly the jungle, so they go back to the
 ## lane. Small ships pick a derelict camp (the nearest, with camps on the
 ## enemy's half counting 6,000 further), fly to 450 from it, and shoot it
-## once within 1,200 if nothing better is in range. With no camp, back to
+## once within 1,200 if seen and nothing better is in range. With no camp, back to
 ## the lane.
 func think_jungle(ship: Ship) -> void:
 	var brain := ai
@@ -642,7 +642,7 @@ func think_jungle(ship: Ship) -> void:
 				continue
 			# Our side's quadrants first (a camp on the centre line is on both
 			# sides).
-			var mine := absf(d.global_position.x - MapLayout.CX) < 1.0 or (d.global_position.x < MapLayout.CX) == (ship.team == Rules.HALCYON)
+			var mine := absf(d.global_position.x - MapLayout.CX) < 1.0 or MapLayout.home_side(d.global_position) == ship.team
 			var dist := d.global_position.distance_to(ship.global_position) + (0.0 if mine else 6000.0)
 			if dist < bd:
 				bd = dist
@@ -651,9 +651,9 @@ func think_jungle(ship: Ship) -> void:
 	brain.target = brain.targeting.pick_target(ship, PilotTargeting.engage_range(ship))
 	if brain.camp != null:
 		brain.goal = brain.camp.global_position + (ship.global_position - brain.camp.global_position).normalized() * 450.0
-		# Close to the camp with nothing else to shoot: take the camp itself,
+		# Close to the camp, our team seeing it and nothing else to shoot: take it,
 		# unless we just gave it up because it was hidden behind rocks.
-		if brain.target == null and ship.global_position.distance_to(brain.camp.global_position) < 1200.0 \
+		if brain.target == null and brain.camp.visible_to(ship.team) and ship.global_position.distance_to(brain.camp.global_position) < 1200.0 \
 				and not (brain.skip_id != 0 and brain.camp.get_instance_id() == brain.skip_id and brain.world.time < brain.skip_until):
 			brain.target = brain.camp
 	else:

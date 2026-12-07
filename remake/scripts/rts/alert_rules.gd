@@ -81,7 +81,7 @@ func _read_events() -> int:
 			"ship_lost":
 				var id := int((rec["data"] as Dictionary).get("squad", 0))
 				var squad := world.squads.get(id) as Squad
-				if squad != null and _is_bought(squad) and squad.member_uids.is_empty() and not _lost.has(id):
+				if squad != null and _is_bought(squad) and squad.member_uids.is_empty() and squad.aboard == 0 and not _lost.has(id):
 					_lost[id] = true
 					var list: AlertList = world.alerts[team]
 					list.drop_in_cell("squadron_under_attack", rec["pos"])

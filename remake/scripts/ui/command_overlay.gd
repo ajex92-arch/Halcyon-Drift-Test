@@ -20,7 +20,7 @@ extends Node2D
 ## sends `selection_changed`. Selection by clicking works while the Admiral is docked (or the board is open
 ## over a flying Admiral), never while their own ship is flying: there a click fires the guns.
 ## Orders: every order is `world.orders.submit(Order.make(kind, team, ADMIRAL_SEAT, true, ...))`. The smart
-## right-click (smart_order_at) sends Move for a click on open ground, Attack for a click on an enemy unit the
+## right-click (smart_order_at; with Shift the order is added to the squadron's list, with Ctrl put first) sends Move for a click on open ground, Attack for a click on an enemy unit the
 ## team sees (the enemy mothership too), Escort for a friendly ship and Defend for a structure of ours; our mothership says
 ## "Retreat: later stage" and sends nothing. The answer of the last click is in `result_text`
 ## (the card prints it) and arrives by `result_changed`.
@@ -55,9 +55,9 @@ const TOOL_TEXT := {
 	"verb_merge": "Click the squadron the selected ones should merge into",
 	"verb_goal": "Click a ship to escort, a lane to push or a spot to defend",
 }
-## The verb a right-click on each kind of target would be when its order comes with a later stage (an enemy sends Attack now,
-## a friendly ship Escort, a structure of ours Defend).
-const LATER_VERBS := {"base": "Retreat"}
+## The verb a right-click on each kind of target would be when its order comes with a later stage (none now: an enemy sends
+## Attack, a friendly ship Escort, a structure of ours Defend and our mothership Retreat).
+const LATER_VERBS := {}
 
 ## The game world (set by setup()).
 var world: World
@@ -71,6 +71,9 @@ var sel_squads: Array[int] = []
 var sel_base := false
 ## The sticky Add toggle: every click and box adds to the selection (the Shift route for the mouse only).
 var add_mode := false
+## The mode the next order of the squadron cells carries: "replace" (the plain order), or "append" and "front" after the Then
+## and First cells (the left-only routes of Shift and Ctrl on the right-click). One order uses it and puts it back to "replace".
+var next_mode := "replace"
 ## The squadron under the pointer now (-1 for none): it gets a dashed ring.
 var hover_squad := -1
 ## The answer of the last order click, in words, and whether it was a success.
@@ -420,7 +423,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif select_allowed() and (not sel_squads.is_empty() or world.mode3()):
 				# In mode 3 the click is swallowed even with nothing selected, so it never fires the special.
 				if not sel_squads.is_empty():
-					RtsSquadOrders.smart_order_at(self, p)
+					_right_click_order(mb, p)
 				get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _press_screen != Vector2.INF and not _dc_done:
 		var mm := event as InputEventMouseMotion
@@ -428,6 +431,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			_drag_from = _press_world
 		if _drag_from != Vector2.INF:
 			_drag_to = get_global_mouse_position()
+
+
+## The right click with squadrons selected: Shift+right-click on the numbered dot of a waiting order takes that order off its list;
+## otherwise the smart order, plain (replace), with Shift added to the end of the list (append) and with Ctrl put first (front).
+func _right_click_order(mb: InputEventMouseButton, p: Vector2) -> void:
+	if mb.shift_pressed:
+		var dot := OrderLines.dot_at(self, p, RtsSquadOrders.view_px(world))
+		if not dot.is_empty():
+			RtsSquadOrders.remove_entry(self, int(dot[0]), int(dot[1]))
+			return
+	var mode := "append" if mb.shift_pressed else ("front" if mb.ctrl_pressed else "replace")
+	RtsSquadOrders.smart_order_at(self, p, mode)
 
 
 ## The left button went down on the map: note where (the click acts on release); a double-click acts now.

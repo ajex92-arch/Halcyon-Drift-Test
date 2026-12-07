@@ -1,13 +1,13 @@
 class_name RecallFeature
 extends Node2D
 ## WHAT THIS IS: the feature module for the "recall" rule variant (idea A3
-## of the pacing_downtime fork): "Recall". Press T and the ship "channels" (a
+## of the pacing_downtime fork): "Recall". Press the period key and the ship "channels" (a
 ## calm countdown) for 8, 10 or 12 seconds, then docks at the mothership
 ## from wherever it is, with the normal full repair. It cuts the long flight
 ## home after a fight, and it lets a hurt ship escape for good.
 ##
 ## HOW IT WORKS: --variant=recall:on installs this object under the World.
-##   - Starting: the human presses T (the key is added to the controls here)
+##   - Starting: the human presses the period key (the key is added to the controls here and listed in KeyMapClash.VARIANT_KEYS, so the key check sees it)
 ##     or an AI pilot decides to (see below). Allowed when the ship is alive,
 ##     has no recall running, the pilot's cooldown is over, and the mothership
 ##     is working.
@@ -68,7 +68,7 @@ var bar: Control = null
 var _ring_shown := false
 
 
-## Plug the feature into match `w`: add the T key, the tick hook, the ring's
+## Plug the feature into match `w`: add the period key, the tick hook, the ring's
 ## drawing layer and (with a window) the HUD bar.
 func install(w: World) -> void:
 	world = w
@@ -76,7 +76,7 @@ func install(w: World) -> void:
 	if not InputMap.has_action("recall"):
 		InputMap.add_action("recall")
 		var ev := InputEventKey.new()
-		ev.physical_keycode = KEY_T
+		ev.physical_keycode = KEY_PERIOD
 		InputMap.action_add_event("recall", ev)
 	w.tick_hooks.append(tick)
 	# The bar needs a screen; headless runs have none.
@@ -131,7 +131,7 @@ func _cancel(ship: Ship, why: String) -> void:
 
 # --- every tick ----------------------------------------------------------------------------------
 
-## The tick hook (World.tick_hooks): read the human's T key, then advance
+## The tick hook (World.tick_hooks): read the human's period key, then advance
 ## every recall by `dt` seconds and cancel or complete it.
 func tick(dt: float) -> void:
 	# Step 1: the human's key.

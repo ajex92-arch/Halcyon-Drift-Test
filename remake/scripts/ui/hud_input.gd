@@ -103,6 +103,10 @@ func handle(event: InputEvent) -> void:
 	# would drop the release: a tap or a hold is told apart by the release.
 	if event.is_action("wheel") and _wing_key(event):
 		return
+	# Step 0a: the team key (T, or the mouse's fourth button): a tap answers the order waiting for you or pings Look here, a
+	# hold opens the team wheel. The same timing as the order key; it needs the same early place for the same reason.
+	if hud.team_wheel.key(event):
+		return
 	# Step 0b: the target's mouse button (the middle click). It never marks the event used, so the camera still gets the press and the
 	# release and a drag still pans; a release near the press (a click, not a drag) marks a target.
 	if event is InputEventMouseButton and event.is_action("target", true):
@@ -158,12 +162,13 @@ func handle(event: InputEvent) -> void:
 			hud._toggle_help()
 			_handled()
 		elif k.pressed and event.is_action("cancel"):
-			if hud.wing_wheel.is_open or hud.order_wheel.is_open or _wheel_down >= 0:
-				# The order wheel (the fleet wheel or the wing wheel) closes first, giving no order (also over the pause
+			if hud.wing_wheel.is_open or hud.order_wheel.is_open or hud.team_wheel.is_open or hud.team_wheel.holding() or _wheel_down >= 0:
+				# The order wheel (the fleet wheel, the wing wheel or the team wheel) closes first, giving no order (also over the pause
 				# menu and in Look around).
 				_wheel_down = -1
 				hud.wing_wheel.close()
 				hud.order_wheel.close()
+				hud.team_wheel.cancel()
 			else:
 				hud.pause_menu.back()
 			_handled()
@@ -214,11 +219,12 @@ func handle(event: InputEvent) -> void:
 	# Step 6: Esc cancels an armed map tool first; otherwise it closes
 	# every panel; with nothing to cancel or close it opens the pause menu.
 	elif event.is_action("cancel"):
-		if hud.wing_wheel.is_open or hud.order_wheel.is_open or _wheel_down >= 0:
-			# The order wheel (the fleet wheel or the wing wheel) closes first, giving no order.
+		if hud.wing_wheel.is_open or hud.order_wheel.is_open or hud.team_wheel.is_open or hud.team_wheel.holding() or _wheel_down >= 0:
+			# The order wheel (the fleet wheel, the wing wheel or the team wheel) closes first, giving no order.
 			_wheel_down = -1
 			hud.wing_wheel.close()
 			hud.order_wheel.close()
+			hud.team_wheel.cancel()
 		elif hud.overlay.tool != "":
 			hud.overlay.disarm()
 		elif hud._any_panel_open():
@@ -375,9 +381,13 @@ func _wing_key(event: InputEvent) -> bool:
 	return true
 
 
-## Once a frame (Hud._process): draw the order wheel (the Admiral's fleet wheel, or the pilot's wing wheel) when the key
-## has been down for WHEEL_OPEN_MS.
+## Once a frame (Hud._process): draw the team wheel, and the order wheel (the Admiral's fleet wheel, or the pilot's wing wheel),
+## when their key has been down for WHEEL_OPEN_MS.
 func wing_tick() -> void:
+	# The team wheel opens on its own timing, and while it is open no other wheel opens.
+	hud.team_wheel.tick()
+	if hud.team_wheel.is_open:
+		return
 	if _wheel_down < 0 or Time.get_ticks_msec() - _wheel_down < WHEEL_OPEN_MS:
 		return
 	if hud.world.human_role == "admiral":
@@ -436,6 +446,11 @@ func _target_may_act() -> bool:
 func target_tick() -> void:
 	if hud.world != null and hud.world.phase == "play":
 		TargetKeys.tick(hud.world)
+
+
+## Is the order key (X) down, its press seen and its release not yet? The team wheel stays shut while it is.
+func wheel_held() -> bool:
+	return _wheel_down >= 0
 
 
 ## The order key's hold is over without its release (a click on the open fleet wheel used it, or the wheel closed

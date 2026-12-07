@@ -336,7 +336,7 @@ func _pick_part(ship: Ship, target: Unit, parts: ShipSystems, now: int) -> void:
 		parts.mark_aim(ship.uid, ship.team, part_idx, part_until)
 
 
-## A structure worth attacking now (DESIGN A9: push the wave into turrets),
+## A structure our team can see that is worth attacking now (DESIGN A9: push the wave into turrets),
 ## or null. Either the nearest enemy turret within PUSH_RANGE of our
 ## station whose backdoor protection is off (our minions are within 1,440
 ## of it; the AI wants this whether or not the damage modifiers are kept) and
@@ -369,7 +369,7 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 	var best: Unit = null
 	var bd := INF if weighted else PUSH_RANGE
 	for t: Turret in world.turrets:
-		if not t.alive or t.team == ship.team or t.team == Rules.NEUTRAL or not t.is_built():
+		if not t.alive or t.team == ship.team or t.team == Rules.NEUTRAL or not t.is_built() or not t.visible_to(ship.team):
 			continue
 		if brain.skip_id != 0 and t.get_instance_id() == brain.skip_id and world.time < brain.skip_until:
 			continue
@@ -402,7 +402,7 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 	var post: Unit = null
 	var post_d := PUSH_RANGE
 	for p: DefensePost in world.posts:
-		if not p.alive or p.team == ship.team:
+		if not p.alive or p.team == ship.team or not p.visible_to(ship.team):
 			continue
 		if brain.skip_id != 0 and p.get_instance_id() == brain.skip_id and world.time < brain.skip_until:
 			continue
@@ -419,7 +419,7 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 		return post
 	# Step 2: no turret or post: the enemy mothership, if it is close enough.
 	var ems := world.mothership(1 - ship.team)
-	if ems != null and ems.alive and ems.hull_dist(station) < PUSH_RANGE + 1500.0:
+	if ems != null and ems.alive and ems.visible_to(ship.team) and ems.hull_dist(station) < PUSH_RANGE + 1500.0:
 		if not ship.is_small() or Ships.has_role(ship.hull_id, "siege") or brain.senses.minions_at_hull(ems, ship.team, 2500.0) >= 3:
 			# (ms:nosmall: a small non-bomber ship never pushes the mothership.)
 			if FeatureRegistry.active_for(world, ship.team, "ms") and MsNosmallFeature.skips(ship):

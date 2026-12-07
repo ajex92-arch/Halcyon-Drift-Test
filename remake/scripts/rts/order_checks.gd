@@ -6,7 +6,8 @@ extends RefCounted
 ## tier runs again on the tick the order is carried out, because the world has moved on.
 ##
 ## HOW IT WORKS: static functions that only read the world. at_once() asks, in order:
-## is the kind known, does it have anything to carry it out, is the sender allowed,
+## is the kind known, does it have anything to carry it out, is the mode one the game
+## knows and built for the kind (a list mode is built for OrderKinds.MODE_KINDS), is the sender allowed,
 ## are the target and settings valid, is a speed change allowed (not with two human
 ## seats), do the units and squadrons it names still exist, do the Admiral's own
 ## rules say no (the same *_blocker functions the map tools use for the green and red
@@ -25,7 +26,13 @@ static func at_once(w: World, q: OrderQueue, o: Dictionary) -> String:
 	var kind := str(o.get("kind", ""))
 	if not OrderKinds.ALL.has(kind):
 		return OrderKinds.TEXT_UNKNOWN
-	if not q.has_applier(kind) or str(o.get("mode", "replace")) != "replace":
+	if not q.has_applier(kind):
+		return OrderKinds.TEXT_UNBUILT
+	# A mode the game does not know is not valid; a mode other than "replace" is built only for the kinds of MODE_KINDS.
+	var mode := str(o.get("mode", "replace"))
+	if not OrderKinds.MODES.has(mode):
+		return OrderKinds.TEXT_VALUE
+	if mode != "replace" and not OrderKinds.MODE_KINDS.has(kind):
 		return OrderKinds.TEXT_UNBUILT
 	# A replay of the human plays the human's orders from the log: a screen's order is refused. The
 	# computer Admirals and pilots go on thinking for themselves (they do the same as in the recorded

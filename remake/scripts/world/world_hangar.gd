@@ -63,7 +63,9 @@ func launch(p: PilotProfile, at_bay: RepairBay = null) -> Ship:
 	# Make the ship and give it a driver: the keyboard and mouse
 	# (PlayerController) for a human, the pilot's AI brain otherwise.
 	var s := world.spawner.spawn_pilot_ship(p, pos, facing)
-	s.controller = PlayerController.new(world) if p.is_human else world.pilot_ai.get(p)
+	var dep: Deputy = world.orders.deputy if world.orders != null else null
+	var deputy_flies := dep != null and dep.flies_seat and p.role == "admiral"
+	s.controller = PlayerController.new(world) if p.is_human and not deputy_flies else world.pilot_ai.get(p)
 	p.ship = s
 	p.state = "flying"
 	# The pilot's wingmen (if any) launch with them and take their places.

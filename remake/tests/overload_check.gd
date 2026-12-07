@@ -703,6 +703,7 @@ func _case_state_box() -> void:
 		var trect := Rect2(box.end.x - tw, y + 10.0 - asc, tw, asc + desc)
 		_expect(tw <= box.size.x, "(j3) '%s' is %.0f wide, wider than its box (%.0f)" % [words, tw, box.size.x])
 		_expect(readout.encloses(trect), "(j3) '%s' %s is not inside the readout %s" % [words, trect, readout])
+		_expect(trect.end.x <= ShipStatus.W - 4.0, "(j3) '%s' ends at x %.1f, past %.1f (4 px inside the readout's right edge)" % [words, trect.end.x, ShipStatus.W - 4.0])
 		_expect(not trect.intersects(label_rect), "(j3) '%s' %s meets the energy label %s" % [words, trect, label_rect])
 		line += " '%s' x %.0f-%.0f;" % [words, trect.position.x, trect.end.x]
 	print("overload_check: (j3) the state box is x %.0f-%.0f (the readout ends at %.0f);%s the energy label at its longest ends at x %.0f (%s font width)" % [box.position.x, box.end.x, ShipStatus.W, line, label_rect.end.x, "measured" if measured else "estimated"])

@@ -44,7 +44,7 @@ func setup(w: World, ps: PostSite, instant: bool) -> void:
 	kind = Unit.K_POST
 	size_class = Rules.SIZE_STRUCTURE
 	var d: Dictionary = PostData.POST
-	radius = float(d["radius"])
+	radius = float(d["radius"]) * MapLayout.POST_SCALE
 	hull_max = float(d["hull"])
 	hull_resist = float(d["resist"])
 	vision_radius = float(d["vision"])

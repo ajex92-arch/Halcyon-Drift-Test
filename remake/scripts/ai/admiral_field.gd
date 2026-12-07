@@ -34,10 +34,25 @@ extends RefCounted
 ## Every trip is written to `trips` (start, end, reason, how it ended),
 ## announced on Events.admiral_field and printed as ONE line when it ends,
 ##   FIELD_TRIP t=<start s> team=<0|1> reason=<...> dur=<s> result=<...> hull=<id> resupplies=<n>
-## where result is "docked", "destroyed" or "match_end" (the match, or the
+## where result is "docked", "destroyed", "handed_back" (the human took the ship back in the middle of a trip they were away from:
+## see THE TAKEOVER) or "match_end" (the match, or the
 ## test run, ended while the ship was out: World.end_field_trips()). The
 ## cloud logs can be counted with these lines. The two team news lines
 ## go to the admiral's own team.
+##
+## THE TAKEOVER (a deputy's field only): when the human goes away with their own ship already flying, there is no launch to make, so
+## Deputy asks take_over() for the ship instead. It makes the seat's brain if there is none (or reuses it, giving it a fresh plan from
+## where the ship is, with `recalled` false and no home reason), and opens a trip at once from where the ship is. The trip's reason is
+## the trigger that holds (defend, pilots_down), else the word "takeover"; with no trigger the field's own recall (above) flies the ship
+## home after MIN_TRIP and docks it. The takeover is one `f` line (op "takeover", the reason, the lane to cover). When the human
+## gives the ship back (their next input) Deputy calls end_handed_back(): the trip closes with the result word "handed_back" (an
+## `f` line with the op "end"), and the ship is not recalled, since it is the human's again.
+##
+## THE WAIT AFTER A DESTROYED TRIP (a deputy's field only): the launch from docked has no test of how dangerous the field is, so a
+## seat shot down at once is launched again after COOLDOWN, again and again. While the deputy may fly the seat (_deputy_may_fly(): the
+## human away), the launch from docked therefore also waits RELAUNCH_WAIT_S seconds after the last trip that ended "destroyed"
+## (`last_destroyed_at`, set in _end). A computer team's field (`deputy_seat` false) and a computer-only match never wait. The same
+## wait covers the launches of a docked-away seat. The mid-trip repair launch is not touched.
 ##
 ## THE EDGE CASES (all tested in tests/seats_probe.gd):
 ##   - The ship is destroyed: MatchRules.on_pilot_died() puts the admiral back
@@ -61,9 +76,13 @@ extends RefCounted
 ##     for a human admiral; AdmiralMothershipMover then does not try (and
 ##     does not use up its 2-minute timer).
 ##   - A human and the computer never share an admiral seat: the seat is
-##     chosen at the start and locked, and a team with a human admiral has no
-##     AdmiralAI (so no AdmiralField). A human pilot's seat is never launched
-##     by this part.
+##     chosen at the start and locked. A team with a human admiral has an
+##     AdmiralAI only as the deputy's hands (Deputy), and its field (`deputy_seat`)
+##     flies the human's own seat only while the human is away: it makes the
+##     seat's brain at its first launch, spends none of the seat's credits (the hull
+##     the seat picked, else the free scout), never counts the chair as needed and
+##     is recalled home when the human is back. A human pilot's seat is never
+##     launched by this part.
 ##
 ## RANDOM NUMBERS: none of its choices uses a random number. The trigger, the
 ## lane to cover, and when to launch or recall depend only on the match state
@@ -72,7 +91,8 @@ extends RefCounted
 ## random sequence, seeded by --seed) and PilotAI's creation at the start of
 ## the match; no real-world clock is read.
 ##
-## WHO USES IT: AdmiralAI makes one (AdmiralAI.field) and calls update().
+## WHO USES IT: AdmiralAI makes one (AdmiralAI.field) and calls update(). Deputy calls take_over() and end_handed_back()
+## for the human's ship.
 ## Tests read `trips` and may set `force_reason` (tests/perf_probe.gd keeps
 ## the admiral in space for its worst-case runs; tests/seats_probe.gd).
 ## World.end_field_trips() closes a running trip at the end of a match.
@@ -80,7 +100,8 @@ extends RefCounted
 ##
 ## THE MATCH LOG (F461): every decision made here that changes the match is
 ## written to the match log as an `f` line on its tick (_note(): "launch" with
-## the reason and the lane to cover, "recall", "resume", "end" with how, and
+## the reason and the lane to cover, "takeover" with the reason and the lane (the deputy took the human's flying ship over),
+## "recall", "resume", "end" with how ("handed_back" among them), and
 ## "reason" for a further reason during a trip). A replay of the computer
 ## Admirals (--admiral-replay) does not think, so update() never runs there:
 ## OrderQueue.replay_ai() calls replay() with each logged line instead.
@@ -94,6 +115,9 @@ const MIN_TRIP := AdmiralProfileData.TABLE["field_min_trip_s"][0] / 1000.0
 ## After a trip ends the admiral waits this long (seconds) before it may
 ## launch for a new one.
 const COOLDOWN := AdmiralProfileData.TABLE["field_cooldown_s"][0] / 1000.0
+## A deputy's field (while the human is away) waits this long (seconds) after a trip that ended "destroyed" before it launches again
+## (a feel value, the default: the user sees it after play).
+const RELAUNCH_WAIT_S: float = 60.0
 
 ## The game world (the admiral's seat, the team's pilots and the clock).
 var world: World
@@ -122,13 +146,20 @@ var on_trip := false
 var trip := {}
 ## Every trip so far, oldest first. Each entry is a Dictionary: "team",
 ## "start" (match time in seconds), "end" (match time, -1 while it runs),
-## "reason" ("defend", "pilots_down" or the forced name), "ended" ("" while it
-## runs, then "docked", "destroyed" or "match_end"), "hull" (the hull id it
+## "reason" ("defend", "pilots_down", "takeover" or the forced name), "ended" ("" while it
+## runs, then "docked", "destroyed", "handed_back" or "match_end"), "hull" (the hull id it
 ## flew), "resupplies" (how many times a damaged ship went home and out
 ## again) and "reasons" (every reason that held during the trip).
 var trips: Array = []
 ## Match time (seconds) before which the admiral may not launch again.
 var cooldown_until := 0.0
+## Match time (seconds) at which the last trip that ended "destroyed" ended (a very early time before any); a deputy's field waits
+## RELAUNCH_WAIT_S from it.
+var last_destroyed_at: float = -1e9
+## True for the field of a deputy's Admiral (Deputy._apply sets it): the Admiral's ship is the human's, so this field
+## flies it only while the human is away, with a brain made at the first launch, never spends the seat's credits, and never
+## counts the chair as needed (the deputy never moves the mothership).
+var deputy_seat := false
 
 
 ## Remember the world and our team, and find the admiral's seat and brain
@@ -144,10 +175,32 @@ func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	enabled = not Game.opt("no-admiral-field", false) and prof.on("field")
 
 
+## The deputy of the match (set by Deputy.install), or null.
+func _deputy() -> Deputy:
+	return world.orders.deputy if world.orders != null else null
+
+
+## May this field fly the human's Admiral seat now? Only a deputy's field, and only while the human is away.
+func _deputy_may_fly() -> bool:
+	if not deputy_seat:
+		return false
+	var dep := _deputy()
+	return dep != null and dep.away
+
+
+## Must a launch from docked still wait at match time `now`? Only a deputy's field while it may fly the human's seat, and only for
+## RELAUNCH_WAIT_S after the last trip that ended "destroyed" (see THE WAIT AFTER A DESTROYED TRIP).
+func _waits_after_destroyed(now: float) -> bool:
+	return _deputy_may_fly() and now < last_destroyed_at + RELAUNCH_WAIT_S
+
+
 ## One look at the admiral's seat (see HOW IT WORKS). AdmiralAI calls it
 ## once a second, at the end of its think. `ts` is our team's shared state.
 func update(ts: TeamState) -> void:
-	if not enabled or profile == null or brain == null:
+	if not enabled or profile == null:
+		return
+	# The human's seat has no brain: only a deputy's field, while the human is away, goes on (it makes the brain at its launch).
+	if brain == null and not _deputy_may_fly():
 		return
 	# Step 1: which trigger is on right now ("" = none), and whether the
 	# mothership needs the chair for its fall-back.
@@ -169,7 +222,7 @@ func update(ts: TeamState) -> void:
 				else:
 					_note("end", "docked")
 					_end("docked")
-			elif reason != "" and not chair and (force_reason != "" or now >= cooldown_until):
+			elif reason != "" and not chair and (force_reason != "" or now >= cooldown_until) and not _waits_after_destroyed(now):
 				var ms := view.own_ms()
 				if ms != null and ms.alive:
 					_launch_step(reason)
@@ -207,14 +260,21 @@ func _note(op: String, a: String = "", b: String = "") -> void:
 
 ## A replay of the computer Admirals (--admiral-replay) calls this for each
 ## `f` line of the match log, on the line's tick, in place of update(): the
-## decision `op` ("launch", "recall", "resume" or "end") is carried out as the
+## decision `op` ("launch", "takeover", "recall", "resume", "end" or "reason") is carried out as the
 ## log has it, with its words `a` and `b`. Nothing is decided here.
 func replay(op: String, a: String, b: String) -> void:
-	if not enabled or profile == null or brain == null:
+	if not enabled or profile == null:
+		return
+	if brain == null and not _deputy_may_fly():
 		return
 	match op:
 		"launch":
 			_launch_step(a, b)
+		"takeover":
+			# The deputy takes the human's flying ship over, with the log's reason (a) and lane (b).
+			var dep := _deputy()
+			if dep != null:
+				dep.replay_takeover(a, b)
 		"recall":
 			brain.recalled = true
 			brain.home_reason = "recall"
@@ -245,6 +305,9 @@ func trigger(ts: TeamState) -> String:
 ## hull and more than 2,000 from home) and the order needs a docked admiral.
 ## A weak admiral (test option) never moves the mothership, so it never does.
 func chair_needed() -> bool:
+	# A deputy never moves the mothership, so its field never needs the chair.
+	if deputy_seat:
+		return false
 	if not prof.on("mover") or not bool(Rules.tune("mothership_move_needs_dock", true)):
 		return false
 	return AdmiralMothershipMover.fallback_due(world, team, prof)
@@ -326,15 +389,27 @@ func _resume() -> void:
 ## gives the lane the log has (`lane`, a String); null works it out.
 func _launch(lane: Variant = null) -> bool:
 	var ts := world.teams[team]
+	# A deputy's field makes the human seat's brain now, at its first launch (never at match start: the brain draws a random number).
+	if brain == null:
+		if not _deputy_may_fly():
+			return false
+		brain = PilotAI.new(world, profile)
+		world.pilot_ai[profile] = brain
 	# Step 1: buy a hull the same way an AI pilot does at the hangar; with
-	# the mothership offline, only a free scout.
+	# the mothership offline, only a free scout. A deputy spends none of the human seat's credits: it flies the hull
+	# the seat has picked, else the free scout.
 	var ms := view.own_ms()
-	if ms != null and ms.available():
+	if ms != null and ms.available() and not deputy_seat:
 		brain.shopping.shop()
 	if profile.hull_id == "":
 		profile.buy_hull(Ships.FREE_HULL, ts)
-	# Step 2: launch. A fresh ship starts a fresh plan, on the right lane.
+	# Step 2: launch. A fresh ship starts a fresh plan, on the right lane. The deputy's ship gets the brain, not a PlayerController.
+	var dep: Deputy = _deputy() if deputy_seat else null
+	if dep != null:
+		dep.flies_seat = true
 	if world.launch(profile) == null:
+		if dep != null:
+			dep.flies_seat = false
 		return false
 	brain._reset_after_launch()
 	if lane != null:
@@ -342,6 +417,46 @@ func _launch(lane: Variant = null) -> bool:
 	else:
 		brain.cover_lane = cover_lane() if trigger(ts) == "pilots_down" else ""
 	return true
+
+
+## The deputy takes the human's flying ship over (Deputy._try_takeover calls this; a deputy's field only, while the human is away): make
+## the seat's brain if there is none, or reuse it with a fresh plan from where the ship is (recalled false, no home reason), and open a
+## trip now. A trip left open by an earlier absence (its ship has docked since) is closed first ("docked"). A live takeover (`lane` null)
+## picks the reason (the trigger that holds, else "takeover"), the lane to cover and writes the "takeover" line; a replay passes the
+## log's `reason` and `lane`. Returns the brain, or null when this field cannot fly the seat.
+func take_over(ts: TeamState, reason: String = "", lane: Variant = null) -> PilotAI:
+	if not deputy_seat or not enabled or profile == null or not _deputy_may_fly():
+		return null
+	if on_trip:
+		_note("end", "docked")
+		_end("docked")
+	if brain == null:
+		brain = PilotAI.new(world, profile)
+		world.pilot_ai[profile] = brain
+	# A ship already in flight needs the fresh plan _reset_after_launch gives (state, targets, timers, path, recalled false) and no
+	# home reason left from an earlier recall.
+	brain._reset_after_launch()
+	brain.home_reason = ""
+	var why := reason
+	if lane == null:
+		why = trigger(ts)
+		if why == "":
+			why = "takeover"
+		brain.cover_lane = cover_lane() if why == "pilots_down" else ""
+		_note("takeover", why, brain.cover_lane)
+	else:
+		brain.cover_lane = str(lane)
+	_begin(why)
+	return brain
+
+
+## The human took the ship back: close the running trip with the result word "handed_back" (an "end" line in the match log). The ship
+## is not recalled. Does nothing when no trip is running.
+func end_handed_back() -> void:
+	if not on_trip:
+		return
+	_note("end", "handed_back")
+	_end("handed_back")
 
 
 ## Open a new trip record for a launch that just worked (`reason` is why),
@@ -357,15 +472,19 @@ func _begin(reason: String) -> void:
 
 
 ## Close the running trip: it ended in the way `result` says ("docked",
-## "destroyed" or "match_end"). Prints the trip's FIELD_TRIP line. A trip
+## "destroyed", "handed_back" or "match_end"). Prints the trip's FIELD_TRIP line. A trip
 ## that ended by a landing or a loss starts the cooldown for the next launch.
 func _end(result: String) -> void:
 	if not on_trip:
 		return
 	on_trip = false
+	if deputy_seat and _deputy() != null:
+		_deputy().flies_seat = false
 	trip["end"] = world.time
 	trip["ended"] = result
 	cooldown_until = world.time + prof.f("field_cooldown_s")
+	if result == "destroyed":
+		last_destroyed_at = world.time
 	Events.admiral_field.emit(team, false, result)
 	print("FIELD_TRIP t=%.1f team=%d reason=%s dur=%.1f result=%s hull=%s resupplies=%d" % [float(trip["start"]), team, trip["reason"],
 		world.time - float(trip["start"]), result, trip["hull"], int(trip["resupplies"])])

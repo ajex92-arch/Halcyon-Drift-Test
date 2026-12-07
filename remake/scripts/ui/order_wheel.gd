@@ -2,8 +2,8 @@ class_name OrderWheel
 extends Control
 ## WHAT THIS IS: the Admiral's fleet wheel. Hold X while flying (field mode, or mode 3 with the command view open)
 ## and it opens under the mouse: eight orders in a ring, clockwise from the top (Attack-move here, Move here, Hold
-## here, Stop, Defend here, Escort me, Retreat, Push this lane). All but Attack-move and Retreat work; those two are drawn
-## dim with "later stage" under their name and give no order. Let go of the key over an order and it is given to the
+## here, Stop, Defend here, Escort me, Retreat, Push this lane). All but Attack-move work; that one is drawn
+## dim with "later stage" under its name and gives no order (Retreat sends the squadrons home to dock). Let go of the key over an order and it is given to the
 ## selected squadrons (every squadron when none is selected), aimed where the mouse was when the key went down; let
 ## go in the middle, or press Esc, and nothing is. A left click on an order gives it too. A tap of the key (not a
 ## hold) is the smart order (Hud.field_tap). Under the ring the build strip (BuildStrip) shows the ten hulls: while the
@@ -39,7 +39,7 @@ const TEXT_SIZE := 14
 const SLICES := [
 	["attack_move", ["Attack-move", "later stage"], false], ["move", ["Move here"], true], ["hold", ["Hold here"], true],
 	["stop", ["Stop"], true], ["defend", ["Defend here"], true], ["escort", ["Escort me"], true],
-	["retreat", ["Retreat", "later stage"], false], ["push", ["Push lane"], true],
+	["retreat", ["Retreat"], true], ["push", ["Push lane"], true],
 ]
 
 ## The HUD this belongs to.

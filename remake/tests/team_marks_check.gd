@@ -16,6 +16,9 @@ extends Node
 ## How many checks failed.
 var _fails := 0
 
+## How many times the draw callback ran to its last line (a runtime error inside it stops it short; a lambda copies the locals it captures, so the counter is a member).
+var _draw_runs := 0
+
 
 ## main.gd calls this once, right after the World is built (the World is not needed).
 func setup(_w: World) -> void:
@@ -184,7 +187,7 @@ func _teeth() -> void:
 	_check("ring angles: no tooth under the 12 o'clock mark", clear)
 
 
-## Draw every entry once on a real canvas item: none may error.
+## Draw every entry once on a real canvas item: none may error, and the callback must reach its last line (counted in _draw_runs).
 func _draws() -> void:
 	var node := Node2D.new()
 	add_child(node)
@@ -196,9 +199,10 @@ func _draws() -> void:
 			for base in [TeamMarks.DISC, TeamMarks.SQUARE, TeamMarks.DIAMOND]:
 				TeamMarks.icon(node, base, Vector2(20 + 20.0 * float(base), 50), 6.0, team, 1.0, true)
 		TeamMarks.teeth(node, Vector2(60, 60), 7.0, TeamMarks.ring_angles(4, PI / 4.0), 2.4, 2.2, Palette.CINDER)
+		_draw_runs += 1
 	)
 	node.queue_redraw()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_check("draw: every entry ran", is_instance_valid(node))
+	_check("draw: every entry ran", _draw_runs >= 1, "%d draws" % _draw_runs)
 	node.queue_free()

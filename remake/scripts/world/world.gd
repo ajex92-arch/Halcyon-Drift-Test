@@ -171,6 +171,9 @@ var events_rts: RtsEvents
 ## Each team's ranked alert list, index = team (AlertList), fed from events_rts.
 ## Data only: no screen draws it yet.
 var alerts: Array = [null, null]
+## Each team's list of live pings and orders to a named pilot, index = team (PingBook), made by
+## PingOrders.install(). Only the PING and ANSWER handlers and the computer pilots' hook change it.
+var pings: Array = [null, null]
 ## The computer admiral of each team, [Aurelian, Vhorr]. null where a human
 ## is admiral (or with the "no-admiral-ai" test switch).
 var admiral_ai: Array = [null, null]

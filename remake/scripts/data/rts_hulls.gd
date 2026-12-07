@@ -94,6 +94,21 @@ const WARP_CLEAR := 60.0
 ## How far ahead of the bow the "mothership" rally point is, in world units.
 const RALLY_AHEAD := 1200.0
 
+# --- the dock and the refit --------------------------------------------------------------
+
+## What a refit costs, as a whole-number percent of the price of the missing ships (100: the full unit price of each missing
+## ship, the same ore as a new one). Default 100; set by the lead after the first play.
+const REFIT_PRICE_SHARE := 100
+## How long a refit takes, as a whole-number percent of the build time of the same ships made new (a squadron of three takes
+## BUILD_TICKS_SQUADRON, so one missing ship takes a third of it at 100). Default 100; set by the lead after the first play.
+const REFIT_TICKS_SHARE := 100
+## The fewest ticks every docked squadron stays inside the mothership before it launches again (10 seconds). Default 600; set by
+## the lead after the first play.
+const DOCK_TURNAROUND_TICKS := 600
+## How long a ship takes to slide into the mothership, in ticks (the undock slide reversed). It is only drawn: the ship is
+## aboard from the first tick. Default 90; set by the lead after the first play.
+const DOCK_TICKS := 90
+
 # --- the bought ships' brain ---------------------------------------------------------------
 
 ## The skill (0 to 1) of the pilot brain that flies a bought ship until the squad
@@ -218,6 +233,20 @@ static func unit_price(hull_id: String) -> int:
 ## What the Admiral pays for an item of `count` ships of `hull_id`, in whole credits.
 static func price_of(hull_id: String, count: int) -> int:
 	return unit_price(hull_id) * count
+
+
+## What the Admiral pays to rebuild `missing` ships of `hull_id` at the dock, in whole credits (REFIT_PRICE_SHARE percent of
+## the unit price for each).
+@warning_ignore("integer_division")
+static func refit_price(hull_id: String, missing: int) -> int:
+	return unit_price(hull_id) * missing * REFIT_PRICE_SHARE / 100
+
+
+## How many ticks a refit of `missing` ships of `hull_id` takes (REFIT_TICKS_SHARE percent of the same share of a full
+## build: a third of a squadron's build time for one missing ship of three).
+@warning_ignore("integer_division")
+static func refit_ticks(hull_id: String, missing: int) -> int:
+	return build_ticks(hull_id) * missing * REFIT_TICKS_SHARE / (max_count(hull_id) * 100)
 
 
 # --- the Admiral's mix -------------------------------------------------------------------------

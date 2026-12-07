@@ -48,9 +48,24 @@ const W := 430.0
 ## Height of the readout (pixels).
 const H := 132.0
 ## Centre of the shield diamond, from the readout's top-left (pixels).
-const DIAMOND_C := Vector2(66, 66)
+const DIAMOND_C := Vector2(66, 54)
+## The one factor the shield diagram is scaled by (1.0 was its first size): the arcs' radius and thickness, the armour
+## ring, the ship icon with its pips and the click circles all follow it, so a click still lands on what is drawn.
+## It is 0.8 so that the diagram, with its focus outline, ends above the "Focus: ..." line (vent_check (h)).
+const DIAMOND_SCALE := 0.8
 ## Radius of the shield arcs (pixels).
-const DIAMOND_R := 46.0
+const DIAMOND_R := 46.0 * DIAMOND_SCALE
+## The most of the whole shield one zone can hold in any focus (Rules.FOCUS_WEIGHTS and the hulls' own rows): half.
+## The widest arc is drawn for this share (arc_thick()).
+const MAX_ZONE_SHARE := 0.5
+## The gap (pixels) between a focused zone's arc and its outline, measured from the arc's outer edge.
+const OUTLINE_GAP := 3.0
+## The width (pixels) of the focused zone's outline.
+const OUTLINE_W := 2.0
+## The size (pixels) of the focus line's text.
+const FOCUS_SIZE := 11
+## The focus line's baseline, from the readout's top edge (pixels).
+const FOCUS_BASE := H - 8.0
 ## Screen direction of each zone: front up, rear down, left, right.
 ## (Angles in radians: a full turn is 2 x PI; 0 points right, PI / 2
 ## points down.)
@@ -70,17 +85,17 @@ const ROUTE_Y := 55.0
 ## How tall the energy routing buttons are (pixels): 24, so a click lands easily (the WCAG 2.5.8 floor).
 const ROUTE_H := 24.0
 ## The radius (pixels) of the click circle on the ship icon in the middle of the shield diamond (balance).
-const CENTRE_R := 18.0
+const CENTRE_R := 18.0 * DIAMOND_SCALE
 ## How near the middle (pixels) a click on a zone can be. Between CENTRE_R and this, and outside the zone wedges, a
 ## click does nothing, so a small slip never picks a neighbour.
-const ZONE_INNER := 24.0
+const ZONE_INNER := 24.0 * DIAMOND_SCALE
 ## How far from the middle (pixels) a click on a zone can be.
-const ZONE_OUTER := 62.0
+const ZONE_OUTER := 62.0 * DIAMOND_SCALE
 ## How far (degrees) either side of its direction a zone takes a click: the same 38 degrees the arcs are drawn with.
 const ZONE_HALF_DEG := 38.0
 
 ## Radius (pixels) of the armour ring, inside the shield arcs.
-const ARMOUR_R := 30.0
+const ARMOUR_R := 30.0 * DIAMOND_SCALE
 ## Thickness (pixels) of the armour ring.
 const ARMOUR_W := 3.0
 ## The gap (radians) left between two neighbouring armour sections.
@@ -90,7 +105,7 @@ const ARMOUR_LOW := 0.34
 ## How long (seconds) a section pulses after it turns black.
 const ARMOUR_PULSE := 0.4
 ## Half the length (pixels) of the part pips' span on the ship icon: the hull's length fills twice this, nose to tail.
-const PIP_SPAN := 14.0
+const PIP_SPAN := 14.0 * DIAMOND_SCALE
 ## The radius (pixels) of a part pip.
 const PIP_R := 1.8
 ## The colour of the hard part of the energy bar (blocked shield damage the battery holds):
@@ -150,7 +165,7 @@ func set_ship(s: Ship) -> void:
 ## (the ship icon) or "".
 ## The diamond's rule: within CENTRE_R of the middle is balance; between ZONE_INNER and ZONE_OUTER and within
 ## ZONE_HALF_DEG of a zone's direction is that zone; anything else (the diagonal gaps, the ring between) is
-## nothing. The rear zone's wedge reaches down over the "Focus" line, so a click on those words picks the rear zone.
+## nothing. The zones end above the "Focus" line, so a click on those words picks nothing.
 func part_at(p: Vector2) -> String:
 	var w := W - ROUTE_X - 10.0
 	var bw := (w - 9.0) / 4.0
@@ -265,9 +280,9 @@ func _draw_diamond() -> void:
 	var c := DIAMOND_C
 	for z in 4:
 		# Step 1: thickness from this zone's share of the whole shield:
-		# 3 px plus up to 14 px more (a zone with half the shield is 17 px).
+		# 3 px plus up to 14 px more (a zone with half the shield is 17 px), times DIAMOND_SCALE.
 		var share := sh.cap(z) / maxf(1.0, sh.max_total)
-		var thick := 3.0 + 14.0 * share / 0.5
+		var thick := arc_thick(share)
 		var mid: float = ZONE_ANGLE[z]
 		# Each arc covers 38 degrees either side of its direction.
 		var half := deg_to_rad(38.0)
@@ -287,12 +302,12 @@ func _draw_diamond() -> void:
 		# balanced).
 		var focused := sh.focus != Rules.FOCUS_BALANCED and sh.focus - 1 == z
 		if focused:
-			draw_arc(c, r + thick * 0.5 + 3.0, mid - half, mid + half, 18, UiKit.accent(), 2.0, true)
+			draw_arc(c, r + thick * 0.5 + OUTLINE_GAP, mid - half, mid + half, 18, UiKit.accent(), OUTLINE_W, true)
 	_draw_armour_ring(c)
 	# Ship icon, nose up. Its colour slides ("lerps", short for linear
 	# interpolation: mixes in a straight line) from green to red as the
 	# hull drops.
-	var pts := PackedVector2Array([c + Vector2(0, -15), c + Vector2(10, 11), c + Vector2(0, 6), c + Vector2(-10, 11)])
+	var pts := PackedVector2Array([c + Vector2(0, -15) * DIAMOND_SCALE, c + Vector2(10, 11) * DIAMOND_SCALE, c + Vector2(0, 6) * DIAMOND_SCALE, c + Vector2(-10, 11) * DIAMOND_SCALE])
 	var hull_col := Palette.REPAIR.lerp(Palette.CINDER, 1.0 - ship.hull_frac())
 	draw_colored_polygon(pts, Palette.with_alpha(hull_col, 0.85))
 	draw_polyline(pts + PackedVector2Array([pts[0]]), Palette.ICE, 1.0, true)
@@ -302,7 +317,7 @@ func _draw_diamond() -> void:
 	var focus_text := "Focus: %s" % Rules.FOCUS_NAMES[sh.focus]
 	if ship.focus_cd > 0.0:
 		focus_text += " (%.1fs)" % ship.focus_cd
-	_text(Vector2(8, H - 8), focus_text, 11, UiKit.accent() if ship.focus_cd <= 0.0 else Palette.MIST)
+	_text(Vector2(8, FOCUS_BASE), focus_text, FOCUS_SIZE, UiKit.accent() if ship.focus_cd <= 0.0 else Palette.MIST)
 
 
 ## Draw the armour ring inside the shield arcs: one tiled arc for each armour section,
@@ -477,6 +492,31 @@ static func ability_line(s: Ship) -> Dictionary:
 	if s.energy.value < float(s.def["special_energy"]):
 		return {"text": "%s: needs %d energy" % [label, int(s.def["special_energy"])], "col": Palette.MIST}
 	return {"text": "%s: ready (right-click / G)" % label, "col": Palette.ICE}
+
+
+## The thickness (pixels) of a shield arc for a zone holding `share` (0..1) of the whole shield: 3 px plus up to 14 px
+## more (so a zone with MAX_ZONE_SHARE is 17 px), all times DIAMOND_SCALE. A static function so the drawing and a
+## check use one rule.
+static func arc_thick(share: float) -> float:
+	return (3.0 + 14.0 * share / 0.5) * DIAMOND_SCALE
+
+
+## How far (pixels) from DIAMOND_C any part of the shield diagram can be drawn: the arcs' radius, half of the widest arc
+## (arc_thick() of MAX_ZONE_SHARE), the gap to the focus outline and the outline's own width, which is the outermost thing
+## drawn (the red flash is 2 px wider than its arc, so it stays inside the outline). A static function so a check can call it.
+static func diamond_extent() -> float:
+	return DIAMOND_R + arc_thick(MAX_ZONE_SHARE) * 0.5 + OUTLINE_GAP + OUTLINE_W * 0.5
+
+
+## The lowest y (readout pixels) any part of the shield diagram can draw: the rear zone's focus outline at its widest.
+static func diamond_bottom() -> float:
+	return DIAMOND_C.y + diamond_extent()
+
+
+## The top y (readout pixels) of the focus line's text when drawn with `font`: its baseline FOCUS_BASE minus the
+## font's ascent at FOCUS_SIZE.
+static func focus_top(font: Font) -> float:
+	return FOCUS_BASE - font.get_ascent(FOCUS_SIZE)
 
 
 ## The rectangle (readout pixels) that the ability line's text `t` covers when drawn with `font`: from the

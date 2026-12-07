@@ -18,8 +18,10 @@ extends RefCounted
 ##   3. Write the node into the map. A node that belongs to one team (a lane
 ##      turret site of kind "outer", "inner" or "inhibitor", or "jungle_team" in
 ##      the jungle) is authored for Aurelian only, so it is written twice: once
-##      as it is and once mirrored for Vhorr ("hal_top_outer" and
-##      "cin_top_outer", say). A node on the centre line ("jungle_shared" in the
+##      as it is and once copied for Vhorr by the plan's symmetry
+##      (MapLayout.partner(); "hal_top_outer" and "cin_top_outer", say; under
+##      the half-turn Vhorr's copy of the top lane's site stands on the bottom
+##      lane and is "cin_bot_outer"). A node on the centre line ("jungle_shared" in the
 ##      jungle) is shared, so it is written once.
 ##   4. Keep later rocks out: lane wall rocks must stay out of the node
 ##      (MapBuilder.node_keep), and fill rocks must stay out of it with 250
@@ -54,24 +56,25 @@ func run() -> void:
 		var kind: String = nd["kind"]
 		var mirrored := MapLayout.is_team_kind(kind)
 		var slots: int = int(nd["slots"])
-		var slot_pos := _slot_positions(p, lane, slots, nd.get("slot_dir", Vector2.ZERO))
+		var slot_pos := _slot_positions(p, lane, slots, nd.get("slot_dir", Vector2.ZERO), bool(nd.get("slot_on_centre", false)))
 		var ores := _ore_rocks(p, MapLayout.ore_rocks_of(nd), not mirrored, _free_lanes(nd, p, mirrored))
 		# Step 3: a node near one team is written for both teams (t = 0 Aurelian
-		# as authored, t = 1 Vhorr mirrored), with its slots and ore mirrored too.
+		# as authored, t = 1 Vhorr's copy by the plan's symmetry), with its slots
+		# and ore copied too (a lane site's copy stands on the partner lane).
 		if mirrored:
 			for t in 2:
-				var mp := p if t == 0 else MapLayout.mirror(p)
+				var mp := p if t == 0 else MapLayout.partner(p)
 				var sp := PackedVector2Array()
 				for s in slot_pos:
-					sp.append(s if t == 0 else MapLayout.mirror(s))
+					sp.append(s if t == 0 else MapLayout.partner(s))
 				var ore_list: Array = []
 				for o: Dictionary in ores:
-					ore_list.append({"pos": o["pos"] if t == 0 else MapLayout.mirror(o["pos"]), "r": o["r"]})
+					ore_list.append({"pos": o["pos"] if t == 0 else MapLayout.partner(o["pos"]), "r": o["r"]})
 				# "h_top" becomes "hal_top" or "cin_top", and "Halcyon Top"
 				# becomes "Halcyon Top" or "Cinder Top".
-				var id: String = ("hal" if t == 0 else "cin") + str(nd["id"]).substr(1)
+				var id: String = MapLayout.copy_id(str(nd["id"]), t)
 				var nm: String = str(nd["name"]).replace("Halcyon", Rules.TEAM_NAMES[t])
-				_add_node(id, nm, mp, kind, t, lane, float(nd["value"]), sp, ore_list)
+				_add_node(id, nm, mp, kind, t, lane if t == 0 else MapLayout.partner_lane(lane), float(nd["value"]), sp, ore_list)
 				# Step 4: keep later rocks out of this node.
 				mb.node_keep.append({"c": mp, "r": MapLayout.NODE_RADIUS})
 				mb.keep_out.append({"c": mp, "r": MapLayout.NODE_RADIUS + 250.0})
@@ -100,8 +103,11 @@ func _add_node(id: String, nm: String, pos: Vector2, kind: String, side: int, la
 ## Turret slots for a node at `p`: `n` spots (1, 2 or 3) in an arc on the
 ## side of the node that faces the nearest point of its lane (or, when
 ## `facing` is not zero, the way `facing` points), each MapLayout.NODE_RADIUS
-## + 140 world units from the node's centre.
-func _slot_positions(p: Vector2, lane: String, n: int, facing: Vector2) -> PackedVector2Array:
+## + 140 world units from the node's centre. A node with `on_centre` (a plan's lane
+## site) has the one slot on its centre instead.
+func _slot_positions(p: Vector2, lane: String, n: int, facing: Vector2, on_centre: bool = false) -> PackedVector2Array:
+	if on_centre:
+		return PackedVector2Array([p])
 	# Which way the lane is, seen from the node (straight up if the node
 	# sits exactly on the lane's centre line).
 	var dir := facing.normalized()

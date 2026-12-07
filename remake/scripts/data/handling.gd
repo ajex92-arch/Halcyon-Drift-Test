@@ -21,6 +21,10 @@ extends RefCounted
 ##   turn         turning speed [radians per second; a full turn is about
 ##                6.28 radians, so 3.14 = half a turn per second]
 ##   turn_bleed   the share of the turning speed lost at top speed [0..1]
+##   turn_cost    optional (missing = 0, no cost): how much speed a hard turn costs [per radian a
+##                second of turning above the free share]
+##   turn_free    optional (missing = 1.0): the share of the hull's turning speed that turns for
+##                free [0..1]
 ##   assist       flight-assist strength: how fast sideways drift is damped
 ##                away when not strafing [per second; higher = grippier]
 ##   cap_rate     how fast a speed over the cap is pulled back to it [per
@@ -87,18 +91,21 @@ const TABLE := {
 	# Scout: the fastest ship.
 	"scout": {
 		"accel": 600.0, "reverse": 380.0, "strafe": 440.0, "max": 720.0, "turn": 3.6, "turn_bleed": 0.04,
+			"turn_cost": 0.15, "turn_free": 0.5,
 		"assist": 0.6, "cap_rate": 2.8, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 30.0,
 		"spool": 0.0,
 	},
 	# Fighter: the all-round dogfighter.
 	"fighter": {
 		"accel": 540.0, "reverse": 360.0, "strafe": 420.0, "max": 640.0, "turn": 3.2, "turn_bleed": 0.05,
+			"turn_cost": 0.15, "turn_free": 0.5,
 		"assist": 0.7, "cap_rate": 2.6, "boost_mul": 1.9, "boost_cap": 1.34, "has_boost": true, "boost_drain": 32.0,
 		"spool": 0.0,
 	},
 	# Lance Fighter: a heavier beam fighter.
 	"lance": {
 		"accel": 480.0, "reverse": 330.0, "strafe": 360.0, "max": 600.0, "turn": 2.9, "turn_bleed": 0.07,
+			"turn_cost": 0.15, "turn_free": 0.5,
 		"assist": 0.8, "cap_rate": 2.5, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 32.0,
 		"spool": 0.0,
 	},

@@ -44,7 +44,7 @@ extends Node
 ##            that is already gone when the shield zone facing the shot is
 ##            empty. This is what a shield skip (pierce) changes.
 ##   Table 4: the same weapons and targets at rest: the percent of the armour of the
-##            section facing the shot (the most worn section of the front zone) that is
+##            section facing the shot (the most worn section of the zone facing the shot) that is
 ##            lost when the cell ends, "-" for a unit with no sections. A weak gun on a
 ##            whole thick section reads 0%: its shots glance (the glancing rule).
 ##   ROLE 1:  fighters do not kill capital ships alone, torpedoes do.
@@ -409,8 +409,11 @@ func _fire(target: Unit, wid: String, fast: bool) -> Dictionary:
 	# beside it, not along its length: the stand it needs along the hull's line
 	# (past the tip by the arming distance) is on ground where nothing reaches the
 	# target (the shooter would stand inside the map rock about 623 units out along the line).
+	var hit_zone := _zone_hit(target)
 	if from_side == "front" and target.hit_r > 0.0 and float(Weapons.WEAPONS[wid].get("arm", 0.0)) > 0.0:
 		dir = Vector2.UP
+		if target is Ship:
+			hit_zone = Rules.ZONE_LEFT
 	var aim_dir := -dir
 	# The distance is measured from the target's farthest reach (Unit.hit_reach(),
 	# the circle's size for a circle), so a torpedo still has its arming distance
@@ -466,7 +469,7 @@ func _fire(target: Unit, wid: String, fast: bool) -> Dictionary:
 		if target.shields != null:
 			target.shields.tick(DT, 1.0, 0.0)
 		# The first time the shield zone facing the shot is empty: how much of the hull is gone then.
-		if at_break < 0.0 and target.shields != null and target.shields.max_total > 0.0 and target.shields.values[_zone_hit(target)] <= 0.0:
+		if at_break < 0.0 and target.shields != null and target.shields.max_total > 0.0 and target.shields.values[hit_zone] <= 0.0:
 			at_break = minf(1.0, hull_lost / base_hull)
 		t += DT
 		if hull_lost >= base_hull:
@@ -484,12 +487,12 @@ func _fire(target: Unit, wid: String, fast: bool) -> Dictionary:
 	_flush()
 	var lost := hull_lost + shield_lost
 	# The armour of the section facing the shot, lost by now (-1 = no sections). The shot lands on the
-	# border of the two front sections of a big hull, so the most worn section of the front zone is read.
+	# border of the two front sections of a big hull, so the most worn section of the zone facing the shot is read.
 	var armour_lost := -1.0
 	if target.armour != null:
 		armour_lost = 0.0
-		var first_sec: int = target.armour.zone_first[_zone_hit(target)]
-		for k in int(target.armour.zone_count[_zone_hit(target)]):
+		var first_sec: int = target.armour.zone_first[hit_zone]
+		for k in int(target.armour.zone_count[hit_zone]):
 			var sec := first_sec + k
 			if target.armour.a_max[sec] > 0:
 				armour_lost = maxf(armour_lost, float(target.armour.a_max[sec] - target.armour.a_hp[sec]) / float(target.armour.a_max[sec]))

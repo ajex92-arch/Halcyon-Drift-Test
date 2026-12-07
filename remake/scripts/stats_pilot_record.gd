@@ -36,6 +36,7 @@ static var _kind_names := {}
 ## The width (world units) of one bucket of the hit-distance list, and how
 ## many buckets there are (the last one is "this far or farther").
 const DIST_BUCKET := 250.0
+## How many buckets the hit-distance list has.
 const DIST_BUCKETS := 9
 
 ## The pilot this page is about (their record: team, seat, kills ...).
@@ -49,7 +50,14 @@ var secs_in := {"flying": 0.0, "docked": 0.0, "dead": 0.0, "spooling": 0.0}
 var launches := 0
 ## Seconds flown per hull id, and launches per hull id.
 var hull_secs := {}
+## Launches per hull id.
 var hull_launches := {}
+## The pilot's first launch in a capital ship, as {"hull": hull id, "second": the page's clock
+## at that launch, "minute": that clock in whole minutes}; empty until it happens. The clock
+## is the match clock (World.time, read through the AI brain's world), so a match that starts
+## late gives the right minute. A page with no brain (the human's) has no world to read and
+## uses the sum of the four state clocks (secs_in) instead, which starts with the page.
+var first_capital := {}
 ## Per weapon kind name ("bolt", "lance", "torp", "flak", "pd", "shell",
 ## "ion"): {"shots": rounds fired (beam: ticks on), "hits": hits landed,
 ## "dmg": damage dealt after every damage rule, before the shields}.
@@ -57,17 +65,23 @@ var weapons := {}
 ## Hits landed and damage dealt, by the kind of unit hit ("ship", "minion",
 ## "turret", "derelict", ...: Unit.KIND_NAMES).
 var hits_by_target := {}
+## Damage dealt, by the kind of unit hit.
 var dmg_by_target := {}
 ## Damage taken: all of it (before the shields), the part that reached the
 ## hull, and the part that was crashing into rocks.
 var dmg_in := 0.0
+## The part of the damage taken that reached the hull.
 var dmg_in_hull := 0.0
+## The part of the damage taken that was crashing into rocks.
 var dmg_in_crash := 0.0
 ## Distance (world units) between shooter and target when a hit landed: the
 ## total and the count, for hits on enemy pilot ships and for all hits.
 var dist_ship_sum := 0.0
+## How many hits on enemy pilot ships (the count behind dist_ship_sum).
 var dist_ship_n := 0
+## The summed distance of all hits.
 var dist_all_sum := 0.0
+## How many hits in all (the count behind dist_all_sum).
 var dist_all_n := 0
 ## How many hits on enemy pilot ships landed at each distance: bucket i holds
 ## the distances from i x DIST_BUCKET up to (i + 1) x DIST_BUCKET, and the
@@ -75,6 +89,7 @@ var dist_all_n := 0
 var dist_hist: Array = []
 ## The ship seen on the last tick, and the cooldown of each of its guns then.
 var _ship: Ship = null
+## The cooldown of each gun of that ship on the last tick.
 var _cds: Array = []
 
 
@@ -110,6 +125,9 @@ func tick(dt: float) -> void:
 		_ship = ship
 		launches += 1
 		hull_launches[ship.hull_id] = int(hull_launches.get(ship.hull_id, 0)) + 1
+		if first_capital.is_empty() and Ships.HULLS.has(ship.hull_id) and Ships.size_of(ship.hull_id) == Rules.SIZE_CAPITAL:
+			var now := _match_clock()
+			first_capital = {"hull": ship.hull_id, "second": snappedf(now, 0.1), "minute": int(now / 60.0)}
 		_remember_cooldowns(ship)
 	hull_secs[ship.hull_id] = float(hull_secs.get(ship.hull_id, 0.0)) + dt
 	# Step 4: the guns. (A refit that adds a gun changes the list: start the
@@ -128,6 +146,17 @@ func tick(dt: float) -> void:
 		if fired > 0:
 			var w := _weapon(str(m.def.get("kind", "bolt")))
 			w["shots"] += fired
+
+
+## The match clock in seconds: World.time through the AI brain's world, or, for a
+## page with no brain, the sum of the four state clocks.
+func _match_clock() -> float:
+	if brain != null and brain.world != null:
+		return brain.world.time
+	var now := 0.0
+	for k: String in secs_in:
+		now += float(secs_in[k])
+	return now
 
 
 ## This pilot's ship hit `target` with the note `info`; `amount` is the
@@ -190,6 +219,7 @@ func to_dict() -> Dictionary:
 		"time_s": {"flying": snappedf(flying, 0.1), "docked": snappedf(float(secs_in["docked"]), 0.1),
 			"dead": snappedf(float(secs_in["dead"]), 0.1), "spooling": snappedf(float(secs_in["spooling"]), 0.1)},
 		"launches": launches, "hulls": hulls_out,
+		"first_capital": null if first_capital.is_empty() else first_capital.duplicate(), "capital_min": snappedf(capital_minutes(), 0.1),
 		"weapons": weapons_out, "shots": shots, "hits": hits, "hit_rate": _ratio(float(hits), float(shots)),
 		"hits_by_target": hits_by_target, "dmg_by_target": _snapped_map(dmg_by_target),
 		"dmg_out": snappedf(dmg_out, 0.1), "dmg_out_per_min": snappedf(dmg_out / mins, 0.1),
@@ -204,6 +234,16 @@ func to_dict() -> Dictionary:
 		out["skill"] = snappedf(brain.skill, 0.001)
 		out["temperament"] = brain.temperament
 	return out
+
+
+## The minutes this pilot has flown capital ships: the seconds of every capital hull in
+## hull_secs (the "hulls" part of to_dict()), divided by 60.
+func capital_minutes() -> float:
+	var secs := 0.0
+	for h: String in hull_secs:
+		if Ships.HULLS.has(h) and Ships.size_of(h) == Rules.SIZE_CAPITAL:
+			secs += float(hull_secs[h])
+	return secs / 60.0
 
 
 ## A few key numbers of the page (the totals so far), for the recorder's

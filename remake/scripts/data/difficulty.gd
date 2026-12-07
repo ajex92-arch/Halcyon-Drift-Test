@@ -3,7 +3,9 @@ extends RefCounted
 ## WHAT THIS IS: the difficulty levels of a single-player match, and the one thing
 ## each level changes: how much the enemy team earns. Easy, Medium, Hard, Very
 ## Hard and Extreme multiply everything the enemy team earns by 0.75, 1.0, 1.25,
-## 1.5 and 2.0. Nothing else changes: prices, rules and the AI stay the same.
+## 1.5 and 2.0. The level also decides whether the computer pilots of the enemy team fly the break turn
+## (BREAK_TURN: Hard, Very Hard and Extreme on). Nothing else changes: prices and rules stay the same, and so
+## does the rest of how the computer plays.
 ##
 ## HOW IT WORKS: the chosen level is held in one place, Game.difficulty (a level id
 ## such as "hard"). It comes from the launch option --difficulty=<level>, or from
@@ -70,10 +72,24 @@ const ORDER := [EASY, MEDIUM, HARD, VERY_HARD, EXTREME]
 const DEFAULT := MEDIUM
 ## The enemy team's income multiplier of each level: level id -> multiplier.
 const INCOME := {EASY: EASY_INCOME, MEDIUM: MEDIUM_INCOME, HARD: HARD_INCOME, VERY_HARD: VERY_HARD_INCOME, EXTREME: EXTREME_INCOME}
+## Which levels give the enemy team's computer pilots the break turn (PilotCombat.break_on()): level id -> on.
+const BREAK_TURN := {
+	## Easy: no break turn.
+	EASY: false,
+	## Medium: no break turn.
+	MEDIUM: false,
+	## Hard: the enemy's computer pilots break away from a tail.
+	HARD: true,
+	## Very Hard: the same.
+	VERY_HARD: true,
+	## Extreme: the same.
+	EXTREME: true,
+}
 ## Each level's name for players (the start screen's buttons).
 const LABELS := {EASY: "Easy", MEDIUM: "Medium", HARD: "Hard", VERY_HARD: "Very hard", EXTREME: "Extreme"}
-## The sentence the start screen ends every level's description with.
-const SCOPE_NOTE := "This changes the enemy's income in single player only."
+## The sentence the start screen ends every level's description with. The levels it names are typed here (a
+## constant cannot be built), and tests/difficulty_check.gd checks them against BREAK_TURN.
+const SCOPE_NOTE := "This changes the enemy's income in single player only. On Hard, Very hard and Extreme the enemy team's computer pilots also break away when a small ship sits on their tail."
 ## The name of an enemy multiplier that is none of the five (a tuned value): the
 ## tags then read "Custom" and the sentence "Custom: the enemy earns 140% ...".
 const CUSTOM_LABEL := "Custom"
@@ -97,6 +113,20 @@ static func team_income_mult(human_team: int, team: int) -> float:
 	if human_team < 0 or team == human_team or team < 0 or team > 1:
 		return 1.0
 	return income_mult(Game.difficulty)
+
+
+## Does level `level` give the enemy's computer pilots the break turn (false for a word that is not a level)?
+static func break_turn(level: String) -> bool:
+	return bool(BREAK_TURN.get(level, false))
+
+
+## Does team `team` fly the break turn in a match whose one human sits on team `human_team` (-1 = nobody is
+## human)? The chosen level's answer for the team without the human; false for the human's team, for a match
+## with no human and for the neutral team. PilotCombat.break_on() calls it.
+static func team_break_turn(human_team: int, team: int) -> bool:
+	if human_team < 0 or team == human_team or team < 0 or team > 1:
+		return false
+	return break_turn(Game.difficulty)
 
 
 ## The start screen's description of level `level`: what the enemy earns, then
@@ -170,13 +200,19 @@ static func result_line(mult: float) -> String:
 
 
 ## The How to play entry "Difficulty": the five levels, their multipliers (from
-## INCOME, in the order of the start screen) and the sentence that only the
-## enemy's income changes.
+## INCOME, in the order of the start screen) and the sentence that on the levels
+## of BREAK_TURN the enemy team's computer pilots also break away from a tail.
 static func help_text() -> String:
 	var parts := PackedStringArray()
+	var breaking := PackedStringArray()
 	for id: String in ORDER:
 		parts.append("%s %d%%" % [String(LABELS[id]), percent(income_mult(id))])
-	return "Single player only. The level picked on the start screen changes how much the enemy team earns, as a share of its normal income: %s. Only the enemy's income changes: your own team earns the normal income, and prices, rules and how the computer plays stay the same. The level shows as one word in the strip at the top right (the Admiral) or under the next-wave line in the top bar (a pilot); point at it for the full sentence. It shows on the scoreboard and on the end screen too." % ", ".join(parts)
+		if break_turn(id):
+			breaking.append(String(LABELS[id]))
+	var break_levels := breaking[0]
+	for i in range(1, breaking.size()):
+		break_levels += (" and " if i == breaking.size() - 1 else ", ") + breaking[i]
+	return "Single player only. The level picked on the start screen changes how much the enemy team earns, as a share of its normal income: %s. Your own team earns the normal income, and prices and rules stay the same. On %s the enemy team's computer pilots also break away when a small ship sits on their tail. The level shows as one word in the strip at the top right (the Admiral) or under the next-wave line in the top bar (a pilot); point at it for the full sentence. It shows on the scoreboard and on the end screen too." % [", ".join(parts), break_levels]
 
 
 ## The description of the level called `label` that earns `mult`: what the enemy

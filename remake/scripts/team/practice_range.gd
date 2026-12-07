@@ -125,7 +125,7 @@ func place_default_set() -> void:
 			for s: float in plan["side"]:
 				var want := origin + along * float(plan["along"]) + side * s
 				_place(kind, want, along)
-	_place("capital", PracticeDrones.CAPITAL_AT, Vector2.RIGHT)
+	_place("capital", PracticeDrones.capital_at(), Vector2.RIGHT)
 
 
 ## Make a drone of kind `kind` as near `want` as a clear spot allows: the place

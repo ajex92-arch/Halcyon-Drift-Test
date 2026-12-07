@@ -61,6 +61,11 @@ func shop() -> void:
 	var profile := brain.profile
 	var ts := brain.world.teams[profile.team]
 	var reserve := 120.0
+	# A saving pilot (the test option --pilot-save-for) only buys its capital hull.
+	var saving := Game.pilot_save_target(profile.slot)
+	if saving != "":
+		_shop_saving(saving, profile, ts, reserve)
+		return
 	# Step 1: the hull. Take the first hull on our wish list that is
 	# unlocked and that we can afford (counting the trade-in value of the
 	# hull we own now) with the reserve left over.
@@ -105,6 +110,20 @@ func shop() -> void:
 	# upgrade items to Mk II in list order while the reserve stays.
 	if g == "" and FeatureRegistry.active_for(brain.world, profile.team, "gear_mk2"):
 		GearMk2Feature.ai_upgrade(profile, reserve, GEAR_SMALL if profile.hull_id == "" or Ships.size_of(profile.hull_id) == Rules.SIZE_SMALL else GEAR_BIG)
+
+
+## The shop of a saving pilot (see shop()): it buys its target hull `target` when the
+## team has unlocked it and the credits plus the trade-in of its hull cover the price and
+## the `reserve`; otherwise it keeps its hull. With no hull at all it takes only the free
+## scout. No repair kits, modules or gear while it saves.
+func _shop_saving(target: String, profile: PilotProfile, ts: TeamState, reserve: float) -> void:
+	if profile.hull_id != target and ts.ship_unlocked(target):
+		var price: float = float(Ships.HULLS[target]["price"])
+		var trade := profile.hull_value() * Rules.HULL_TRADE_IN if profile.hull_id != "" else 0.0
+		if profile.credits + trade >= price + reserve:
+			profile.buy_hull(target, ts)
+	if profile.hull_id == "":
+		profile.buy_hull(Ships.FREE_HULL, ts)
 
 
 ## Hulls we want, best first. After 20:00 (1,200 seconds of game time) the
@@ -177,11 +196,17 @@ func wants_shopping(ship: Ship) -> String:
 	var far := ms == null or ms.hull_dist(ship.global_position) > 9000.0
 	# Step 5: a better hull from our wish list that we can afford (credits
 	# plus half our ship's value as trade-in, with 200 to spare).
+	var save_hull := Game.pilot_save_target(profile.slot)
 	for h: String in wish_list():
 		if h == ship.hull_id:
 			break
+		if save_hull != "" and h != save_hull:
+			continue
 		if ts.ship_unlocked(h) and profile.credits + ship.bounty_value() * Rules.HULL_TRADE_IN >= float(Ships.HULLS[h]["price"]) + 200.0:
 			return "hull:" + h
+	# A saving pilot buys no gear, so it never flies home for it.
+	if save_hull != "":
+		return ""
 	# Step 6: gear alone is worth the flight only with a good pile of
 	# credits (or when we'd want the repair anyway).
 	var g := next_gear()

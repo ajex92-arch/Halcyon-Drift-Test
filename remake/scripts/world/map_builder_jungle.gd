@@ -28,6 +28,9 @@ extends RefCounted
 ##      with a "gate") gets a straight road from the inside point of its gate
 ##      to its centre, which the mining drones follow. The road does not pass
 ##      a camp: the nodes are not part of the winding paths of step 3.
+## This part runs only when the plan's "generate" list has "jungle" on (the standard
+## map); a plan that writes out its own rocks gets its camps and entrances from the
+## plan step (MapBuilderPlan) instead.
 ## Every path is added together with its mirror copy (_add_path()). A path
 ## that ends at a centre camp meets its mirror copy there, which is what
 ## joins the jungle of Aurelian's half to the jungle of Vhorr's half: the
@@ -68,10 +71,10 @@ func run() -> void:
 	for cd: Dictionary in camp_list:
 		var p: Vector2 = cd["pos"]
 		mb.info.camps.append({"id": cd["id"], "type": cd["type"], "pos": p, "quad": cd["quad"]})
-		var mq: String = "tr" if cd["quad"] == "tl" else "br"
-		mb.info.camps.append({"id": mq + str(cd["id"]).substr(2), "type": cd["type"], "pos": MapLayout.mirror(p), "quad": mq})
+		var mq: String = MapLayout.partner_quad(cd["quad"])
+		mb.info.camps.append({"id": mq + str(cd["id"]).substr(2), "type": cd["type"], "pos": MapLayout.partner(p), "quad": mq})
 		mb.keep_out.append({"c": p, "r": MapLayout.CAMP_CLEAR_RADIUS})
-		mb.keep_out.append({"c": MapLayout.mirror(p), "r": MapLayout.CAMP_CLEAR_RADIUS})
+		mb.keep_out.append({"c": MapLayout.partner(p), "r": MapLayout.CAMP_CLEAR_RADIUS})
 	# The camps on the centre line: once each, since a mirror copy would stand
 	# on the camp itself.
 	for cd: Dictionary in MapLayout.CAMPS_CENTRE:
@@ -93,10 +96,10 @@ func run() -> void:
 		mb.gates.append({"corridor": corr["id"], "s": float(proj["s"]), "dir": dir, "edge": edge})
 		# The entrance as authored (t = 0) and mirrored (t = 1).
 		for t in 2:
-			var ent := {"quad": e["quad"] if t == 0 else ("tr" if e["quad"] == "tl" else "br"),
-				"lane": lane_pt if t == 0 else MapLayout.mirror(lane_pt),
-				"inside": inside if t == 0 else MapLayout.mirror(inside),
-				"edge": edge if t == 0 else MapLayout.mirror(edge)}
+			var ent := {"quad": e["quad"] if t == 0 else MapLayout.partner_quad(e["quad"]),
+				"lane": lane_pt if t == 0 else MapLayout.partner(lane_pt),
+				"inside": inside if t == 0 else MapLayout.partner(inside),
+				"edge": edge if t == 0 else MapLayout.partner(edge)}
 			mb.info.entrances.append(ent)
 		(by_quad[e["quad"]] as Array).append(inside)
 		# The short path through the gate: from 40 units inside the corridor
@@ -165,7 +168,7 @@ func _add_path(pl: PackedVector2Array) -> void:
 	mb.info.jungle_paths.append(pl)
 	var m := PackedVector2Array()
 	for p in pl:
-		m.append(MapLayout.mirror(p))
+		m.append(MapLayout.partner(p))
 	mb.info.jungle_paths.append(m)
 
 

@@ -1,6 +1,6 @@
 class_name HitMarkers
 extends Control
-## WHAT THIS IS: the hit markers (#111, the picture half; the sound is a later stage's): a small cross that shows the pilot where a
+## WHAT THIS IS: the hit markers (#111, the picture half; the sound half now lives in Sfx's hit route): a small cross that shows the pilot where a
 ## shot of theirs landed, in three strengths so the player can tell a shot the shields took from one that reached the hull from one
 ## that broke a shield zone. Drawing only: it listens to Events.hit_landed and changes nothing in the game (no field of a Unit, a
 ## Ship or the World is written).

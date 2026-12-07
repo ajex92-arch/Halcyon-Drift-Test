@@ -62,20 +62,44 @@ func _init(owner: Vision) -> void:
 
 ## Add one patch made of the cells whose centres lie inside an ellipse
 ## (centre `centre`, half-width `half_w` and half-height `half_h`, world
-## units). `kind` is "cloud" or "pocket" and `patch_name` the patch's name. A
-## cell that already belongs to a patch stays with the first one. Returns the
-## new patch's id, or 0 if no cell qualified.
-func add_ellipse(kind: String, centre: Vector2, half_w: float, half_h: float, patch_name: String = "") -> int:
+## units), turned about its centre by `rot_deg` whole degrees (0 = the ellipse's
+## width runs along x). `kind` is "cloud" or "pocket" and `patch_name` the patch's
+## name. A cell that already belongs to a patch stays with the first one. Returns
+## the new patch's id, or 0 if no cell qualified. With `rot_deg` 0 the test is the
+## plain axis-aligned one; a turned ellipse turns each cell's offset from the
+## centre back by `rot_deg` and then runs the same test.
+func add_ellipse(kind: String, centre: Vector2, half_w: float, half_h: float, patch_name: String = "", rot_deg: int = 0) -> int:
 	var cell := vision.cell
-	var x0 := clampi(int((centre.x - half_w) / cell), 0, vision.cols - 1)
-	var x1 := clampi(int((centre.x + half_w) / cell), 0, vision.cols - 1)
-	var y0 := clampi(int((centre.y - half_h) / cell), 0, vision.rows - 1)
-	var y1 := clampi(int((centre.y + half_h) / cell), 0, vision.rows - 1)
 	var list := PackedInt32Array()
-	for cy in range(y0, y1 + 1):
-		for cx in range(x0, x1 + 1):
-			var dx := ((float(cx) + 0.5) * cell - centre.x) / half_w
-			var dy := ((float(cy) + 0.5) * cell - centre.y) / half_h
+	if rot_deg == 0:
+		var x0 := clampi(int((centre.x - half_w) / cell), 0, vision.cols - 1)
+		var x1 := clampi(int((centre.x + half_w) / cell), 0, vision.cols - 1)
+		var y0 := clampi(int((centre.y - half_h) / cell), 0, vision.rows - 1)
+		var y1 := clampi(int((centre.y + half_h) / cell), 0, vision.rows - 1)
+		for cy in range(y0, y1 + 1):
+			for cx in range(x0, x1 + 1):
+				var dx := ((float(cx) + 0.5) * cell - centre.x) / half_w
+				var dy := ((float(cy) + 0.5) * cell - centre.y) / half_h
+				if dx * dx + dy * dy <= 1.0 and id_of[cx + cy * vision.cols] == 0:
+					list.append(cx + cy * vision.cols)
+		return add_cells(kind, list, patch_name)
+	# The turned ellipse: its bounding box has these half sides.
+	var c := cos(deg_to_rad(float(rot_deg)))
+	var s := sin(deg_to_rad(float(rot_deg)))
+	var reach_x := sqrt(half_w * half_w * c * c + half_h * half_h * s * s)
+	var reach_y := sqrt(half_w * half_w * s * s + half_h * half_h * c * c)
+	var tx0 := clampi(int((centre.x - reach_x) / cell), 0, vision.cols - 1)
+	var tx1 := clampi(int((centre.x + reach_x) / cell), 0, vision.cols - 1)
+	var ty0 := clampi(int((centre.y - reach_y) / cell), 0, vision.rows - 1)
+	var ty1 := clampi(int((centre.y + reach_y) / cell), 0, vision.rows - 1)
+	for cy in range(ty0, ty1 + 1):
+		for cx in range(tx0, tx1 + 1):
+			var ox := (float(cx) + 0.5) * cell - centre.x
+			var oy := (float(cy) + 0.5) * cell - centre.y
+			var u := ox * c + oy * s
+			var v := -ox * s + oy * c
+			var dx := u / half_w
+			var dy := v / half_h
 			if dx * dx + dy * dy <= 1.0 and id_of[cx + cy * vision.cols] == 0:
 				list.append(cx + cy * vision.cols)
 	return add_cells(kind, list, patch_name)

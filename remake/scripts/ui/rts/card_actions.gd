@@ -7,7 +7,7 @@ extends RefCounted
 ## HOW IT WORKS: static functions that take the card. Every order goes through the order queue as
 ## `world.orders.submit(Order.make(kind, team, Rules.ADMIRAL_SEAT, true, ...))`: no screen changes the match itself.
 ## Orders cells: Move, Defend, Escort, Push lane, Merge and Goal arm a click tool (the next left click sends the order; Goal picks
-## its order by what is clicked), Hold, Stop, Stance (the fire stance only) and Formation act at once on the selection
+## its order by what is clicked), Hold, Stop, Retreat (one press sends: the squadrons fly home and dock), Cancel retreat, Stance (the fire stance only) and Formation act at once on the selection
 ## (RtsSquadOrders); Position opens a pick of three (Hold, Manoeuvre, Roam) and the pick sets the chase setting (the move
 ## stance) of the selection; every other unbuilt verb says "Comes with a later stage". Build cells send PRODUCE like the old Yard tab
 ## did: the hull, the squadron size from the view's yard choices (never more than the hull allows), repeat and the
@@ -16,7 +16,9 @@ extends RefCounted
 ## ("turret", "torpedo", "bay", "ward", "waypoint", "move", "rally"; the Torpedo and Repair bay cells refuse a press with
 ## "Needs ... research" while the research is missing, and the Doctrine cell opens the Mothership tab scrolled to the Fleet Doctrine
 ## card, only in a match with Fleet Doctrine on), open the board at the page that holds the facts
-## the card has no cell for (option P), cancel the newest list item, fold the production panel or open the hangar.
+## the card has no cell for (option P), cancel the newest list item, fold the production panel or open the hangar. Then and
+## First set the overlay's next order mode (the left-only routes of Shift and Ctrl on the right-click); Full assault, Full retreat
+## and Rally need no selection: a press arms the mass order and a second press sends it (RtsSquadOrders.mass_press).
 ##
 ## WHO USES IT: CommandCard (a click on a cell, a card key, the digit keys).
 
@@ -46,6 +48,10 @@ static func _orders(card: CommandCard, id: String) -> void:
 	if kind == "" or not OrderKinds.BOUGHT_KINDS.has(kind):
 		ov.say(OrderKinds.TEXT_UNBUILT, false)
 		return
+	# The three mass orders use no selection: the first press arms, the second sends.
+	if RtsSquadOrders.MASS_OF.has(id):
+		RtsSquadOrders.mass_press(ov, str(RtsSquadOrders.MASS_OF[id]), Time.get_ticks_msec())
+		return
 	if ov.sel_squads.is_empty():
 		ov.say("Select squadrons first", false)
 		return
@@ -58,6 +64,12 @@ static func _orders(card: CommandCard, id: String) -> void:
 			RtsSquadOrders.hold(ov)
 		"stop":
 			RtsSquadOrders.stop(ov)
+		"retreat":
+			RtsSquadOrders.retreat(ov)
+		"cancel_retreat":
+			RtsSquadOrders.cancel_retreat(ov)
+		"then", "first":
+			_next_mode(ov, "append" if id == "then" else "front")
 		"defend":
 			_arm_verb(ov, "verb_defend")
 		"escort":
@@ -76,6 +88,17 @@ static func _orders(card: CommandCard, id: String) -> void:
 			RtsSquadOrders.set_position(ov, CardPages.POSITIONS.find(id))
 		"formation":
 			RtsSquadOrders.cycle_formation(ov)
+
+
+## The Then and First cells: the next order of the squadron cells goes to the end of the list ("append") or first ("front"); a
+## second press of the same cell puts the plain order back.
+static func _next_mode(ov: CommandOverlay, mode: String) -> void:
+	if ov.next_mode == mode:
+		ov.next_mode = "replace"
+		ov.say("The next order is a plain order", true)
+		return
+	ov.next_mode = mode
+	ov.say("The next order is added to the end of the list" if mode == "append" else "The next order is put first", true)
 
 
 ## Arm the click tool `tool` (a squadron verb) and say what to click.

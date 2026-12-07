@@ -61,7 +61,7 @@ var mark_t := 0.0
 var fails := 0
 ## The test spot for the bay (world units; 1 world unit is about one pixel
 ## at normal zoom).
-const P := Vector2(9000, MapLayout.CY)
+static var P := Vector2(9000, MapLayout.CY)
 
 
 ## main.gd calls this once, right after the World is built. Stop the minion

@@ -4,7 +4,8 @@ extends Control
 ## hint, with a selection a header (what is selected and the buttons Add, the same class on screen or on the map, every
 ## squadron) and a tag for each selected squadron (name and state, a pip for each ship alive, a hull bar, an x). The
 ## mothership, when selected, has a tag of its own. Past twelve squadrons the tags beyond the twelfth merge into one
-## class tag per hull ("Fighter x7"), and the tags get smaller, so 21 squadrons show as 12 tags plus class tags.
+## class tag per hull ("Fighter x7"), and the tags get smaller, so 21 squadrons show as 12 tags plus class tags. With exactly one squadron selected a row of chips under its tag shows
+## its order list: the running order, each waiting order numbered 1 to 6 with an x that takes it off, and its goal last.
 ##
 ## HOW IT WORKS: a plain Control (no container, so its size is exactly what CommandView gives it) that draws its own
 ## box in the shared "row" look and holds the header, a pool of 24 SelectionTags and the hint label. refresh() runs
@@ -26,6 +27,12 @@ const TAG_NORMAL := Vector2(102.0, 38.0)
 const TAG_COMPACT := Vector2(50.0, 28.0)  # TAG COMPACT (pixels or a count)
 ## The gap between tags (pixels).
 const TAG_GAP := 4.0
+## The chips of the order list under the tag of a single selected squadron (the standing order, up to six waiting orders, the goal).
+const CHIP_POOL := 8
+## The height of a chip (pixels).
+const CHIP_H := 22.0
+## The gap between chips (pixels).
+const CHIP_GAP := 4.0
 ## What a squad's state number says (Squad.state).
 const STATE_WORDS := ["idle", "moving", "fighting", "retreating", "docked", "refitting", "launching"]
 
@@ -43,6 +50,12 @@ var _all: Button  # the all
 ## The pooled tags and the squad ids each stands for (an empty list for a hidden tag, [-1] for the mothership).
 var _tags: Array[SelectionTag] = []
 var _tag_ids: Array = []  # the tag ids
+## The pooled chips of the order list and the entry number each one takes off (0 the running order, 1 to 6 a waiting one, -1 none).
+var _chips: Array[Button] = []
+## The entry number each chip takes off when it is clicked.
+var _chip_n: Array[int] = []
+## What the chips show now, so an unchanged list writes nothing.
+var _chip_sig := ""
 ## True when a selection is shown (else the hint line).
 var _has := false
 ## What the last refresh made, so an unchanged snapshot writes nothing.
@@ -72,6 +85,17 @@ func setup(v: CommandView) -> void:
 		add_child(t)
 		_tags.append(t)
 		_tag_ids.append([])
+	for i in CHIP_POOL:
+		var chip := Button.new()
+		chip.focus_mode = Control.FOCUS_NONE
+		chip.theme_type_variation = &"RtsCell"
+		chip.add_theme_font_size_override("font_size", 11)
+		chip.visible = false
+		var idx := i
+		chip.pressed.connect(func() -> void: _chip_pressed(idx))
+		add_child(chip)
+		_chips.append(chip)
+		_chip_n.append(-1)
 
 
 ## A header button in the plain cell look.
@@ -155,6 +179,7 @@ func refresh() -> void:
 	if not has:
 		RtsBeat.set_if_changed(_hint, _hint_text())
 		_hide_tags(0)
+		_refresh_chips([])
 		return
 	var items := _items(recs, ov.sel_base)
 	var sig := "%s|%s|%s" % [str(items.map(func(it: Dictionary) -> Variant: return it["ids"])), ov.add_mode, ov.sel_base]
@@ -179,6 +204,49 @@ func refresh() -> void:
 		for i in n:
 			_tags[i]._shown = ""
 			_tags[i].show_data(items[i])
+		_chip_sig = ""
+	_refresh_chips(recs)
+
+
+## Show the chips of the order list under the tag when exactly one squadron is selected (the standing order, each waiting order
+## numbered, the goal last with a ring mark), else hide them; written only when the list changed. A chip's click takes its order
+## off the list (the goal's chip has no x and does nothing).
+func _refresh_chips(recs: Array) -> void:
+	var items: Array = []
+	if recs.size() == 1 and not view.overlay.sel_base:
+		items = OrderLines.chip_items(view.world, recs[0] as Squad)
+	var sig := "%s|%s" % [str(recs[0].id) if recs.size() == 1 else "", str(items)]
+	if sig == _chip_sig:
+		return
+	_chip_sig = sig
+	var x := 6.0
+	var y := 28.0 + TAG_NORMAL.y + TAG_GAP
+	for i in CHIP_POOL:
+		var chip := _chips[i]
+		if i >= items.size():
+			chip.visible = false
+			_chip_n[i] = -1
+			continue
+		var it: Dictionary = items[i]
+		_chip_n[i] = int(it["n"])
+		chip.text = str(it["text"]) if int(it["n"]) < 0 else "%s  x" % str(it["text"])
+		chip.tooltip_text = str(it["tip"])
+		chip.disabled = int(it["n"]) < 0
+		var w := maxf(56.0, 8.0 * float(chip.text.length()) + 16.0)
+		chip.position = Vector2(x, y)
+		chip.size = Vector2(w, CHIP_H)
+		chip.visible = true
+		x += w + CHIP_GAP
+
+
+## A chip was clicked: take its order off the squadron's list (a Stop with the entry number).
+func _chip_pressed(i: int) -> void:
+	var n := _chip_n[i]
+	var recs := view.overlay.selected_records()
+	if n < 0 or recs.size() != 1:
+		return
+	RtsSquadOrders.remove_entry(view.overlay, recs[0].id, n)
+	_chip_sig = ""
 
 
 ## Hide every tag from index `from` on and forget what they stood for.

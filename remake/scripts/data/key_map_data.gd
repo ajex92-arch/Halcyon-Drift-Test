@@ -70,7 +70,7 @@ const MODE_LABELS := {
 
 ## The stages whose rows work now (only these become InputMap actions). A later
 ## stage appends its name here, which is the one edit that makes its rows live.
-const LIVE_STAGES := ["today", "RT2", "wingmen", "RT4", "RT6", "RT7", "S6", "RT10"]
+const LIVE_STAGES := ["today", "RT2", "wingmen", "RT4", "RT6", "RT7", "S6", "RT10", "RT11", "RT13"]
 
 ## What the "comes with" column says for a row that is not live yet, by stage.
 const COMES_WITH := {
@@ -211,6 +211,7 @@ const ROWS := [
 	{"id": "order_merge", "mode": "home", "label": "Merge short squadrons", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_full_assault", "mode": "home", "label": "Full assault", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_full_retreat", "mode": "home", "label": "Full retreat", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
+	{"id": "order_rally_all", "mode": "home", "label": "Rally all", "keys": "", "route": "Command card", "since": "RT13", "group": "Orders", "page": "orders"},
 	{"id": "build_scout", "mode": "home", "label": "Scout squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
 	{"id": "build_fighter", "mode": "home", "label": "Fighter squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
 	{"id": "build_lance", "mode": "home", "label": "Lance squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
@@ -252,6 +253,13 @@ const ROWS := [
 	{"id": "hull_10", "mode": "wheel", "label": "Queue Battlecruiser", "keys": "", "route": "Build strip (hold X, click a cell)", "since": "RT7", "group": "Build", "link": "hull_10"},
 ]
 
+## The key of Full assault in layouts A and B (it needs a second press to send). Set by the lead after the first play.
+const MASS_KEY_ASSAULT := "Ctrl+R"
+## The key of Full retreat in layouts A and B (it needs a second press to send). Set by the lead after the first play.
+const MASS_KEY_RETREAT := "Ctrl+F"
+## The key of Rally all in layouts A, B and C (it needs a second press to send). Set by the lead after the first play.
+const MASS_KEY_RALLY := "Ctrl+Y"
+
 ## The key presets, in the order the page shows them. A group is {id, label, tab
 ## (the mode whose tab holds its picker), default (the preset id), presets}; a preset
 ## is {label, text (one plain line under the picker), rows: {mode: {action: ...}}}.
@@ -277,6 +285,7 @@ const PRESETS := [
 					"hangar": {"keys": "B", "page": "base"},
 					"order_attack_move": "R", "order_patrol": "T", "order_goal": "Y", "order_hold": "F", "order_stop": "G",
 					"order_retreat": "H", "order_stance": "V", "order_position": "Shift+V", "order_formation": "B", "order_merge": "N",
+					"order_full_assault": MASS_KEY_ASSAULT, "order_full_retreat": MASS_KEY_RETREAT, "order_rally_all": MASS_KEY_RALLY,
 					"build_fighter": "R", "build_lance": "T", "build_bomber": "Y", "build_scout": "F", "build_logistics": "G",
 					"build_support": "H", "build_flak": "V", "build_ion": "B", "build_capitals": "N",
 					"help": "F12", "team_wheel": "Mouse4",
@@ -290,6 +299,7 @@ const PRESETS := [
 					"order_move": "Q", "order_hold": "W", "order_patrol": "E", "order_retreat": "R", "order_attack_move": "A",
 					"order_stop": "S", "order_defend": "D", "order_escort": "F", "order_stance": "Z", "order_formation": "Shift+Z",
 					"order_push_lane": "C", "order_merge": "V",
+					"order_full_assault": MASS_KEY_ASSAULT, "order_full_retreat": MASS_KEY_RETREAT, "order_rally_all": MASS_KEY_RALLY,
 					"build_scout": "Q", "build_fighter": "W", "build_lance": "E", "build_bomber": "R", "build_logistics": "A",
 					"build_support": "S", "build_flak": "D", "build_ion": "F", "build_destroyer": "Z", "build_battlecruiser": "C",
 					"build_drone": "V",
@@ -303,7 +313,7 @@ const PRESETS := [
 				"rows": {"home": {
 					"order_attack_move": "R", "order_defend": "G", "order_patrol": "V", "order_hold": "Z", "order_stop": "Shift+Z",
 					"order_retreat": "F", "order_merge": "N", "order_position": "Ctrl+Z", "order_stance": "Ctrl+X",
-					"order_formation": "Ctrl+V", "order_full_assault": "Ctrl+R", "order_full_retreat": "Ctrl+F",
+					"order_formation": "Ctrl+V", "order_full_assault": "Ctrl+R", "order_full_retreat": "Ctrl+F", "order_rally_all": MASS_KEY_RALLY,
 				}, "flying": {"vent": "Shift+Z"}},
 			},
 		},

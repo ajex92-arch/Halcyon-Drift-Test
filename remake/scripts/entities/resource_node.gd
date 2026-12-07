@@ -454,24 +454,19 @@ func _draw_word(text: String, r: float) -> void:
 ## Godot calls this to draw the node (after queue_redraw()). Positions here
 ## are relative to the node's centre.
 func _draw() -> void:
-	# Step 1: the ring, 120 outside the node's radius, with a faint fill in the
-	# holder's colour (or neutral grey). A shared jungle node and any site that
-	# is being built or locked show their state as a ring style and a word
-	# (SiteMarks); the other sites keep the plain ownership ring.
+	# Step 1: the state ring and word. A site whose state is BUILDING or CONTESTED
+	# draws its state ring; any site whose state is not PLAIN writes its state as a
+	# word under the node, 120 outside the node's radius; a plain site draws neither.
+	# `r` is that distance (it also places the tint and the figure), and `col` the
+	# holder's colour (or neutral grey) of the empty-slot circles below.
 	var holder := owner_team()
 	var col := Palette.team(holder) if holder >= 0 else Palette.NEUTRAL
 	var r := MapLayout.NODE_RADIUS + 120.0
 	var v := SiteMarks.view(world, self, world.viewer_team)
-	if String(v["state"]) == SiteMarks.PLAIN:
-		# A ring that shows a team colour follows HELD (the team's mark, and Vhorr's teeth) without a word; a plain grey one stays plain.
-		if holder >= 0:
-			SiteMarks.draw_ring(self, Vector2.ZERO, r, SiteMarks.held_view(holder), 6.0, _px(), true)
-		else:
-			draw_arc(Vector2.ZERO, r, 0.0, TAU, 96, Palette.with_alpha(col, 0.55), 6.0, true)
-	else:
-		SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)
+	if String(v["state"]) != SiteMarks.PLAIN:
+		if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED:
+			SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)
 		_draw_word(SiteMarks.word_world(v), r)
-	draw_circle(Vector2.ZERO, r, Palette.with_alpha(col, 0.04))
 	# The tint: as the camera pulls out the figure fades and the whole node takes a faint tint in its
 	# fullness colour (under the rocks, so they stay visible). A viewer with no figure gets none.
 	var px := _px()

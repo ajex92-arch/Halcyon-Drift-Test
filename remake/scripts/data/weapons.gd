@@ -35,6 +35,15 @@ extends RefCounted
 ##             and +spread/2, twice that for guns with more than 2
 ##             pellets; "pellets" = rounds fired at once, like a shotgun;
 ##             missing = 1)
+##   spray_tight, spray_open, spray_wait, spray_settle
+##             a gun with "spray_open" has no dice: its first spray_tight
+##             shots of a burst leave exactly along the nose, later shots
+##             follow the fixed table WeaponMount.SPRAY, and the spray opens
+##             to the full spread at shot spray_open. After spray_wait
+##             seconds off the trigger it settles back to tight within
+##             spray_settle more seconds. For such a gun "spread" is the
+##             width the spray opens to. A gun without "spray_open" keeps
+##             its dice
 ##   radius    projectile hit radius (world units; missing = 3)
 ##   burst     flak burst radius (area damage on proximity / end of life)
 ##             (world units: full damage within half of it, half damage at
@@ -142,8 +151,8 @@ const WEAPONS := {
 	# pd_gun: Flak Frigate, Ion Frigate, Destroyer, Battlecruiser and the PD
 	# Module. ion_cannon: Ion Frigate (it fires in bursts: 2 s on, 4 s off).
 	# heavy_cannon: Destroyer and Battlecruiser. ion_turret: Battlecruiser.
-	"scout_gun": {"label": "Pulse gun", "kind": "bolt", "rate": 4.0, "dmg": 4.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1150.0, "life": 0.6, "spread": 0.05, "radius": 2.6, "pellets": 1, "energy": 2.5},
-	"fighter_cannon": {"label": "Twin autocannon", "kind": "bolt", "rate": 6.5, "dmg": 5.5, "pierce": PIERCE_SLUG_LIGHT, "speed": 1200.0, "life": 0.65, "spread": 0.035, "radius": 3.2, "pellets": 1, "energy": 2.0, "small_bonus": 1.25},
+	"scout_gun": {"label": "Pulse gun", "kind": "bolt", "rate": 4.0, "dmg": 4.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1150.0, "life": 0.6, "spread": 0.05, "radius": 2.6, "pellets": 1, "energy": 2.5, "spray_tight": 2, "spray_open": 6, "spray_wait": 0.3, "spray_settle": 0.4},
+	"fighter_cannon": {"label": "Twin autocannon", "kind": "bolt", "rate": 6.5, "dmg": 5.5, "pierce": PIERCE_SLUG_LIGHT, "speed": 1200.0, "life": 0.65, "spread": 0.035, "radius": 3.2, "pellets": 1, "energy": 2.0, "small_bonus": 1.25, "spray_tight": 2, "spray_open": 8, "spray_wait": 0.3, "spray_settle": 0.4},
 	"lance_beam": {"label": "Lance beam", "kind": "lance", "beam": true, "dps": 34.0, "pierce": PIERCE_BEAM, "range": 640.0, "on": 0.0, "off": 0.0, "width": 3.0, "energy": 14.0},
 	"torpedo": {"label": "Fusion torpedo", "kind": "torp", "rate": 1.0, "dmg": 100.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 520.0, "life": 2.3, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 15.0, "torp_hp": 20.0, "homing": 0.0, "windup": 1.5, "ready": 1.5, "reload": 1.0, "lanes": 3, "lane_gap": 12.0, "fan_wide": 18.0, "fan_tight": 3.0, "fan_points": 360, "arm": 200.0},
 	"tail_gun": {"label": "Tail gun", "kind": "bolt", "rate": 5.0, "dmg": 3.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1300.0, "life": 0.45, "spread": 0.07, "radius": 2.4, "pellets": 1, "energy": 0.0, "turn": 4.0, "prefer": "small"},
@@ -152,7 +161,7 @@ const WEAPONS := {
 	"flak_auto": {"label": "Flak mount", "kind": "flak", "rate": 0.9, "dmg": 7.0, "pierce": PIERCE_BURST, "blast_size": 16, "blast_speed": 600, "blast_curve": 1, "speed": 900.0, "life": 0.75, "spread": 0.22, "radius": 3.4, "pellets": 5, "burst": 70.0, "energy": 0.0, "turn": 2.0, "prefer": "small"},
 	"pd_gun": {"label": "Point defense", "kind": "pd", "rate": 7.0, "dmg": 3.5, "pierce": PIERCE_BURST, "speed": 1600.0, "life": 0.32, "spread": 0.05, "radius": 2.5, "pellets": 1, "energy": 0.0, "turn": 5.0, "prefer": "torp_small"},
 	"ion_cannon": {"label": "Ion cannon", "kind": "ion", "beam": true, "dps": 95.0, "pierce": PIERCE_ION, "range": 1700.0, "on": 2.0, "off": 4.0, "width": 6.0, "energy": 15.0},
-	"heavy_cannon": {"label": "Heavy cannon", "kind": "shell", "rate": 0.7, "dmg": 50.0, "pierce": PIERCE_SLUG_HEAVY, "speed": 820.0, "life": 1.65, "spread": 0.015, "radius": 6.0, "pellets": 1, "energy": 8.0, "turn": 0.9, "cuts": true},
+	"heavy_cannon": {"label": "Heavy cannon", "kind": "shell", "rate": 0.7, "dmg": 50.0, "pierce": PIERCE_SLUG_HEAVY, "speed": 820.0, "life": 1.829, "spread": 0.015, "radius": 6.0, "pellets": 1, "energy": 8.0, "turn": 0.9, "cuts": true},
 	"ion_turret": {"label": "Ion turret", "kind": "ion", "beam": true, "dps": 80.0, "pierce": PIERCE_ION, "range": 1600.0, "on": 2.5, "off": 4.5, "width": 6.0, "energy": 12.0, "turn": 0.8, "cuts": true},
 
 	# --- minions ------------------------------------------------------------------------

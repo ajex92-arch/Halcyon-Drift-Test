@@ -23,7 +23,10 @@ extends Node
 ## the picker with the ship SEEN (it must take it: else the case has no teeth), clears the picker's memory, hides the ship from
 ## the team (its sight bit) and asks again (it must not take it). The pickers asked are the pilots', the wings', the minions'
 ## (a ship, and the enemy mothership), the turrets' and the guns', and a made team view must not learn where an unseen ship
-## went. Every position, sight bit and target field a case writes is put back, also on a failed case.
+## went. The torpedo run's count of the point-defense guns near its target (PilotRun._pd_cover) is a number, not a target, so
+## it has its own case: it is asked about a spot beside an enemy unit that holds a point-defense gun, first with the unit SEEN
+## (the count must include it) and then hidden (the count must drop). Every position, sight bit and target field a case
+## writes is put back, also on a failed case.
 ##
 ## THE KNOWN LIST: some violations are known and written down in KNOWN (they need changes to how the AI plays). In the
 ## default form such a violation prints a KNOWN line and does not fail, a violation of any other kind fails, and a KNOWN
@@ -84,6 +87,11 @@ const L_TURRET := "hide TURRET: _pick_target skips a hidden enemy ship"
 const L_MOUNT := "hide MOUNT: pick_target skips a hidden enemy ship"
 ## The label of the team view hide case.
 const L_TEAMVIEW := "hide TEAMVIEW: an unseen ship's new place is not known"
+## The label of the point-defense cover hide case.
+const L_PD_COVER := "hide PD_COVER: the torpedo run's cover count skips a hidden gun"
+## How far (in units) from the unit that holds the gun the target point of the PD_COVER case is put: well inside
+## PilotRun.COVER_RADIUS.
+const PD_OFFSET := 300.0
 ## How many candidate owners of each hide case are tried at most.
 const MAX_X := 12
 ## How many enemy ships are tried at most as the hidden unit.
@@ -93,9 +101,6 @@ const MAX_Y := 3
 ## all. Nobody adds a kind here to make a failure go away: the day the code is fixed the entry is removed (a kind that has
 ## both a hide case and a recorder kind, and shows nothing in either, fails as stale).
 const KNOWN := {
-	"MINION_MS": ["a minion takes the enemy mothership in reach without a look at sight", "scripts/entities/minion_targeting.gd, pick_target, step 4, lines 100-106"],
-	"PUSH": ["a pilot pushes a turret, a post or the mothership without a look at sight", "scripts/ai/pilot_targeting.gd, push_target, lines 291-347; scripts/ai/pilot_goals.gd, lines 392-406"],
-	"CAMP": ["a jungler takes a camp without a look at sight", "scripts/ai/pilot_goals.gd, lines 633-657; scripts/features/tfj_kit.gd, lines 90-91"],
 	"ADM_LIVE": ["team view off, the Admiral reads the live world", "scripts/ai/admiral_profile_data.gd, line 130"],
 }
 ## The kinds with both a hide case and a recorder kind (a KNOWN entry of one of them can be stale).
@@ -409,6 +414,7 @@ func _hide_cases() -> void:
 		_report(L_TURRET, "TURRET", t, _try_case("TURRET", t))
 		_report(L_MOUNT, "MOUNT", t, _try_case("MOUNT", t))
 		_report(L_TEAMVIEW, "TEAMVIEW", t, _case_teamview(t))
+		_report(L_PD_COVER, "PD_COVER", t, _case_pd_cover(t))
 
 
 ## Print the answer of one hide case: PASS, or the FAIL line that says why. `code` is one of the C_ answers. A case of a KNOWN
@@ -686,6 +692,67 @@ func _case_teamview(t: int) -> int:
 				res = C_CLEAN if view.enemy_near(p2, 500.0) == 0 else C_TAKES
 	y.global_position = ypos
 	y.visible_mask = ymask
+	return res
+
+
+## The live units of the other team than `t` that hold a point-defense gun (a mount whose weapon prefers "torp_small"),
+## the mothership left out (its guns are counted by their own rule in the cover count, see _case_pd_cover).
+func _pd_units(t: int) -> Array:
+	var out: Array = []
+	for o: Variant in world.units:
+		if not is_instance_valid(o):
+			continue
+		var u: Unit = o
+		if not u.alive or u.team != 1 - t or u.kind == Unit.K_MOTHERSHIP:
+			continue
+		var mounts: Variant = u.get("mounts")
+		if mounts == null:
+			continue
+		for gm: WeaponMount in (mounts as Array):
+			if str(gm.def.get("prefer", "")) == "torp_small":
+				out.append(u)
+				break
+	return out
+
+
+## The point-defense cover case: the torpedo run (PilotRun, owned by a pilot brain of team `t`) counts the enemy guns near
+## its target with _pd_cover. A spot PD_OFFSET beside an enemy unit `y` that holds a point-defense gun is asked first
+## with `y` SEEN by the team (the count must be 1 or more: else the case has no teeth) and then with `y` hidden (the
+## count must drop: else the run counts a gun the team cannot see). Units that are in the cover count's reach but are not `y`
+## stay as they are in both asks, so only `y`'s own gun can make the difference. A `y` whose spot is within reach of the
+## enemy mothership is not used (the mothership's two extra guns are not a gun of `y`), and neither is one that the
+## spatial hash does not return for the spot. The cover count keeps no memory, so there is nothing to clear. The sight bit
+## of `y` is put back, also on a failed case; nothing moves. Returns one of the C_ answers.
+func _case_pd_cover(t: int) -> int:
+	var ship: Ship = null
+	for s: Ship in _ships_of(t):
+		if world.pilot_ai.has(s.profile):
+			ship = s
+			break
+	var ys: Array = _spread(_pd_units(t), MAX_X)
+	if ship == null or ys.is_empty():
+		return C_NOSETUP
+	var run: PilotRun = _brain(ship).run
+	var ems := world.mothership(1 - t)
+	var bit := 1 << t
+	var res := C_NOSETUP
+	world.registry.rebuild_hashes()
+	for y: Unit in ys:
+		var tp := y.global_position + Vector2(PD_OFFSET, 0.0)
+		if ems != null and ems.alive and ems.hull_dist(tp) < PilotRun.COVER_RADIUS:
+			continue
+		if not world.unit_hash.query(tp, PilotRun.COVER_RADIUS, []).has(y):
+			continue
+		var ymask := y.visible_mask
+		y.visible_mask |= bit
+		var seen := run._pd_cover(ship, tp)
+		y.visible_mask &= ~bit
+		var hidden := run._pd_cover(ship, tp)
+		y.visible_mask = ymask
+		if seen < 1:
+			res = C_NOTEETH
+			continue
+		return C_TAKES if hidden >= seen else C_CLEAN
 	return res
 
 

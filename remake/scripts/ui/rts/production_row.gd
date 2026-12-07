@@ -9,7 +9,8 @@ extends Control
 ## `cancel_pressed`, `up_pressed`, `down_pressed`) and a drag of the grip as `grip_moved(y)` (the pointer's y in the panel, in
 ## pixels) and `grip_dropped`; the panel turns them into orders. show_data() writes one snapshot Dictionary and sets only what
 ## changed. The cancel button of a started item asks once more (the panel passes `sure` text for RtsUiCalls.CANCEL_STARTED_CONFIRM_S
-## seconds): then the row's two lines read "sure? N% of the build lost;" and "the ore comes back in full".
+## seconds): then the row's two lines read "sure? N% of the build lost;" and "the ore comes back in full". The row of a refit
+## item (the missing ships of a docked squadron being rebuilt) reads "Launch now" on that button: the early launch.
 ##
 ## WHO USES IT: ProductionPanel (a pool of 16 rows).
 
@@ -47,6 +48,16 @@ var _dragging := false
 ## How much of the bar is full (0..1) and whether the row is picked, for _draw().
 var _frac := 0.0
 var _is_picked := false  # the is picked
+## Where the cancel button stands in an ordinary row (a refit row moves it).
+var _cancel_x := 0.0
+## Where the hold button stands in an ordinary row.
+var _hold_x := 0.0
+## Where the up and down buttons stand in an ordinary row.
+var _up_x := 0.0
+## How wide the name label is in an ordinary row.
+var _name_w := 0.0
+## How wide the state label is in an ordinary row.
+var _state_w := 0.0
 
 
 ## Make the parts (once).
@@ -113,7 +124,25 @@ func fit(w: float) -> void:
 	_down.size = Vector2(14.0, 11.0)
 	_name.size = Vector2(bx - 14.0 - 4.0 - 25.0, 13.0)
 	_state.size = Vector2(bx - 14.0 - 4.0 - 25.0 - 12.0, 13.0)
+	# Where the parts stand in an ordinary row: the "Launch now" row of a refit item moves them (see _place_cancel).
+	_cancel_x = _cancel.position.x
+	_hold_x = _hold.position.x
+	_up_x = _up.position.x
+	_name_w = _name.size.x
+	_state_w = _state.size.x
 	_sig = ""
+
+
+## Make room for the wider "Launch now" button of a refit row (`refit` true) or put the parts back to their ordinary places.
+func _place_cancel(refit: bool) -> void:
+	var extra := 44.0 if refit else 0.0
+	_cancel.size.x = 16.0 + extra
+	_cancel.position.x = _cancel_x - extra
+	_hold.position.x = _hold_x - extra
+	_up.position.x = _up_x - extra
+	_down.position.x = _up_x - extra
+	_name.size.x = _name_w - extra
+	_state.size.x = _state_w - extra
 
 
 ## The tag a row carries when the deputy ordered its item: " · deputy" when snapshot `d` holds the seat of the deputy,
@@ -122,7 +151,8 @@ static func seat_tag(d: Dictionary) -> String:
 	return " · deputy" if int(d.get("seat", Rules.ADMIRAL_SEAT)) == OrderKinds.DEPUTY_SEAT else ""
 
 
-## Write snapshot `d`: {n, name, price, state, danger, frac (0..1), kind, held, started, picked, can_repeat, repeat, up_ok, down_ok, pending, sure}.
+## Write snapshot `d`: {n, name, price, state, danger, frac (0..1), kind, held, started, picked, can_repeat, repeat, up_ok, down_ok, pending, sure,
+## refit (optional: true for the rebuild of a docked squadron, whose cancel button reads "Launch now")}.
 func show_data(d: Dictionary) -> void:
 	data = d
 	var sig := str(d)
@@ -143,6 +173,11 @@ func show_data(d: Dictionary) -> void:
 		var state := str(d["state"]) + (" · pending" if bool(d["pending"]) else "") + seat_tag(d)
 		RtsBeat.set_if_changed(_state, state)
 		_name.add_theme_color_override("font_color", Palette.with_alpha(Palette.ICE, 0.6) if bool(d["held"]) else Palette.ICE)
+	# A refit item (the rebuild of a docked squadron's missing ships): its cancel button is the early launch.
+	var refit := bool(d.get("refit", false))
+	_cancel.text = "Launch now" if refit else "x"
+	_cancel.tooltip_text = "Cancel the rebuild, get the ore back and launch the squadron as it is." if refit else "Cancel this item."
+	_place_cancel(refit)
 	var danger := bool(d["danger"]) and sure == ""
 	_state.add_theme_color_override("font_color", Palette.DANGER if danger else Palette.MIST)
 	_danger.visible = danger

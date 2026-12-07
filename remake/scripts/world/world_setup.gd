@@ -10,7 +10,8 @@ extends RefCounted
 ##      the launch options --slow and --fast (WorldSpeed), and start with no tuned numbers
 ##      and no usage counts (Game.tunables, Game.usage), so nothing is left
 ##      over from an earlier match.
-##   2. Build the map (MapBuilder) and the asteroid rocks, and close the
+##   2. Pick the map (the launch option --map; the standard map without it), build
+##      it (MapBuilder) and the asteroid rocks, and close the
 ##      tight gaps between rocks that a ship could wedge itself in
 ##      (AsteroidField.seal_tight_gaps()).
 ##   3. Make the game systems: the two spatial hashes, vision,
@@ -51,6 +52,32 @@ const MOTHERSHIP_SCENE := preload("res://scenes/entities/mothership.tscn")
 const NODE_SCENE := preload("res://scenes/entities/resource_node.tscn")
 
 
+## The map that the launch option --map asks for, as {"plan": MapPlan or null, "why":
+## String}. An absent option (null), "" and "standard" ask for the standard map: plan
+## null and an empty reason. Any other value must be a short lower-case id
+## (MapPlan.ID_PATTERN) and name a sound map file, data/maps/<id>.json: then the
+## plan comes back; an id that does not fit the pattern, a file that is not there
+## and a file MapPlan refuses give plan null and a one-line reason (build() prints
+## it and plays the standard map, so a typo never blanks a match).
+static func read_map_option(value: Variant) -> Dictionary:
+	if value == null:
+		return {"plan": null, "why": ""}
+	var id := str(value)
+	if id == "" or id == "standard":
+		return {"plan": null, "why": ""}
+	var re := RegEx.new()
+	re.compile(MapPlan.ID_PATTERN)
+	if re.search(id) == null:
+		return {"plan": null, "why": "the map id '%s' is not a short lower-case name (letters, digits and underscores, starting with a letter)" % id}
+	var path := "res://data/maps/%s.json" % id
+	if not FileAccess.file_exists(path):
+		return {"plan": null, "why": "there is no map file for '%s'" % id}
+	var r := MapPlan.load_file(path)
+	if not bool(r["ok"]):
+		return {"plan": null, "why": "the map file for '%s' is refused: %s" % [id, str(r["why"])]}
+	return {"plan": r["plan"], "why": ""}
+
+
 ## Build the match into world `w`. `role` is what the human plays:
 ## "pilot" | "admiral" | "spectator".
 static func build(w: World, role: String) -> void:
@@ -73,7 +100,17 @@ static func build(w: World, role: String) -> void:
 	# match (the feature modules of step 9 fill them again).
 	Game.tunables.clear()
 	Game.usage.clear()
-	# Step 2: the map and the asteroid rocks.
+	# Step 2: the map and the asteroid rocks. The launch option --map picks the map
+	# file; every build sets the plan again, so a plan left from an earlier match is
+	# never kept (the plan is static and survives a restart).
+	var choice := read_map_option(Game.opt("map"))
+	if str(choice["why"]) != "":
+		print("map option refused: %s" % str(choice["why"]))
+		push_error("map option refused: %s" % str(choice["why"]))
+	if choice["plan"] != null:
+		MapLayout.use_plan(choice["plan"])
+	else:
+		MapLayout.use_standard()
 	w.map = MapBuilder.build()
 	w.map.warm_up()
 	w.asteroids = w.get_node("Asteroids")
@@ -118,6 +155,8 @@ static func build(w: World, role: String) -> void:
 	Standin.install(w)
 	# The practice range's order (every match has it: outside a range it is refused).
 	PracticeOrders.install(w)
+	# The team pings and the orders to a named pilot (every match has them: a match nobody pings in is unchanged).
+	PingOrders.install(w)
 	# The squad orders (a pilot's wing) get their checker and handler.
 	Squads.register(w)
 	w.alerts = [AlertList.new(0), AlertList.new(1)]

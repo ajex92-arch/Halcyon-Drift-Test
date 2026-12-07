@@ -199,9 +199,8 @@ func _on_unit_killed(u: Node, info: RefCounted) -> void:
 		var s := unit as Ship
 		ttk.on_death(world, s)
 		time_part.note_death(s.profile, world.time)
-		var killer := d.source_profile as PilotProfile
-		if killer != null and killer.team != s.team:
-			lead.note_pilot_kill(killer.team, world.time)
+		if KillsPart.is_pilot_kill(s, d):
+			lead.note_pilot_kill(KillsPart.pilot_of(d).team, world.time)
 
 
 ## A turret was destroyed by team `by_team` (Events.turret_destroyed).

@@ -9,13 +9,16 @@ extends RefCounted
 ## HOW IT WORKS: Production calls tick_team() every tick for its own team; a squadron whose brain value is
 ## "squad" thinks every SquadronRules.THINK_EVERY ticks (staggered by its id), and at once on the tick after a new
 ## order, goal, stance or formation. A think writes its plan into the record's `engine` notes (not hashed, no
-## dice): "mode" (idle, move, hold, stop, attack, defend, escort or push), "anchor", "anchored" (the ships hold
+## dice): "mode" (idle, move, hold, stop, attack, defend, escort, push or retreat), "anchor", "anchored" (the ships hold
 ## slots round the anchor; else the guide, the first living ship, flies to it and the others fly slots round the
 ## guide), "heading" (degrees, for the slots), "target" (a unit id or 0), "leash" ("slot" or "point"), "leash_at",
 ## "chase", "charge" and "pocket" (an escort), "stand_firm", "catching" and "idle_t" (ticks with no target).
 ## The jobs: a standing one-off order (Move, Hold, Stop, Attack) wins over the goal; Hold keeps the goal but
 ## pauses it while it stands; a Move or an Attack that has run and ended gives the squadron back to its goal
-## (an Attack with no goal turns into a Stop, as the stand-in did). Goals: Defend (a point, a unit or a lane),
+## (an Attack with no goal turns into a Stop, as the stand-in did); when it ends, the first order waiting in the squadron's list
+## (the Shift list) starts, before the goal. A Retreat is a standing order too: the squadron flies home by
+## a planned route (mode "retreat", DockRefit) and its ships dock as they come within the mothership's dock radius; a capital ship
+## flies to its berth beside the mothership and holds there; with an order waiting behind it, the Retreat ends at the berth and that order starts (_capital_home); the fire stance is left as it is. Goals: Defend (a point, a unit or a lane),
 ## Escort (any friendly ship) and Push lane. A goal that cannot be reached (the guide gains under 300 on the
 ## anchor in 600 ticks) is held where the guide is, one "squadron_blocked" event is filed and it is tried
 ## again every 1,800 ticks; the goal is kept. An escort whose charge is gone holds its last spot and goes idle;
@@ -87,8 +90,11 @@ static func think(w: World, rec: Squad) -> void:
 	e["seen_move"] = rec.move_stance
 	e["seen_form"] = rec.formation
 	var ships := live_ships(w, rec)
+	if str(rec.order.get("kind", "")) == OrderKinds.RETREAT and not ships.is_empty() and DockRefit.dock_inside(w, rec, ships):
+		# Ships within the dock radius went aboard at once; think for what is left (the dock may be complete).
+		ships = live_ships(w, rec)
 	if ships.is_empty():
-		# No ship yet (the record of a build that has not arrived is "launching") or none left: the state is left as it is.
+		# No ship yet (the record of a build that has not arrived is "launching") or none left (or all aboard): the state is left as it is.
 		e["target"] = 0
 		e["mode"] = "idle"
 		return
@@ -119,7 +125,7 @@ static func think(w: World, rec: Squad) -> void:
 	# The arrived mark: the guide close to its anchor, the ships hold slots round it.
 	var anchored := false
 	var blocked := false
-	if mode == "escort" or mode == "attack" or mode == "stop":
+	if mode == "escort" or mode == "attack" or mode == "stop" or mode == "retreat":
 		e["anchored"] = false
 	else:
 		anchored = bool(e.get("anchored", false))
@@ -215,6 +221,10 @@ static func think(w: World, rec: Squad) -> void:
 	e["catching"] = catching
 	if blocked:
 		rec.state = 0
+	elif mode == "retreat":
+		# A retreating squadron reads "retreating" even while it fires; a capital ship that reached its berth holds there, idle.
+		var holding := RtsHulls.is_capital(rec.hull_id) and guide.global_position.distance_to(anchor) <= SquadronRules.MOVE_END
+		rec.state = Squads.STATE_IDLE if holding else Squads.STATE_HOME
 	elif target != null:
 		rec.state = Squads.STATE_FIGHTING
 	elif mode == "stop" or ((anchored or mode == "escort") and all_in):
@@ -237,25 +247,60 @@ static func _file_blocked(w: World, rec: Squad, guide: Ship) -> void:
 	w.events_rts.push({"kind": "squadron_blocked", "team": rec.team, "pos": RtsEvents.point_of(guide.global_position), "uid": 0, "data": {"squad": rec.id}})
 
 
-## End a one-off order that has run its course: an Attack whose unit is gone, a Move that arrived (when a goal waits behind it).
-## An Attack with no goal becomes a Stop where the ships stand (what the stand-in did); otherwise the order is cleared and the
-## squadron goes back to its goal.
+## End a one-off order that has run its course: an Attack whose unit is gone, a Move that arrived (when a goal or a waiting order
+## stands behind it). An Attack with no goal and no waiting order becomes a Stop where the ships stand (what the stand-in did);
+## otherwise the order is cleared and the first waiting order of the list starts (_pop_entry), else the squadron goes back to its
+## goal. A standing Hold never pops; a standing Retreat pops only for a capital ship at its berth with an order waiting (_capital_home). A squadron with no standing order and a waiting list starts its first entry at once (a
+## Cancel retreat leaves its entries listed for this), and the goal runs once the list is empty.
 static func _end_finished_order(w: World, rec: Squad, guide: Ship) -> void:
 	var e := rec.engine
 	var kind := str(rec.order.get("kind", ""))
+	var listed := not rec.order_list.is_empty()
 	if kind == OrderKinds.ATTACK:
 		var u := w.orders.unit_by_uid(int(rec.order.get("target", 0)))
 		if u == null or not u.alive:
 			e["idle_spot"] = guide.global_position
-			if rec.goal.is_empty():
+			if rec.goal.is_empty() and not listed:
 				rec.order = {"kind": OrderKinds.STOP, "target_kind": "none", "target": 0, "tick": w.tick_count, "settings": {}}
 			else:
 				rec.order = {}
-	elif kind == OrderKinds.MOVE and not rec.goal.is_empty():
+	elif kind == OrderKinds.MOVE and (not rec.goal.is_empty() or listed):
 		var p := point_of(rec.order.get("target"))
 		if guide.global_position.distance_to(p) <= SquadronRules.MOVE_END and int(e.get("idle_t", SquadronRules.RESUME_TICKS)) >= SquadronRules.RESUME_TICKS:
 			e["idle_spot"] = p
 			rec.order = {}
+	elif kind == OrderKinds.RETREAT and listed and _capital_home(w, rec, guide):
+		# Start on arrival: a capital ship at its berth ends its Retreat; the pop below starts the first waiting order.
+		DockRefit.forget_route(rec)
+		rec.order = {}
+	if rec.order.is_empty() and not rec.order_list.is_empty():
+		_pop_entry(w, rec)
+
+
+## Start the first waiting order of `rec`'s list as the standing order, with the tick of now (so the next think sees a new order).
+## An Attack entry whose unit is dead or gone is dropped (one "order_refused" event is filed, as the order queue files one) and the
+## next entry is tried in the same call.
+static func _pop_entry(w: World, rec: Squad) -> void:
+	while not rec.order_list.is_empty():
+		var next: Dictionary = rec.order_list.pop_front()
+		if str(next.get("kind", "")) == OrderKinds.ATTACK:
+			var u := w.orders.unit_by_uid(int(next.get("target", 0)))
+			if u == null or not u.alive:
+				var gone := Order.make(OrderKinds.ATTACK, rec.team, Rules.ADMIRAL_SEAT, true, {}, [rec.id], "unit", int(next.get("target", 0)))
+				OrderApply.file_event(w, gone, "gone", "apply")
+				continue
+		next["tick"] = w.tick_count
+		rec.order = next
+		return
+
+
+## Is capital ship `rec` at its berth under its Retreat: is its guide within MOVE_END of the point the Retreat flies to? This is the
+## think's own holding test (DockRefit.capital_anchor, which may set its note gate_done as the think's call does). Only a capital ship can be.
+static func _capital_home(w: World, rec: Squad, guide: Ship) -> bool:
+	var ms := w.mothership(rec.team)
+	if not RtsHulls.is_capital(rec.hull_id) or ms == null or not ms.alive:
+		return false
+	return guide.global_position.distance_to(DockRefit.capital_anchor(w, rec, ms, guide)) <= SquadronRules.MOVE_END
 
 
 ## What the squadron is doing now: a Dictionary with "mode", "anchor", "stance" (the move stance to use), "heading" (degrees, or
@@ -296,6 +341,13 @@ static func _resolve(w: World, rec: Squad, guide: Ship) -> Dictionary:
 			j["anchor"] = u.global_position if u != null else guide.global_position
 			j["charge"] = int(rec.order.get("target", 0))
 			return j
+		OrderKinds.RETREAT:
+			# Fly home by the planned route (a capital ship to its berth). The fire stance is not read: the pick below runs as for
+			# any move, so the guns fire as the fire setting says while the ships never turn for the enemy (SquadronBrain).
+			j["mode"] = "retreat"
+			j["stance"] = 0
+			j["anchor"] = DockRefit.retreat_anchor(w, rec, guide)
+			return j
 	var spot: Vector2 = e.get("idle_spot", Vector2(rec.rally))
 	var gk := str(rec.goal.get("kind", ""))
 	var tk := str(rec.goal.get("target_kind", ""))
@@ -327,7 +379,14 @@ static func _resolve(w: World, rec: Squad, guide: Ship) -> Dictionary:
 			rec.goal = {}
 		else:
 			e["charge_last"] = charge.global_position
-			var st_t := SquadEngine.straggler_ticks(int(e.get("strag", 0)), guide.global_position.distance_to(charge.global_position), SquadronRules.THINK_EVERY)
+			var charge_dist := guide.global_position.distance_to(charge.global_position)
+			var st_t := SquadEngine.straggler_ticks(int(e.get("strag", 0)), charge_dist, SquadronRules.THINK_EVERY)
+			if e.has("escort_wait"):
+				# Just relaunched from the dock: the give-up clock waits for the first approach to the charge.
+				if charge_dist > SquadEngine.STRAGGLER_DIST:
+					st_t = 0
+				else:
+					e.erase("escort_wait")
 			e["strag"] = st_t
 			if SquadEngine.is_straggler(st_t):
 				# Too far behind for too long: the goal ends where the squadron is.

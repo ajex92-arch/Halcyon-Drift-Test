@@ -187,7 +187,9 @@ func refresh() -> void:
 
 
 ## A key press for the card: true when the page in force owns the key (HudInput then marks it used). Only while the
-## view shows, docked, and not in the pause.
+## view shows and not in the pause. Docked, every key of the page in force works. Flying, the card works only in mode 3 (the view
+## open) and takes only the Research cell's key (on the base page) and the hull digits (see _mode3_card_key); every other cell,
+## the mothership-move cell (row base_move) included, stays unhandled, because the Admiral cannot move the mothership while flying.
 func key(event: InputEvent) -> bool:
 	# Asked live, not from the last frame: with a big panel open (the hangar, whose F launches) the card keys are not the card's.
 	if not _show or hud._any_panel_open() or hud._note_is_open():
@@ -198,9 +200,33 @@ func key(event: InputEvent) -> bool:
 		return true
 	if select_key(event):
 		return true
-	if flying():
+	if flying() and not (world.mode3() and _mode3_card_key(event)):
 		return false
 	return card.key(event)
+
+
+## Is `event` one of the two kinds of card key the Admiral may use while flying in mode 3: a hull digit (rows hull_1 to hull_10 of
+## the home mode, with Shift and Alt as docked) or, with the base page in force, the key of the Research cell (row base_research)? Never the mothership-move cell
+## (row base_move): the Admiral cannot move the mothership while flying. The pilot's own repair-kit key and energy digits yield in
+## mode 3 (PlayerController), so one press does one thing.
+func _mode3_card_key(event: InputEvent) -> bool:
+	var k := event as InputEventKey
+	if k == null:
+		return false
+	# The hull digits as the card itself takes them (CommandCard.key): the key code, with Shift (build to the cap) and Alt (repeat) allowed,
+	# Ctrl and Meta not.
+	for i in 10:
+		for text in KeyMap.effective_keys("home", "hull_%d" % (i + 1)):
+			var p := KeyCodes.parse(String(text))
+			if bool(p["ok"]) and not bool(p["mouse"]) and k.physical_keycode == int(p["code"]) and not k.ctrl_pressed and not k.meta_pressed:
+				return true
+	# The Research cell's key, exact, on the base page.
+	if card.page == "base":
+		for text in KeyMap.effective_keys("home", "base_research"):
+			var ev := KeyCodes.make_event(String(text))
+			if ev != null and ev.is_match(event, true):
+				return true
+	return false
 
 
 ## The selection keys of the awareness stage: F1 to F8 (a tap selects, Ctrl sets, Shift adds, a second tap centres the
@@ -261,11 +287,17 @@ func _idle_key(k: InputEventKey) -> bool:
 	return false
 
 
-## Esc with nothing armed, no panel open: close an open pop-out, else empty the selection (and the Add toggle). True when
+## Esc with nothing armed, no panel open: drop an armed mass order, else a pending Then or First, else close an open pop-out, else empty the selection (and the Add toggle). True when
 ## it did something, so the pause menu does not open on the same press.
 func cancel_key() -> bool:
 	if not _show:
 		return false
+	# An armed mass order is dropped first; a pending Then or First is put back to a plain order.
+	if RtsSquadOrders.mass_disarm(overlay):
+		return true
+	if overlay.next_mode != "replace":
+		overlay.next_mode = "replace"
+		return true
 	if card.close_list():
 		return true
 	if not overlay.sel_squads.is_empty() or overlay.sel_base or overlay.add_mode:

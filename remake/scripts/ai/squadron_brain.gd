@@ -3,8 +3,9 @@ extends WingmanAI
 ## WHAT THIS IS: the brain of one ship of a bought squadron. It flies what the squadron's think (SquadronThink)
 ## decided and nothing more: the guide (the first living ship) flies to the anchor, the other ships fly the slots
 ## round the guide (or round the charge in an escort), and the ship fights the one target of the squadron while it
-## stays inside its leash. It never goes shopping (it is not in World.pilot_ai), never retreats and never docks, as
-## the stand-in did. It scans nothing itself.
+## stays inside its leash. It never goes shopping (it is not in World.pilot_ai) and decides nothing about retreating or
+## docking: the squadron's think does (SquadronThink with DockRefit, which docks the ship from outside); in a Retreat it
+## flies the route home without turning for the enemy and fires by the squadron's fire setting. It scans nothing itself.
 ##
 ## HOW IT WORKS: it is a WingmanAI whose thinking and steering are replaced (the wingman's route finding and
 ## slot-flying are reused: the velocity rule near a slot, the route finder past rocks). Every tick it asks whether it
@@ -135,6 +136,9 @@ func _steer(ship: Ship) -> void:
 	# The big ships' fight code holds its station on the brain's goal: the slot.
 	goal = slot
 	intent = ""
+	if mode == "retreat":
+		_retreat_steer(ship, t, slot)
+		return
 	var fighting := false
 	if t != null:
 		target = t
@@ -169,6 +173,39 @@ func _steer(ship: Ship) -> void:
 			if ship.uid == int(e.get("guide", -1)) and bool(e.get("catching", false)) and mode != "escort":
 				c.forward = minf(c.forward, SquadronRules.CATCH_THROTTLE)
 				c.boost = false
+	if ship.run_mount != null:
+		run.settle(ship)
+
+
+## The steer of a Retreat: fly to `slot` (the next point of the route, or the formation slot round the guide) and never turn
+## for the enemy, but take the shots the pilot brain's own retreat takes: with the squadron's one target `t` (picked by the fire
+## setting: none under hold fire) inside the main gun's reach and already in front of the nose (a small ship within 0.25 radian,
+## a ship whose first mount is fixed within 0.1, a big ship's turrets swing on their own) the guns fire at it. The attack run of a
+## Bomber is dropped. The leash and the chase of the squadron's plan are not read: a chase of nothing would switch the guns off.
+## A capital ship flies with the pilots' own braking flight (PilotFlight.travel), the rest with the slot flying.
+func _retreat_steer(ship: Ship, t: Unit, slot: Vector2) -> void:
+	var c := ship.controls
+	target = t
+	lock_target = t
+	c.fire = false
+	c.boost = false
+	c.special = false
+	if run.phase != PilotRun.IDLE:
+		run.abandon()
+	if RtsHulls.is_capital(sq.hull_id):
+		# A capital ship brakes into its berth with the pilots' own flying (the slot flying circles a spot a heavy hull cannot stop on).
+		flight.travel(ship, slot, 160.0)
+	else:
+		_fly_to(ship, slot)
+	c.aim_point = c.face_point
+	if t != null and ship.run_mount == null:
+		var to_t := t.global_position - ship.global_position
+		var arc_ok := not ship.is_small() or absf(Util.ang_diff(ship.rotation, to_t.angle())) < 0.25
+		if not ship.is_small() and not ship.mounts.is_empty() and ship.mounts[0].mount_type == WeaponMount.FIXED:
+			arc_ok = absf(Util.ang_diff(ship.rotation, to_t.angle())) < 0.1
+		if to_t.length() < PilotTargeting.main_reach(ship) and arc_ok:
+			c.aim_point = t.global_position
+			c.fire = true
 	if ship.run_mount != null:
 		run.settle(ship)
 

@@ -18,7 +18,9 @@ extends Node
 ##   - (f) a ship that starts a Vent with its trigger held stays quiet until the Vent ends,
 ##     and fires again after it if the trigger is still held;
 ##   - (g) the key row: Z (Shift+Z in key layout C) is the Vent action and the controls have
-##     the edge.
+##     the edge;
+##   - (h) the readout's shield diagram stays clear of the "Focus: ..." line and inside the readout, and the
+##     click constants fit what is drawn.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that
 ## holds remake/):
@@ -59,6 +61,7 @@ func _run() -> void:
 	_case_refused()
 	_case_trigger()
 	_case_keys()
+	_case_diagram()
 	print("vent_check: %d failures" % failures)
 	get_tree().quit()
 
@@ -325,3 +328,26 @@ func _case_keys() -> void:
 	c.clear_edges()
 	_expect(not c.vent, "(g) clear_edges() left the vent edge")
 	print("vent_check: (g) the flying row 'vent' is Z, Shift+Z under layout C; the controls edge is cleared with the others")
+
+
+## (h) The shield diagram in the readout clears the focus line and stays inside the readout: the lowest point it can
+## draw (the rear zone's focus outline at its widest) is at least 2 px above the top of the "Focus: ..." text (measured
+## with the readout's font), its top and left are inside the readout and its right is left of the bars; and the click
+## constants fit what is drawn: the zone click ring reaches past the widest arc's outer edge, and the centre circle, the
+## ring's inner edge and the armour ring lie inside one another. Reads ShipStatus's own numbers, as the drawing does.
+func _case_diagram() -> void:
+	var font: Font = ThemeDB.fallback_font
+	var measured := font.get_ascent(ShipStatus.FOCUS_SIZE) > 1.0
+	var top := ShipStatus.focus_top(font) if measured else ShipStatus.FOCUS_BASE - float(ShipStatus.FOCUS_SIZE)
+	var bottom := ShipStatus.diamond_bottom()
+	var ext := ShipStatus.diamond_extent()
+	var c := ShipStatus.DIAMOND_C
+	_expect(bottom + 2.0 <= top, "(h) the shield diagram's lowest point y %.1f is not 2 px above the focus line's top y %.1f" % [bottom, top])
+	_expect(c.y - ext >= 0.0, "(h) the shield diagram's top y %.1f is outside the readout" % (c.y - ext))
+	_expect(c.x - ext >= 0.0, "(h) the shield diagram's left x %.1f is outside the readout" % (c.x - ext))
+	_expect(c.x + ext <= ShipStatus.ROUTE_X, "(h) the shield diagram's right x %.1f reaches the bars at x %.1f" % [c.x + ext, ShipStatus.ROUTE_X])
+	var widest := ShipStatus.arc_thick(ShipStatus.MAX_ZONE_SHARE)
+	_expect(ShipStatus.ZONE_OUTER >= ShipStatus.DIAMOND_R + widest * 0.5, "(h) the zone click ring ends at %.1f, inside the widest arc's outer edge %.1f" % [ShipStatus.ZONE_OUTER, ShipStatus.DIAMOND_R + widest * 0.5])
+	_expect(ShipStatus.ZONE_INNER <= ShipStatus.DIAMOND_R - ShipStatus.arc_thick(0.0) * 0.5, "(h) the zone click ring starts at %.1f, past the thinnest arc's inner edge" % ShipStatus.ZONE_INNER)
+	_expect(ShipStatus.CENTRE_R < ShipStatus.ZONE_INNER and ShipStatus.ZONE_INNER < ShipStatus.ARMOUR_R and ShipStatus.ARMOUR_R + ShipStatus.ARMOUR_W * 0.5 < ShipStatus.DIAMOND_R - widest * 0.5, "(h) the centre circle %.1f, the ring's inner edge %.1f, the armour ring %.1f and the arcs' inner edge %.1f are not nested" % [ShipStatus.CENTRE_R, ShipStatus.ZONE_INNER, ShipStatus.ARMOUR_R, ShipStatus.DIAMOND_R - widest * 0.5])
+	print("vent_check: (h) the shield diagram spans y %.1f to %.1f, x %.1f to %.1f (centre %s, radius %.1f); the focus line's top is y %.1f (%s font): margin %.1f px" % [c.y - ext, bottom, c.x - ext, c.x + ext, c, ShipStatus.DIAMOND_R, top, "measured" if measured else "estimated", top - bottom])

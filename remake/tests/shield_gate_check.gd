@@ -7,7 +7,7 @@ extends Node
 ## HOW IT WORKS: it freezes the match, launches real ships, and sends hits through
 ## Unit.take_hit() (and Combat.apply_damage() once), stepping ShieldZones.tick() by hand
 ## where time must pass. It checks:
-##   - (a) a Fighter (shield 200, 50 a zone): a hit of 80 on the front zone empties it,
+##   - (a) a Fighter (shield 200, its own table: 56 in the front zone): a hit of 80 on the front zone empties it,
 ##     reaches neither the hull nor the armour, and starts a gate of gate_seconds();
 ##   - the scale: a pool of 120 or fewer gets 0.33 s, 3,000 or more 2.25 s, a Battlecruiser
 ##     2.25 s, in between a straight line (computed here from the constants);
@@ -161,7 +161,7 @@ func _case_break() -> void:
 	var s := _ship("fighter")
 	_expect(is_equal_approx(s.shields.max_total, 200.0), "the Fighter's shield is %s, not 200" % s.shields.max_total)
 	var cap := s.shields.cap(Rules.ZONE_FRONT)
-	_expect(is_equal_approx(cap, 50.0), "the Fighter's front zone holds %s, not 50" % cap)
+	_expect(is_equal_approx(cap, 56.0), "the Fighter's front zone holds %s, not 56" % cap)
 	var h0 := s.hull
 	var hp0 := _hp(s)
 	var took := s.take_hit(_note(_front()), 80.0)
@@ -172,8 +172,8 @@ func _case_break() -> void:
 	_expect(absf(s.shields.gate_left[Rules.ZONE_FRONT] - want) < 1.0e-4, "(a) the gate is %s, wanted %s" % [s.shields.gate_left[Rules.ZONE_FRONT], want])
 	_expect(absf(s.shields.gate_seconds() - 0.38333) < 1.0e-3, "(a) a Fighter's gate_seconds() is %s, not about 0.383" % s.shields.gate_seconds())
 	for z in [Rules.ZONE_REAR, Rules.ZONE_LEFT, Rules.ZONE_RIGHT]:
-		_expect(s.shields.gate_left[z] == 0.0 and s.shields.values[z] == cap, "(a) zone %d changed" % z)
-	print("shield_gate_check: (a) a Fighter's front zone broke by 80 on 50: hull took %.3f, gate %.4f s (the formula says %.4f)" % [took, s.shields.gate_left[Rules.ZONE_FRONT], want])
+		_expect(s.shields.gate_left[z] == 0.0 and absf(s.shields.values[z] - s.shields.cap(z)) < 1.0e-3, "(a) zone %d changed" % z)
+	print("shield_gate_check: (a) a Fighter's front zone broke by 80 on 56: hull took %.3f, gate %.4f s (the formula says %.4f)" % [took, s.shields.gate_left[Rules.ZONE_FRONT], want])
 	_put(s)
 
 
@@ -295,7 +295,7 @@ func _case_exact() -> void:
 	# On a real ship the same, with a hit of exactly the zone's size (no resistance on a Fighter).
 	var s := _ship("fighter")
 	var h0 := s.hull
-	s.take_hit(_note(_front()), 50.0)
+	s.take_hit(_note(_front()), s.shields.values[Rules.ZONE_FRONT])
 	_expect(s.hull == h0 and s.shields.values[Rules.ZONE_FRONT] == 0.0 and s.shields.gate_left[Rules.ZONE_FRONT] == 0.0, "(d) a Fighter's exact hit: zone %s, gate %s" % [s.shields.values[Rules.ZONE_FRONT], s.shields.gate_left[Rules.ZONE_FRONT]])
 	print("shield_gate_check: (d) an exact drain and a drain that leaves points start no gate")
 	_put(s)

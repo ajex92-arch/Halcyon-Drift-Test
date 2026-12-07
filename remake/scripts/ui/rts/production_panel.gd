@@ -322,7 +322,8 @@ func _snapshot(p: Production, e: Dictionary, pending: Dictionary) -> Dictionary:
 	return {"n": int(e["index"]) + 1, "name": title, "price": Util.money(float(it["price"]) * float(ids.size())), "state": state, "danger": danger,
 		"frac": float(p.percent(it)) / 100.0 if bool(it["started"]) else 0.0,
 		"color": str(_kind_color(kind).to_html()), "held": bool(it["held"]), "started": bool(it["started"]), "picked": ids.has(_picked),
-		"can_repeat": kind == Production.SHIP, "repeat": bool(p.repeat.get(str(it["what"]), false)),
+		"can_repeat": kind == Production.SHIP and not bool(it.get("refit", false)), "repeat": bool(p.repeat.get(str(it["what"]), false)),
+		"refit": bool(it.get("refit", false)),
 		"up_ok": int(e["index"]) > 0, "down_ok": int(e["index"]) < p.items.size() - 1, "pending": pending.has(id), "sure": sure,
 		"seat": int(it.get("seat", Rules.ADMIRAL_SEAT))}
 

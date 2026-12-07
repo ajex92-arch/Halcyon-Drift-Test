@@ -296,7 +296,7 @@ func _hangar_blocks() -> bool:
 	if hud.hangar == null or not hud.hangar.visible:
 		return false
 	var need := H_FULL + 2.0 * HudLayout.GAP + (LABEL_H if not world.camera.watch_info.is_empty() else 0.0)
-	return hud.get_viewport_rect().size.y - hud.layout.panel_top(HudPanels.HANGAR_SIDE) - hud.hangar.get_combined_minimum_size().y < need
+	return hud.get_viewport_rect().size.y - hud.layout.panel_top(hud.hangar.offset_left) - hud.hangar.get_combined_minimum_size().y < need
 
 
 ## HudLayout calls this before it places the card: fold or open the card when the hangar was opened or closed since the last refresh.

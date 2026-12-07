@@ -5,7 +5,8 @@ extends RefCounted
 ##
 ## HOW IT WORKS: static functions that read the match through the card's view. snapshot() builds the Dictionary
 ## CardCell.show_data() writes. Orders cells light only when their kind is in OrderKinds.BOUGHT_KINDS and a squadron
-## is selected (else they are drawn locked, with "later stage" or "select first"); a lit Position cell says the chase
+## is selected (else they are drawn locked, with "later stage" or "select first"; the three mass cells need no selection and light
+## when a squadron is in the field, saying "press again" while armed); a lit Position cell says the chase
 ## setting of the selection on its second line (its name in lower case, or "mixed" when the squadrons differ) and the
 ## three entries of its pick say their short words (no "now" mark on them); the Build cells follow the
 ## looks: ready, cannot pay (the treasury is short: the cell stays live, "short N" with the look of
@@ -43,11 +44,22 @@ static func _orders(card: CommandCard, id: String, rec: Dictionary, d: Dictionar
 		d["state"] = "locked"
 		d["sub"] = "later stage"
 		d["tip"] = "%s. %s." % [rec["tip"], OrderKinds.TEXT_UNBUILT]
+	elif RtsSquadOrders.MASS_OF.has(id):
+		# A mass order uses no selection: it is lit when a squadron is in the field, and shows when it is armed.
+		var which := str(RtsSquadOrders.MASS_OF[id])
+		if RtsSquadOrders.mass_set(ov, which).is_empty():
+			d["state"] = "locked"
+			d["sub"] = "none out"
+			d["tip"] = "%s No squadron is in the field." % rec["tip"]
+		else:
+			d["picked"] = RtsSquadOrders.mass_armed(ov) == which
+			d["sub"] = "press again" if bool(d["picked"]) else ""
+		return
 	elif ov.sel_squads.is_empty():
 		d["state"] = "locked"
 		d["sub"] = "select first"
 		d["tip"] = "%s Select squadrons first." % rec["tip"]
-	d["picked"] = id == "move" and ov.tool == "verb_move"
+	d["picked"] = (id == "move" and ov.tool == "verb_move") or (id == "then" and ov.next_mode == "append") or (id == "first" and ov.next_mode == "front")
 	if d["state"] != "ready":
 		return
 	if id == "position":

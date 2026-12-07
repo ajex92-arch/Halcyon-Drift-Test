@@ -17,7 +17,8 @@ extends RefCounted
 ##     ship bumps into), closer than the ship needs to stop plus a safety gap,
 ##     the engines push against the motion until the ship has stopped short
 ##     of it (stop_reach() works out how far that is).
-## Nothing else is changed: the special and the kit work as always, the dock key too, and the automatic guns (point
+## Nothing else is changed: the special works as always, the dock key too, the kit works from a click on its slot (its key is the
+## command card's Research key in mode 3, and the energy digits are its hull digits), and the automatic guns (point
 ## defence, flak on auto mounts) aim and fire by themselves in WeaponMount. (The aim holds and the clicks fire
 ## nothing: PlayerController and World handle those.) With no human Admiral flying, nothing here runs, so a match is not changed.
 ## DETERMINISM: the coast reads only the match (the ship's velocity, the rocks, turrets, derelicts and motherships) and

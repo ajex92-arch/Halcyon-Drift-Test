@@ -53,7 +53,7 @@ func _wants() -> bool:
 	var lead := Squads.lead_record(hud.world, hud.world.human.team, hud.world.human.slot)
 	if lead == null:
 		return false
-	if hud.world.wheel_hold:
+	if hud.world.wheel_hold and not hud.team_wheel.is_open:
 		return true
 	var kind := str(lead.order.get("kind", ""))
 	return kind == OrderKinds.ATTACK or kind == OrderKinds.GUARD
@@ -71,7 +71,7 @@ func _draw() -> void:
 		var u := w.orders.unit_by_uid(int(lead.order.get("target", 0)))
 		if u != null:
 			_brackets(u, px)
-	if w.wheel_hold:
+	if w.wheel_hold and not hud.team_wheel.is_open:
 		_held_marks(lead, px)
 
 

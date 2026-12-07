@@ -211,8 +211,12 @@ func blocked(p: Vector2, r: float) -> bool:
 
 ## Capital guns chip destructible rocks; at 0 hp the rock is gone for good.
 ## Rock number `i` loses `amount` hp. A bad number, a dead rock or an ore
-## rock is ignored.
+## rock is ignored, and so is every hit on a map whose plan says its rocks cannot be
+## broken (MapLayout.ROCKS_BREAKABLE false); the rock's hp is still filled in, so
+## nothing else moves.
 func damage(i: int, amount: float) -> void:
+	if not MapLayout.ROCKS_BREAKABLE:
+		return
 	if i < 0 or alive[i] == 0 or node_rock[i] == 1:
 		return
 	hp[i] -= amount

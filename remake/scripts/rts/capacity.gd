@@ -8,10 +8,12 @@ extends RefCounted
 ## HOW IT WORKS: a place is taken when a build starts (reserve) and given back when
 ## the started build is cancelled or the ships have arrived (release). From the day
 ## a ship arrives it is counted from the squad records: every living ship of a
-## record of this team whose kind is not "wing". So the places used are the living
-## ships plus the places reserved by builds that have started and not yet arrived;
-## a ship that dies gives its place back by leaving its record. A held build keeps
-## its reserved place.
+## record of this team whose kind is not "wing", and every ship aboard the mothership
+## after a Retreat (the record's `aboard`). So the places used are the living
+## ships, the ships aboard, plus the places reserved by builds that have started and
+## not yet arrived (a refit reserves a place for each ship it rebuilds); a ship that
+## dies gives its place back by leaving its record. A held build keeps its reserved
+## place.
 ##
 ## WHO USES IT: Production (it asks room_for() before a build starts and calls
 ## reserve() and release()), the Yard tab (the "Fleet 12/63" line), the computer
@@ -37,13 +39,13 @@ func limit() -> int:
 
 
 ## How many fleet ships of the team are alive: the members of its squad records that
-## are not wings. The records are walked in stored order.
+## are not wings, plus the ships aboard the mothership. The records are walked in stored order.
 func alive() -> int:
 	var n := 0
 	for id: int in world.squads:
 		var s: Squad = world.squads[id] as Squad
 		if s != null and s.team == team and s.kind != "wing":
-			n += s.member_uids.size()
+			n += s.member_uids.size() + s.aboard
 	return n
 
 

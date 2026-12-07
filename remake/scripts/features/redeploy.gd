@@ -235,7 +235,7 @@ func destination(brain: PilotAI) -> Vector2:
 		var best := Vector2.INF
 		var best_d := INF
 		for c: Unit in world.jungle_director.live_camps():
-			var mine := (c.global_position.x < MapLayout.CX) == (p.team == Rules.HALCYON)
+			var mine := MapLayout.home_side(c.global_position) == p.team
 			var d := c.global_position.distance_to(world.mothership(p.team).global_position) + (0.0 if mine else 6000.0)
 			if d < best_d:
 				best_d = d

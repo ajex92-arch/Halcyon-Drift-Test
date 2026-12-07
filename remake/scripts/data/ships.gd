@@ -146,6 +146,8 @@ const HULLS := {
 		"roles": ["no_hunt"],
 		"blurb": "Fastest ship, widest vision",
 		"hull": 70.0, "shield": 120.0, "shield_regen": 16.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		# Thin rear (starting value, tuned with the user)
+		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 100.0, "energy_regen": 30.0,
 		"vision": 3000.0, "radius": 9.0, "length": 20.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 1,
@@ -162,6 +164,8 @@ const HULLS := {
 		"blurb": "Agile dogfighter",
 		"blurb_removed": "Agile dogfighter",
 		"hull": 100.0, "shield": 200.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		# Thin rear (starting value, tuned with the user)
+		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 100.0, "energy_regen": 26.0,
 		"vision": 2400.0, "radius": 12.0, "length": 26.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 1,
@@ -176,6 +180,8 @@ const HULLS := {
 		"blurb": "Heavy Strike Craft",
 		"blurb_removed": "Heavy Strike Craft",
 		"hull": 110.0, "shield": 220.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		# Thin rear (starting value, tuned with the user)
+		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 120.0, "energy_regen": 32.0,
 		"vision": 2400.0, "radius": 13.0, "length": 30.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 2,

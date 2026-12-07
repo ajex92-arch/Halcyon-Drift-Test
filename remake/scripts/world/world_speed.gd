@@ -307,6 +307,14 @@ func just_pressed(action: String) -> bool:
 	return Input.is_action_just_pressed(action) or int(_tapped.get(action, -1)) > _prev_tick_frame or _clicked_now.has(action)
 
 
+## Was the KEY of action `action` just pressed, as the tick now running sees it? Like just_pressed(), the key's latch only: a real
+## press on this frame or on a frame without a tick since the previous tick, but not a mouse click standing in for the key
+## (tap()). PlayerController asks it to let the pilot's keys yield to the command card in mode 3 (a click still works there).
+## At normal speed and above it is the same as Input.is_action_just_pressed(), as no frame is skipped.
+func key_tapped(action: String) -> bool:
+	return Input.is_action_just_pressed(action) or int(_tapped.get(action, -1)) > _prev_tick_frame
+
+
 ## A mouse click stands in for a press of action `action` (the HUD's buttons call this): the next
 ## tick sees it through just_pressed() exactly as it sees a key tap, once. It adds nothing to the
 ## simulation: PlayerController runs the same lines for the click as for the key.

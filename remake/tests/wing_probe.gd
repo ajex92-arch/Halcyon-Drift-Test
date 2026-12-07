@@ -214,6 +214,9 @@ const CRUISE := 420.0
 
 ## How many enemy ships have been made (for their names).
 var _foes := 0
+
+## The profiles of the raiders made by _aggressor (so they can be taken out of the match's lists after the fight).
+var _raiders: Array[PilotProfile] = []
 ## Ships whose hull is filled up every tick, so they live through a fight (a stand-in for a huge hull: the
 ## ship works its hull maximum out again, so a bigger number set once would not stay).
 var _tough: Array = []
@@ -513,6 +516,13 @@ func _item_f() -> void:
 	_check("(f) no wingman fires into the Destroyer's fire lane", lane_ticks == 0, "%d ticks" % lane_ticks)
 	for fo in foes:
 		_remove(fo)
+	var gone := _raiders.duplicate()
+	_forget_raiders()
+	var left := 0
+	for rp: PilotProfile in gone:
+		if world.pilot_ai.has(rp) or world.profiles.has(rp):
+			left += 1
+	_check("(f) the raiders are out of the AI pilot list and the profiles", gone.size() == 2 and left == 0, "%d of %d left" % [left, gone.size()])
 	(ward.controller as Scripted).aim = Vector2.ZERO
 	var resumed := -1
 	var run_ok := 0
@@ -577,6 +587,7 @@ func _aggressor(pos: Vector2, at: Vector2) -> Ship:
 	p.role = "mid"
 	p.hull_id = "fighter"
 	world.profiles.append(p)
+	_raiders.append(p)
 	var ai := PilotAI.new(world, p)
 	world.pilot_ai[p] = ai
 	var s := world.launch(p)
@@ -586,6 +597,16 @@ func _aggressor(pos: Vector2, at: Vector2) -> Ship:
 	ai._reset_after_launch()
 	ai.hold_point = at
 	return s
+
+
+## Take every raider made by _aggressor out of the match: its ship if it still lives, its brain and its profile. It works from the profile, not the ship: a raider the wingmen killed mid-fight may already be on a new ship. MatchRules.tick respawns every dead pilot in world.profiles, so BOTH erases are needed.
+func _forget_raiders() -> void:
+	for p: PilotProfile in _raiders:
+		if p.ship != null and is_instance_valid(p.ship) and (p.ship as Ship).alive:
+			_remove(p.ship)
+		world.pilot_ai.erase(p)
+		world.profiles.erase(p)
+	_raiders.clear()
 
 
 ## Does any wingman have one of `foes` as its target?

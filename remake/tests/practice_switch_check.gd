@@ -26,6 +26,8 @@ extends Node
 const WORLD_SCENE := "res://scenes/world/world.tscn"
 ## A purse big enough to buy any hull (credits).
 const PURSE := 50000.0
+## The practice panel's script, for the static functions a beside case calls by name.
+const PP_SCRIPT := "res://scripts/ui/practice_panel.gd"
 
 ## The match the run was launched with (a normal match; set by setup()).
 var world: World
@@ -39,6 +41,10 @@ var _saved_others := PracticeRange.OTHERS_DEFAULT
 var _saved_usage := {}
 ## Count of Events.credits_earned messages seen while a check watches (every payment goes through it).
 var _paid_events := 0
+## The functions the build under test lacks that a beside case asked for by name (each is one failure, counted once).
+var _missing := {}
+## The functions a beside case has already called by name (the first call prints which way it was answered).
+var _via := {}
 
 
 ## main.gd calls this once, right after the World is built. Run every check and quit.
@@ -58,7 +64,7 @@ func setup(w: World) -> void:
 	_check_cooldowns()
 	_check_weapon_timers()
 	_check_remembered()
-	_check_panel()
+	await _check_panel()
 	_check_record()
 	_finish()
 
@@ -629,14 +635,20 @@ func _check_panel() -> void:
 		button_ok = button_ok and b.custom_minimum_size.y == float(PracticeSwitches.BUTTON_HEIGHT) and b.mouse_filter == Control.MOUSE_FILTER_STOP
 	_check("every button is %d px high and takes the mouse (a click on it never reaches the guns)" % PracticeSwitches.BUTTON_HEIGHT, button_ok and panel.mouse_filter == Control.MOUSE_FILTER_STOP and not p.mouse_fire)
 	_check("the treasury button is there for the Admiral only", panel._buttons.has("treasury") == (role == "admiral"))
-	# A pilot starts with the hangar open: the panel is its tab; closing the hangar gives the panel back.
+	# A pilot starts with the hangar open: the panel stays beside it (the column or its tab); closing the hangar leaves the panel
+	# as it was. An Admiral starts with no hangar (the beside cases open one if the seat has one).
 	if role == "pilot":
-		_check("while the hangar is open the panel steps aside", hud._any_panel_open() and not panel.visible)
+		await _check_beside(hud, panel, role)
 		hud._close_others(null)
 		panel._process(0.0)
 		_check("with the hangar closed the panel is back and open again, %d px wide" % PracticeSwitches.PANEL_WIDTH, not hud._any_panel_open() and panel.visible and panel._body.visible and panel.get_combined_minimum_size().x >= float(PracticeSwitches.PANEL_WIDTH), str(panel.get_combined_minimum_size()))
 	else:
 		_check("an Admiral starts with the panel open, %d px wide" % PracticeSwitches.PANEL_WIDTH, panel._body.visible and panel.get_combined_minimum_size().x >= float(PracticeSwitches.PANEL_WIDTH), str(panel.get_combined_minimum_size()))
+		await _check_beside(hud, panel, role)
+		hud._close_others(null)
+		panel._process(0.0)
+	await _check_other_covers(hud, panel, role)
+	_check_normal_hangar(main_hud, role)
 	# One press, one order, applied on the next tick.
 	var queue0 := p.orders.queue.size()
 	var msg := panel.press(PracticeSwitches.FREEZE, false)
@@ -733,6 +745,175 @@ func _check_panel() -> void:
 	_check("and back again", panel.is_open() == was_open)
 	hud.free()
 	_drop(p)
+
+
+## Call function `fn` of `obj` (or, for a static function the instance does not list, of the script at `script_path`) with `args`, by
+## name, so that a function the build under test lacks is ONE counted failure ("<fn> is missing", once per name) and never a script
+## error. Returns [found, value].
+func _dyn_call(obj: Object, fn: String, args: Array = [], script_path: String = "") -> Array:
+	var target: Object = null
+	if obj != null and obj.has_method(fn):
+		target = obj
+	elif script_path != "":
+		var s := load(script_path) as Script
+		if s != null:
+			for m: Dictionary in s.get_script_method_list():
+				if str(m.get("name", "")) == fn:
+					target = s
+					break
+	if target == null:
+		if not _missing.has(fn):
+			_missing[fn] = true
+			_check("%s is missing" % fn, false)
+		return [false, null]
+	if not _via.has(fn):
+		_via[fn] = true
+		print("INFO %s answered through %s" % [fn, "the instance" if target == obj else "the loaded script"])
+	return [true, target.callv(fn, args)]
+
+
+## Let the panel and the layout settle: two passes of the panel's frame and the HUD's layout (the same calls the HUD makes each frame).
+func _settle(hud: Hud, panel: PracticePanel) -> void:
+	for i in 2:
+		panel._process(0.0)
+		hud.layout.apply()
+	# One real frame, so the nodes a rebuild queued for deletion are gone and the containers have measured the new cards (the
+	# launched match is the running one meanwhile), then the same two calls again.
+	var running := Game.world
+	Game.world = world
+	await get_tree().process_frame
+	Game.world = running
+	for i in 2:
+		panel._process(0.0)
+		hud.layout.apply()
+
+
+## The panel's right edge in pixels, as it really is now.
+func _panel_right(panel: PracticePanel) -> float:
+	return panel.get_global_rect().end.x
+
+
+## The beside cases: the practice panel stays on screen beside the open hangar (the full column or its tab), the hangar keeps one gap
+## clear of it and its cards fit the width that leaves, the rule is a pure function of the window width, a hand open lasts for one
+## opening of the hangar, and `column_right` names the column's right edge before the column has moved. Leaves the hangar open (a
+## seat with a hangar) with the panel as the player had it.
+func _check_beside(hud: Hud, panel: PracticePanel, role: String) -> void:
+	var open0 := panel.is_open()
+	var f1 := _dyn_call(panel, "beside_fits", [1280.0], PP_SCRIPT)
+	if f1[0]:
+		var f2 := _dyn_call(panel, "beside_fits", [1281.0], PP_SCRIPT)
+		var f3 := _dyn_call(panel, "beside_fits", [1920.0], PP_SCRIPT)
+		_check("c) the full column stays beside the hangar only in a window wider than 1280 px: 1280 no, 1281 yes, 1920 yes", not bool(f1[1]) and bool(f2[1]) and bool(f3[1]), "%s %s %s" % [str(f1[1]), str(f2[1]), str(f3[1])])
+	if role == "admiral":
+		hud._open_hangar()
+	if hud.hangar == null:
+		print("INFO no hangar in this seat (%s): the hangar lines of a) and c) are skipped" % role)
+		return
+	var hg: Control = hud.hangar
+	var win_w := hud.get_viewport_rect().size.x
+	await _settle(hud, panel)
+	var right := _panel_right(panel)
+	_check("a) A1 with the hangar open the panel is on screen", panel.visible)
+	_check("a) A2 the panel and the hangar do not overlap (panel right edge %s, hangar left %s)" % [str(snappedf(right, 0.1)), str(snappedf(hg.get_global_rect().position.x, 0.1))], not panel.get_global_rect().intersects(hg.get_global_rect()))
+	_check("a) A3 the hangar's left edge is at least a gap (%d px) right of the panel (%s, panel right %s)" % [int(HudLayout.GAP), str(snappedf(hg.offset_left, 0.1)), str(snappedf(right, 0.1))], hg.offset_left >= right + HudLayout.GAP - 0.5)
+	_check("a) A4 the hangar's cards fit its width (needs %s, has %s)" % [str(snappedf(hg.get_combined_minimum_size().x, 0.1)), str(snappedf(UiKit.panel_width(hg), 0.1))], hg.get_combined_minimum_size().x <= UiKit.panel_width(hg) + 0.5)
+	_check("a) A5 the hangar stays inside its right margin (right edge %s)" % str(snappedf(hg.get_global_rect().end.x, 0.1)), hg.get_global_rect().end.x <= win_w - HudPanels.HANGAR_SIDE + 0.5)
+	var before := [panel.visible, panel._body.visible, snappedf(right, 0.1), snappedf(hg.offset_left, 0.1), snappedf(hg.offset_top, 0.1), snappedf(UiKit.panel_width(hg), 0.1)]
+	await _settle(hud, panel)
+	var after := [panel.visible, panel._body.visible, snappedf(_panel_right(panel), 0.1), snappedf(hg.offset_left, 0.1), snappedf(hg.offset_top, 0.1), snappedf(UiKit.panel_width(hg), 0.1)]
+	_check("a) A6 two more passes change nothing (no flip between the tab and the column, no rebuild each pass)", before == after, "%s %s" % [str(before), str(after)])
+	print("INFO beside the hangar: column right edge %s, hangar offset_left %s and width %s, panel_top(HANGAR_SIDE) %s, panel_top(hangar left) %s, window %s" % [str(snappedf(right, 0.1)), str(snappedf(hg.offset_left, 0.1)), str(snappedf(UiKit.panel_width(hg), 0.1)), str(snappedf(hud.layout.panel_top(HudPanels.HANGAR_SIDE), 0.1)), str(snappedf(hud.layout.panel_top(hg.offset_left), 0.1)), str(hud.get_viewport_rect().size)])
+	var bo := _dyn_call(hud.panels, "beside_open")
+	if bo[0]:
+		_check("c) the HUD says the hangar is open beside the column", bool(bo[1]))
+	var lf := _dyn_call(hud.panels, "left_for", [HudPanels.HANGAR_SIDE])
+	if lf[0]:
+		_check("c) the hangar's left edge is what left_for answers (%s and %s)" % [str(snappedf(float(lf[1]), 0.1)), str(snappedf(hg.offset_left, 0.1))], absf(float(lf[1]) - hg.offset_left) <= 0.5)
+	# c) The tab, the hand open and the one-opening rule, at the minimum window.
+	if win_w > 1280.0:
+		print("INFO the check's window is %s px wide: the tab and hand-open lines of c) are skipped" % str(win_w))
+		return
+	_check("c) at the minimum window the panel beside the hangar is the tab", not panel._body.visible)
+	var cr := _dyn_call(panel, "column_right", [hud], PP_SCRIPT)
+	if cr[0]:
+		_check("c) column_right names the tab's right edge before it moves (%s and the real %s)" % [str(snappedf(float(cr[1]), 0.1)), str(snappedf(_panel_right(panel), 0.1))], absf(float(cr[1]) - _panel_right(panel)) <= 1.0)
+	panel.toggle_open(false)
+	await _settle(hud, panel)
+	right = _panel_right(panel)
+	_check("c) a click on the tab opens the full column beside the hangar, a hand open", panel._force and panel._body.visible and panel.visible)
+	_check("c) the hangar moved a gap right of the open column and does not overlap it (hangar left %s, column right %s)" % [str(snappedf(hg.offset_left, 0.1)), str(snappedf(right, 0.1))], hg.offset_left >= right + HudLayout.GAP - 0.5 and not panel.get_global_rect().intersects(hg.get_global_rect()))
+	_check("c) the hangar's cards fit the narrower width beside the open column (needs %s, has %s)" % [str(snappedf(hg.get_combined_minimum_size().x, 0.1)), str(snappedf(UiKit.panel_width(hg), 0.1))], hg.get_combined_minimum_size().x <= UiKit.panel_width(hg) + 0.5)
+	cr = _dyn_call(panel, "column_right", [hud], PP_SCRIPT)
+	if cr[0]:
+		_check("c) column_right names the open column's right edge (%s and the real %s)" % [str(snappedf(float(cr[1]), 0.1)), str(snappedf(right, 0.1))], absf(float(cr[1]) - right) <= 1.0)
+	hud._close_others(null)
+	hud._open_hangar()
+	await _settle(hud, panel)
+	_check("c) the hangar opened again: the panel is the tab again and the hand open is gone", not panel._body.visible and not panel._force)
+	# Leave the panel as the player had it (the click above may have closed a panel that was showing in full).
+	panel._open = open0
+	panel._force = false
+	await _settle(hud, panel)
+
+
+## The other covers keep "Hide now": while the Admiral board, the help, the scoreboard, the Controls page or the pause menu is open
+## the panel is not on screen (and the board and the help keep their own side margins); with them closed the panel is back as the
+## player left it and the hangar's left edge is its own margin again. Leaves nothing open.
+func _check_other_covers(hud: Hud, panel: PracticePanel, role: String) -> void:
+	var open0 := panel.is_open()
+	if role == "admiral":
+		hud._toggle_board()
+		await _settle(hud, panel)
+		_check("b) while the Admiral board is open the panel steps aside and the board keeps its %d px margin" % int(HudPanels.BOARD_SIDE), not panel.visible and hud.board != null and hud.board.offset_left == HudPanels.BOARD_SIDE)
+		hud._toggle_board()
+		hud._close_others(null)
+		await _settle(hud, panel)
+	hud._toggle_help()
+	await _settle(hud, panel)
+	_check("b) while the help is open the panel steps aside and the help keeps its %d px margin" % int(HudPanels.HELP_SIDE), not panel.visible and hud.help != null and hud.help.offset_left == HudPanels.HELP_SIDE)
+	hud._toggle_help()
+	hud._close_others(null)
+	await _settle(hud, panel)
+	hud._show_scoreboard(true)
+	await _settle(hud, panel)
+	_check("d) while the scoreboard is open the panel steps aside", not panel.visible)
+	hud._show_scoreboard(false)
+	await _settle(hud, panel)
+	hud._toggle_controls()
+	await _settle(hud, panel)
+	_check("d) while the Controls page is open the panel steps aside", not panel.visible)
+	hud._toggle_controls()
+	await _settle(hud, panel)
+	hud._toggle_pause_menu()
+	await _settle(hud, panel)
+	_check("d) while the pause menu is open the panel steps aside", not panel.visible)
+	hud._toggle_pause_menu()
+	await _settle(hud, panel)
+	hud._close_others(null)
+	await _settle(hud, panel)
+	var resumed := hud.pause_menu == null or not hud.pause_menu.active
+	_check("d) the second pause menu toggle ended the pause", resumed)
+	if resumed:
+		_check("e) with every cover closed the panel is back as the player left it", panel.visible and panel.is_open() == open0 and not hud._any_panel_open())
+		if hud.hangar != null:
+			_check("e) a closed hangar's left edge is its own margin again (%s)" % str(hud.hangar.offset_left), hud.hangar.offset_left == HudPanels.HANGAR_SIDE)
+
+
+## f) A normal match is unchanged: its HUD's hangar keeps exactly its own margin (it has no practice panel to make room for).
+func _check_normal_hangar(main_hud: Hud, role: String) -> void:
+	if main_hud == null:
+		return
+	main_hud._open_hangar()
+	if main_hud.hangar != null:
+		main_hud.layout.apply()
+		_check("f) a normal match's hangar keeps exactly its %d px margin" % int(HudPanels.HANGAR_SIDE), main_hud.hangar.offset_left == HudPanels.HANGAR_SIDE, str(main_hud.hangar.offset_left))
+	elif role == "pilot":
+		_check("f) a normal match's pilot HUD has a hangar to check", false)
+	else:
+		print("INFO no hangar in this seat (%s): the normal match's Admiral board is checked instead" % role)
+		main_hud._toggle_board()
+		_check("f) a normal match's Admiral board keeps exactly its %d px margin" % int(HudPanels.BOARD_SIDE), main_hud.board != null and main_hud.board.offset_left == HudPanels.BOARD_SIDE)
+	main_hud._close_others(null)
 
 
 ## Item 5: the record. After one press of each switch the stats record's match holds "practice_uses" with

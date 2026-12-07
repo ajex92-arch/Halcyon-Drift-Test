@@ -97,7 +97,7 @@ static func pages_and_orders(tour: Node) -> void:
 		if not want_live and str(d["sub"]) != "later stage":
 			locked_ok = false
 	live.sort()
-	tour.check("card: the cells of the orders a bought squadron takes are lit on the Orders page, the rest locked", live == ["defend", "escort", "formation", "goal", "hold", "merge", "move", "pos_hold", "pos_manoeuvre", "pos_roam", "position", "push_lane", "stance", "stop"] and locked_ok, str(live))
+	tour.check("card: the cells of the orders a bought squadron takes are lit on the Orders page, the rest locked", live == ["cancel_retreat", "defend", "escort", "first", "formation", "full_assault", "full_retreat", "goal", "hold", "merge", "move", "pos_hold", "pos_manoeuvre", "pos_roam", "position", "push_lane", "rally_all", "retreat", "stance", "stop", "then"] and locked_ok, str(live))
 	var pos_d := CardState.snapshot(card, "orders", "position")
 	tour.check("card: the Position cell is lit with a squadron selected and says its current setting", str(pos_d["state"]) == "ready" and str(pos_d["sub"]) != "", str(pos_d))
 	ov.set_selection([recs[0].id], false)
@@ -113,8 +113,47 @@ static func pages_and_orders(tour: Node) -> void:
 	for pg_id: String in ["move", "hold", "stop"]:
 		none_live = none_live and str(CardState.snapshot(card, "orders", pg_id)["state"]) == "locked"
 	tour.check("card: with no squadron selected the Orders cells are locked ('select first')", none_live)
+	# The three mass cells use no selection: lit with none selected while a squadron is in the field, and their kinds are set.
+	var mass_ok := true
+	var mass_detail := ""
+	for pg_id: String in ["full_assault", "full_retreat", "rally_all"]:
+		var md := CardState.snapshot(card, "orders", pg_id)
+		mass_ok = mass_ok and str(md["state"]) == "ready"
+		mass_detail += "%s %s; " % [pg_id, str(md["state"])]
+	tour.check("card orders: the three mass cells are lit with no squadron selected and a squadron in the field", mass_ok, mass_detail)
+	tour.check("card orders: Full assault is kind PUSH_LANE, Full retreat is kind RETREAT and Rally is kind MOVE", str(CardPages.cell("orders", "full_assault")["kind"]) == OrderKinds.PUSH_LANE and str(CardPages.cell("orders", "full_retreat")["kind"]) == OrderKinds.RETREAT and str(CardPages.cell("orders", "rally_all")["kind"]) == OrderKinds.MOVE)
+	tour.check("card orders: the Then and First cells are of kind MOVE and the More lists hold at most 8 entries", str(CardPages.cell("orders", "then")["kind"]) == OrderKinds.MOVE and str(CardPages.cell("orders", "first")["kind"]) == OrderKinds.MOVE and (CardPages.page("B", "orders")["more"] as Array).size() <= 8 and (CardPages.page("A", "orders")["more"] as Array).size() <= 8)
+	retreat_cells(tour)
 	position_pick(tour)
 	card.set_page("build")
+
+
+## The Retreat cell and the Cancel retreat cell: the Retreat cell keeps its name while a squadron retreats, the Cancel retreat cell
+## is lit with a squadron selected, a click of it with none retreating says "Not retreating" and sends nothing, and a second press
+## of the Retreat key with the same squadrons selected sends nothing and says "Same order again". The "already retreating" state is
+## written into the record by hand (the order is not sent, so no ship of the tour flies home).
+static func retreat_cells(tour: Node) -> void:
+	var view: CommandView = tour.hud.command_view
+	var card := view.card
+	var ov := view.overlay
+	var world: World = tour.world
+	var recs := RtsSelect.our_squads(world, world.human_team)
+	var rec: Squad = recs[0]
+	var kept_order := rec.order.duplicate()
+	ov.set_selection([rec.id], false)
+	card.set_page("orders")
+	card.refresh()
+	var cancel_d := CardState.snapshot(card, "orders", "cancel_retreat")
+	tour.check("card: the Cancel retreat cell is lit with a squadron selected", str(cancel_d["state"]) == "ready" and str(cancel_d["name"]) == "Cancel retreat", str(cancel_d))
+	rec.order = {"kind": OrderKinds.MOVE, "target_kind": "point", "target": Vector2i.ZERO, "tick": world.tick_count, "settings": {}}
+	var next_before: int = world.orders.next_id
+	CardActions.run(card, "orders", "cancel_retreat")
+	tour.check("card: a click of Cancel retreat with none retreating says Not retreating and sends nothing", ov.result_text == OrderKinds.TEXT_NOT_RETREATING and world.orders.next_id == next_before, "%s / %d" % [ov.result_text, world.orders.next_id - next_before])
+	rec.order = {"kind": OrderKinds.RETREAT, "target_kind": "none", "target": 0, "tick": world.tick_count, "settings": {}}
+	var retreat_d := CardState.snapshot(card, "orders", "retreat")
+	CardActions.run(card, "orders", "retreat")
+	tour.check("card: the Retreat cell keeps its name with a squadron retreating, and a second press sends nothing and says Same order again", str(retreat_d["name"]) == "Retreat" and ov.result_text == OrderKinds.TEXT_DUPLICATE and world.orders.next_id == next_before, "%s / %s / %d" % [str(retreat_d["name"]), ov.result_text, world.orders.next_id - next_before])
+	rec.order = kept_order
 
 
 ## Open the Position pick for the first squadron under layout `preset` ("A": the extra cell; "B" and "C": the More list) and return

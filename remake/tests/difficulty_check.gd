@@ -199,9 +199,14 @@ func _check_tag_texts() -> void:
 	_check("tag text: a multiplier that is none of the five reads Custom", Difficulty.level_of(1.4) == "" and Difficulty.short_tag_for(1.4) == "Custom" and Difficulty.heading_tag(1.4) == "Custom: earns 140%" and Difficulty.result_line(1.4) == "Difficulty: Custom. The enemy earned 140% of its normal income." and Difficulty.blurb_for(1.4).begins_with("Custom: the enemy earns 140%"), Difficulty.short_tag_for(1.4))
 	var help := Difficulty.help_text()
 	var listed := true
-	for part in ["Easy 75%", "Medium 100%", "Hard 125%", "Very hard 150%", "Extreme 200%", "Only the enemy's income changes"]:
+	for part in ["Easy 75%", "Medium 100%", "Hard 125%", "Very hard 150%", "Extreme 200%", "break away when a small ship sits on their tail"]:
 		listed = listed and help.contains(part)
-	_check("tag text: help_text() lists the five levels and says only the enemy's income changes", listed, help)
+	_check("tag text: help_text() lists the five levels and says the computer pilots break away", listed, help)
+	var drift := PackedStringArray()
+	for id: String in Difficulty.ORDER:
+		if Difficulty.SCOPE_NOTE.contains(String(Difficulty.LABELS[id])) != bool(Difficulty.BREAK_TURN[id]):
+			drift.append(id)
+	_check("tag text: SCOPE_NOTE names exactly the levels of BREAK_TURN", drift.is_empty(), "levels that differ: %s" % ", ".join(drift))
 	var panel := (load("res://scenes/ui/help_panel.tscn") as PackedScene).instantiate() as HelpPanel
 	add_child(panel)
 	var entry := ""
@@ -378,7 +383,7 @@ func _check_settings(marker: String) -> void:
 	(screen._difficulty_buttons["hard"] as Button).pressed.emit()
 	_check("settings: pressing Hard sets Game.difficulty", Game.difficulty == "hard", Game.difficulty)
 	_check("settings: Hard is the pressed button", _pressed_level(screen) == "hard", "pressed: " + _pressed_level(screen))
-	_check("settings: the text names Hard, 125% and single player only", screen._difficulty_blurb.text.begins_with("Hard:") and screen._difficulty_blurb.text.contains("125%") and screen._difficulty_blurb.text.contains("single player only"), screen._difficulty_blurb.text)
+	_check("settings: the text names Hard, 125%, single player only and the break away", screen._difficulty_blurb.text.begins_with("Hard:") and screen._difficulty_blurb.text.contains("125%") and screen._difficulty_blurb.text.contains("single player only") and screen._difficulty_blurb.text.contains("break away"), screen._difficulty_blurb.text)
 	var cfg := ConfigFile.new()
 	_check("settings: the file was written", cfg.load(Game.SETTINGS_FILE) == OK and str(cfg.get_value("game", "difficulty", "")) == "hard")
 	screen.free()

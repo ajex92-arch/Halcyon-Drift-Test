@@ -11,7 +11,8 @@ extends Node
 ## shield_gate_check does. It names no new member of the game except through get(), so on a build
 ## without the capitals' table it prints FAIL lines and never fails to parse. The cases:
 ##   - (a) the capitals' table (written out here as a literal) at every focus, after a finished swing;
-##   - (b) the controls: every other pilot hull keeps Rules.FOCUS_WEIGHTS and moves its zones at once;
+##   - (b) the controls: every other pilot hull keeps Rules.FOCUS_WEIGHTS and moves its zones at once
+##     (not the Scout, Fighter and Lance: they carry their own table, checked by dogfight_tail_check);
 ##   - (c) the swing: the caps move in a straight line over 3.0 s (180 ticks), nothing is made or lost;
 ##   - (d) a change in mid-swing starts from the blended caps;
 ##   - (e) a hit in the swing drains only its zone, the swing goes on, a breaking hit gates as before;
@@ -32,8 +33,9 @@ extends Node
 const DT := 1.0 / 60.0
 ## The two capitals.
 const CAPITALS := ["destroyer", "battlecruiser"]
-## Every other pilot hull (the controls).
-const OTHERS := ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion"]
+## Every other pilot hull (the controls), except the Scout, Fighter and Lance, which carry their
+## own table now (dogfight_tail_check case (a) checks them).
+const OTHERS := ["bomber", "logistics", "support", "flak", "ion"]
 ## The capitals' shield table, written out (never read from the hull rows): rows Balanced,
 ## Front, Rear, Left, Right, each [front, rear, left, right].
 const TABLE := [

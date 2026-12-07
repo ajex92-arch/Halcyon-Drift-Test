@@ -136,8 +136,13 @@ func _shields() -> void:
 	# The hit map.
 	var st := hud.status
 	var c := ShipStatus.DIAMOND_C
-	var want := {Vector2(0, -46): "shield_0", Vector2(0, 46): "shield_1", Vector2(-46, 0): "shield_2", Vector2(46, 0): "shield_3", Vector2(0, 0): "balance", Vector2(10, 10): "balance",
-		Vector2(33, 33): "", Vector2(21, 0): "", Vector2(0, -70): "", Vector2(-33, -33): "", Vector2(0, -22): ""}
+	# The offsets come from the readout's own constants (the diagram's size), not from numbers of one size.
+	var r := ShipStatus.DIAMOND_R
+	var d := r * 0.72
+	var half := ShipStatus.CENTRE_R * 0.5
+	var slip := (ShipStatus.CENTRE_R + ShipStatus.ZONE_INNER) * 0.5
+	var want := {Vector2(0, -r): "shield_0", Vector2(0, r): "shield_1", Vector2(-r, 0): "shield_2", Vector2(r, 0): "shield_3", Vector2(0, 0): "balance", Vector2(half, half): "balance",
+		Vector2(d, d): "", Vector2(slip, 0): "", Vector2(0, -(ShipStatus.ZONE_OUTER + 8.0)): "", Vector2(-d, -d): "", Vector2(0, -slip): ""}
 	for off: Vector2 in want:
 		_check(st.part_at(c + off) == String(want[off]), "the diamond's hit map at %s is '%s' (got '%s')" % [off, want[off], st.part_at(c + off)])
 	# The ship icon: balances when the focus is off balance, does nothing when it is balanced.

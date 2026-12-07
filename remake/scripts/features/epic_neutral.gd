@@ -78,9 +78,6 @@ const EXECUTE_BELOW := 0.25
 const MS_BONUS := 1.25
 ## ...while the mothership is below this hull fraction.
 const MS_BELOW := 0.5
-## The middle of the map (world position); the actual spawn spot is the nearest
-## free spot along the centre line (see _find_spot).
-const CROSSING := Vector2(MapLayout.CX, MapLayout.CY)
 ## A flex or jungler seat needs this many friendly small ships within
 ## FRIEND_RADIUS of it to go.
 const FRIENDS_NEEDED := 3
@@ -109,12 +106,19 @@ const GATHER_MAX := 60.0
 ## Seconds before a broken-up party may form again.
 const RETRY_AFTER := 90.0
 
+## The middle of the map (world position), read from the active map plan; the
+## actual spawn spot is the nearest free spot along the centre line (see
+## _find_spot).
+static func crossing() -> Vector2:
+	return Vector2(MapLayout.CX, MapLayout.CY)
+
+
 ## The match.
 var world: World
 ## The shared minion buffs (for the Boon).
 var buffs: MinionBuffs
 ## Where the Dreadnought stands (world position).
-var spot := CROSSING
+var spot := crossing()
 ## The live Dreadnought, or null (kept as a Variant: it may be freed).
 var dread: Variant = null
 ## Match time (seconds) at which the next Dreadnought appears.
@@ -182,10 +186,10 @@ func install(w: World) -> void:
 ## 1,300, 1,800 and 2,400 world units down and up from the middle.
 func _find_spot() -> Vector2:
 	for dy: float in [0.0, 1300.0, -1300.0, 1800.0, -1800.0, 2400.0, -2400.0]:
-		var p := CROSSING + Vector2(0.0, dy)
+		var p := crossing() + Vector2(0.0, dy)
 		if not world.asteroids.blocked(p, 600.0):
 			return p
-	return CROSSING
+	return crossing()
 
 
 ## The live Dreadnought as a Derelict, or null.

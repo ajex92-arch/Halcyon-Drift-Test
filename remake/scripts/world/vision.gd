@@ -106,7 +106,7 @@ func setup(w: World) -> void:
 	# Step 5: mark the cells of the map's cover patches (gas clouds).
 	for p: Dictionary in MapCover.patches():
 		var size: Vector2 = p["size"]
-		cover.add_ellipse(str(p["kind"]), p["pos"], size.x * 0.5, size.y * 0.5, str(p["id"]))
+		cover.add_ellipse(str(p["kind"]), p["pos"], size.x * 0.5, size.y * 0.5, str(p["id"]), int(p["rot_deg"]))
 
 
 ## Work out again which cells the asteroids block. A live rock blocks every

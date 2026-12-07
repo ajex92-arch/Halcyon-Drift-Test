@@ -10,6 +10,8 @@ extends RefCounted
 ##   (in the command pause the human's waiting Move and Hold orders are drawn as dotted lines tagged "on resume")
 ##   2. for the Admiral only: our repair bays' healing range, a ring
 ##      around each selected squadron, the mothership's ring, a dashed hover ring and the box being dragged;
+##   (the dashed line home of each retreating squadron is drawn after the order feedback: RetreatPreview; the order lists of the
+##   selected squadrons, while Shift is held, after that: OrderLines)
 ##   3. while a tool is armed: a preview at the mouse, a ring as big as
 ##      what the tool covers, green (repair colour) where it is allowed
 ##      and in the danger colour with the danger triangle where it isn't, with the reason or the instruction.
@@ -44,6 +46,11 @@ static func draw(ov: CommandOverlay) -> void:
 	_draw_admiral_marks(ov, px)
 	# 2b. The answer to an order click: the order ring and the grey x (OrderFeedback).
 	OrderFeedback.for_overlay(ov).draw(ov, px)
+	# 2c. The line home of each retreating squadron (RetreatPreview).
+	RetreatPreview.draw(ov, px)
+	# 2d. The order lists of the selected squadrons while Shift is held and after an order was added (OrderLines).
+	OrderLines.draw(ov, px)
+	OrderLines.draw_mass(ov, px)
 	if ov.tool == "":
 		return
 	# 3. The armed tool's preview at the mouse.

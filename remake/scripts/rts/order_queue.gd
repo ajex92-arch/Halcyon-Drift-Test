@@ -28,6 +28,8 @@ extends RefCounted
 ## are written to the log as `c` and `b` lines. A replay of the human (--replay) puts the recorded
 ## controls into the pilot's ship (replay_controls), runs the recorded commands between two ticks
 ## (run_commands, through HumanCmd) and stops at --replay-until or at the end of the recording.
+## A match played in lockstep with another copy (NetLockstep) files every order of both teams in `remote`
+## (RemoteOrders); run_due takes them in right after the replay's, so both copies carry out the same orders.
 ##
 ## WHO USES IT: World keeps one (World.orders) and calls run_commands() before and run_due() each tick; WorldSetup makes
 ## it; the Admiral's screens call submit(); AdmiralCommand calls log_and_count(), take_id()
@@ -65,6 +67,9 @@ var replay: ReplayPlayer = null
 var replaying := false
 ## True while replay 2 plays the computer's orders in place of its thinking.
 var replaying_ai := false
+## The orders that come from outside the match (the lockstep pair files every order of the match here), or null in a normal match:
+## run_due takes what it holds for the tick, gives each order its number and carries it out like any queued order.
+var remote: RemoteOrders = null
 ## The deputy of the human Admiral (Deputy.install makes it), or null in a match with no human Admiral.
 var deputy: Deputy = null
 ## How many orders have been carried out (counted ok), for the second fingerprint line.
@@ -259,6 +264,12 @@ func run_due() -> void:
 		return
 	if replaying:
 		for o: Dictionary in replay.due(tc):
+			count_submitted(o)
+			_insert(o)
+	if remote != null:
+		for o: Dictionary in remote.due(tc):
+			o["id"] = take_id()
+			o["tick"] = int(o["apply_tick"]) - INPUT_DELAY
 			count_submitted(o)
 			_insert(o)
 	while not queue.is_empty() and int((queue[0] as Dictionary)["apply_tick"]) <= tc:

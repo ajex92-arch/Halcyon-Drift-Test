@@ -107,6 +107,9 @@ func setup(w: World) -> void:
 	role = w.human_role
 	process_physics_priority = 100
 	world.minion_director.next_wave = INF
+	# The deputy would take this ship over after 30 quiet seconds (the check flies it with no input); keep that off.
+	if world.orders != null and world.orders.deputy != null:
+		world.orders.deputy.takeover_enabled = false
 	if world.human == null:
 		return
 	hull_id = str(Game.opt("coast-hull", "flak"))

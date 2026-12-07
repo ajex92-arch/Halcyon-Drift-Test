@@ -201,6 +201,10 @@ var siege_lane := ""
 ## lane, so the slow capital ships arrive together), then "assault" (close
 ## on the enemy mothership); "" = no siege.
 var siege_phase := ""
+## Who declared the siege that is on: "" none, "human" a siege the human Admiral declared, "deputy" a siege the deputy's
+## Admiral declared, "ai" a computer Admiral's on a team with no human Admiral. It means something only while `siege_lane`
+## is not "" (TeamDefense clears the lane and phase directly and leaves this alone; the next declaration overwrites it).
+var siege_by := ""
 ## Match time (seconds) when the current siege phase began. AdmiralSiege
 ## sets it and uses it to end a long gather or spot a stalled assault.
 var siege_t := 0.0

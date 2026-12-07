@@ -957,7 +957,7 @@ func _cases_item5() -> void:
 		"item5 cells: Escort sends a goal on a friendly ship", "item5 cells: Push lane sends a goal on the lane band under the click", "item5 cells: Merge gives the selected ships to the squadron clicked",
 		"item5 cells: Goal on an enemy ship is refused with the Harass text", "item5 cells: Goal on a friendly ship is Escort, on a lane band Push lane, elsewhere Defend",
 		"item5 cells: the Stance cell cycles the fire stance only and leaves the move stance", "item5 cells: the Formation cell cycles the formation",
-		"item5 cells: with none selected a cell says Select squadrons first", "item5 wheel: the slices 4, 5 and 7 are lit and 0 and 6 are dim",
+		"item5 cells: with none selected a cell says Select squadrons first", "item5 wheel: the slices 4, 5, 6 and 7 are lit and 0 is dim",
 		"item5 wheel: Defend here and Push this lane give their orders", "item5 right-click: a friendly ship is Escort and a structure of ours is Defend"]
 	if not _built() or RSO == null or RSO.get_script_method_list().filter(func(m: Dictionary) -> bool: return str(m["name"]) == "cycle_stance").is_empty():
 		_fail_all(names)
@@ -1033,7 +1033,7 @@ func _cases_item5() -> void:
 	ov.sel_squads = [sq.id]
 	# The wheel.
 	var sl: Array = OrderWheel.SLICES
-	_check("item5 wheel: the slices 4, 5 and 7 are lit and 0 and 6 are dim", bool((sl[4] as Array)[2]) and bool((sl[5] as Array)[2]) and bool((sl[7] as Array)[2]) and not bool((sl[0] as Array)[2]) and not bool((sl[6] as Array)[2]))
+	_check("item5 wheel: the slices 4, 5, 6 and 7 are lit and 0 is dim", bool((sl[4] as Array)[2]) and bool((sl[5] as Array)[2]) and bool((sl[6] as Array)[2]) and bool((sl[7] as Array)[2]) and not bool((sl[0] as Array)[2]))
 	var w1 := FieldOrders.give(world, "defend", [sq.id], click)
 	await _ticks(3)
 	var d_ok: bool = w1 == "" and str(sq.goal.get("kind", "")) == OrderKinds.DEFEND and sq.goal.get("target") == GP.snap(world, click)
