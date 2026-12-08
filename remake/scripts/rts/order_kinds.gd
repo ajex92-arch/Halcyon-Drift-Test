@@ -16,13 +16,14 @@ extends RefCounted
 ## start of every refusal text and the short code it belongs to, so no place that
 ## refuses an order has to change its words: reason_code() reads the text and
 ## gives the code (money, room, unlock, place, time, gone, late, online, seat,
-## value, unbuilt, unknown, duplicate). The new refusal texts live here too.
+## value, unbuilt, unknown, duplicate). The new refusal texts live here too. MODES, MODE_KINDS, LIST_KINDS, ENDING_KINDS and
+## ORDER_LIST_CAP say how an order may line up behind a squadron's standing order (the Shift list).
 ##
 ## WHO USES IT: Order (the record), OrderQueue and OrderChecks (the tiers), AdmiralCommand
 ## (the words), RtsEvents and AlertList (the codes), the screens (to build records),
 ## and tests/order_check.gd, which walks every table. The squad kinds are
-## only named here; the production kinds are registered by ProductionOrders and the practice range's
-## switches (PRACTICE) by PracticeOrders.
+## only named here; the production kinds are registered by ProductionOrders, the practice range's
+## switches (PRACTICE) by PracticeOrders, and the team pings and answers (PING, ANSWER) by PingOrders.
 
 # --- the kinds -----------------------------------------------------------------
 ## The Admiral's orders of today's game.
@@ -65,9 +66,9 @@ const DEFEND := "DEFEND"  # later
 const PUSH_LANE := "PUSH_LANE"  # later
 const RETREAT := "RETREAT"  # later
 const MERGE := "MERGE"  # later
-const PING := "PING"  # later
+const PING := "PING"  # a team ping, or an order to a named pilot (PingOrders)
 const REQUEST := "REQUEST"  # later
-const ANSWER := "ANSWER"  # later
+const ANSWER := "ANSWER"  # a pilot accepts or refuses the order waiting for them (PingOrders)
 const DEPUTY := "DEPUTY"  # the human seat's switch and preset of the deputy (Deputy.apply_order)
 const SET_POSTURE := "SET_POSTURE"  # later: reserved
 ## The practice range's switches (waves, camps, money, cooldowns): one kind, the switch is a setting.
@@ -88,13 +89,29 @@ const ALL := [
 const SQUADRON_KINDS := [ESCORT, ATTACK, HOLD, MOVE, GUARD, SET_FORMATION, SET_STANCE]
 ## The orders a BOUGHT squadron (the Admiral's, made by the yard) takes: Move, Hold and Stop on a point, Attack on an enemy
 ## unit (the smart right-click, the mothership included), the goals Defend (a point, one of our units or a lane), Escort (a
-## friendly ship) and Push lane, Merge into a host squadron, and the stance and formation orders. Every other kind sent to one is
-## refused "Comes with a later stage". The command card lights a cell only when its kind is in this list; a later stage widens it.
-const BOUGHT_KINDS := [MOVE, HOLD, STOP, ATTACK, DEFEND, ESCORT, PUSH_LANE, MERGE, SET_STANCE, SET_FORMATION]
+## friendly ship) and Push lane, Merge into a host squadron, Retreat (no target: fly home and dock, or the cancel setting),
+## and the stance and formation orders. Every other kind sent to one is refused "Comes with a later stage". The command
+## card lights a cell only when its kind is in this list; a later stage widens it.
+const BOUGHT_KINDS := [MOVE, HOLD, STOP, ATTACK, DEFEND, ESCORT, PUSH_LANE, MERGE, RETREAT, SET_STANCE, SET_FORMATION]
 ## The ship yard's orders.
 const PRODUCTION_KINDS := [PRODUCE, CANCEL, MOVE_ITEM, HOLD_ITEM, SET_REPEAT, SET_RALLY]
 ## The kinds that AdmiralCommand carries out (the queue calls its functions).
 const BUILT_IN := [DRONE, MODULE, RESEARCH, TURRET, POST, BAY, WARD, WAYPOINT, MOTHERSHIP_MOVE, SIEGE, DRONE_SEND]
+## The modes an order record may carry: "replace" (today's rule: the order stands now and the waiting list is emptied), "append"
+## (the order is added to the end of the list of waiting orders) and "front" (the order stands now and the old standing order goes
+## to the front of the list).
+const MODES := ["replace", "append", "front"]
+## The kinds that may carry a mode other than "replace". The two settings kinds ignore it (they apply at once), a goal kind sent
+## in a list mode only sets the goal, and STOP and MERGE are refused in a list mode ("Not in an order list").
+const MODE_KINDS := [MOVE, ATTACK, HOLD, RETREAT, DEFEND, ESCORT, PUSH_LANE, SET_STANCE, SET_FORMATION, STOP, MERGE]
+## The kinds that may stand in a squadron's list of waiting orders. ATTACK_MOVE and PATROL join when they are built (a patrol ends).
+const LIST_KINDS := [MOVE, ATTACK, HOLD, RETREAT]
+## The kinds that end a list: nothing may be added behind one. A Retreat is not one (an order given while the squadron is inside the
+## mothership is kept and carried out after the launch).
+const ENDING_KINDS := [HOLD]
+## How many orders may wait in a list beside the standing one (the standing order and the goal are not counted). Six waiting
+## orders and the one running make seven in all.
+const ORDER_LIST_CAP := 6
 ## Kinds that take effect the moment they are submitted, never queued.
 const AT_ONCE := [GAME_SPEED]
 ## The game speeds an order may name, in whole hundredths of normal.
@@ -140,7 +157,7 @@ const SETTINGS := {
 	ESCORT: {"role": ["enum", ["follow", "defend"], false]},
 	ATTACK: {},
 	HOLD: {"heading": ["int", [0, 359], false]},
-	MOVE: {}, GUARD: {},
+	MOVE: {"mass": ["enum", [0, 1], false]}, GUARD: {},
 	SET_FORMATION: {"formation": ["enum", [0, 1, 2, 3], true]},
 	SET_STANCE: {"fire": ["enum", [0, 1, 2], false], "move": ["enum", [0, 1, 2], false]},
 	PRODUCE: {"hull": ["str", [], true], "count": ["int", [1, 3], true], "repeat": ["enum", [0, 1], false],
@@ -152,8 +169,10 @@ const SETTINGS := {
 	SET_REPEAT: {"repeat": ["enum", [0, 1], true]},
 	SET_RALLY: {"rally": ["enum", ["mothership", "lane", "point"], true], "rx": ["int", [-1000000, 1000000], false],
 		"ry": ["int", [-1000000, 1000000], false]},
-	ATTACK_MOVE: {}, PATROL: {}, STOP: {}, DEFEND: {}, PUSH_LANE: {}, RETREAT: {}, MERGE: {},
-	PING: {}, REQUEST: {}, ANSWER: {},
+	ATTACK_MOVE: {}, PATROL: {}, STOP: {"entry": ["int", [0, ORDER_LIST_CAP], false]}, DEFEND: {},
+	PUSH_LANE: {"mass": ["enum", [0, 1], false]}, RETREAT: {"cancel": ["enum", [0, 1], false], "mass": ["enum", [0, 1], false]}, MERGE: {},
+	PING: {"what": ["enum", PingData.KINDS, false], "to": ["int", [0, 4], false]}, REQUEST: {},
+	ANSWER: {"answer": ["enum", [PingData.ANSWER_ACCEPT, PingData.ANSWER_REFUSE], true]},
 	DEPUTY: {"preset": ["str", [], true]},
 	SET_POSTURE: {},
 	PRACTICE: {"switch": ["enum", PracticeSwitches.WORDS, true], "on": ["enum", [0, 1], false]},
@@ -168,8 +187,8 @@ const APPLIES := {
 	SIEGE: "same", GAME_SPEED: "once", PAUSE: "later",
 	ESCORT: "next", ATTACK: "next", HOLD: "next", MOVE: "next", GUARD: "next", SET_FORMATION: "next", SET_STANCE: "next",
 	PRODUCE: "next", CANCEL: "next", MOVE_ITEM: "next", HOLD_ITEM: "next", SET_REPEAT: "next", SET_RALLY: "next",
-	ATTACK_MOVE: "later", PATROL: "later", STOP: "next", DEFEND: "next", PUSH_LANE: "next", RETREAT: "later",
-	MERGE: "next", PING: "later", REQUEST: "later", ANSWER: "later", DEPUTY: "next", SET_POSTURE: "later",
+	ATTACK_MOVE: "later", PATROL: "later", STOP: "next", DEFEND: "next", PUSH_LANE: "next", RETREAT: "next",
+	MERGE: "next", PING: "next", REQUEST: "later", ANSWER: "next", DEPUTY: "next", SET_POSTURE: "later",
 	PRACTICE: "next",
 	DRONE_SEND: "next",
 }
@@ -203,6 +222,20 @@ const TEXT_REPLAY := "Replaying a recorded match"  # refusal text
 const TEXT_GONE_UNIT := "That unit is gone"  # refusal text
 const TEXT_GONE_SQUAD := "That squadron is gone"  # refusal text
 const TEXT_DUPLICATE := "Same order again"  # refusal text
+## A Retreat or a plain order for a squadron that already has ships inside the mothership.
+const TEXT_DOCKED := "Already docked"  # refusal text
+## A Retreat when the team has no mothership to dock at.
+const TEXT_NO_HOME := "No mothership to dock at"  # refusal text
+## Cancel retreat for a squadron that is not retreating.
+const TEXT_NOT_RETREATING := "Not retreating"  # refusal text
+## An append or a put-first when the squadron's list already holds ORDER_LIST_CAP waiting orders.
+const TEXT_LIST_FULL := "The order list is full"  # refusal text
+## An append behind a Hold (nothing runs after a Hold).
+const TEXT_AFTER_END := "Nothing runs after that order"  # refusal text
+## A Stop or a Merge sent in a list mode.
+const TEXT_NOT_LISTED := "Not in an order list"  # refusal text
+## A mass order that no squadron in the field can take.
+const TEXT_NONE_JOIN := "No squadron can take that"  # refusal text
 ## Every refusal text by its start, in the order they are tried: [prefix, code].
 ## One table, so no place that refuses an order needs to change its words.
 const REASONS := [
@@ -222,7 +255,11 @@ const REASONS := [
 	["The post is being rebuilt", "time"], ["The post was destroyed", "time"],
 	["Enemy ships are too close", "time"], ["A turret was just destroyed here", "time"],
 	[TEXT_GONE_UNIT, "gone"], [TEXT_GONE_SQUAD, "gone"], ["You have no wingmen", "gone"], ["Target not in sight", "gone"],
-	[TEXT_SPEED, "value"], [TEXT_VALUE, "value"], [TEXT_NO_ITEM, "value"],
+	[TEXT_NO_HOME, "gone"], [TEXT_DOCKED, "time"], [TEXT_NONE_JOIN, "gone"], [TEXT_LIST_FULL, "room"],
+	# The merge text of a docked squadron (the words are SquadOrders.TEXT_MERGE_DOCKED; this file does not read that one).
+	["Not while docked", "time"],
+	[TEXT_SPEED, "value"], [TEXT_VALUE, "value"], [TEXT_NO_ITEM, "value"], [TEXT_NOT_RETREATING, "value"],
+	[TEXT_AFTER_END, "value"], [TEXT_NOT_LISTED, "value"],
 	["No target under the reticle", "value"], ["No big ship under the reticle", "value"],
 	[TEXT_LATE, "late"], [TEXT_ONLINE, "online"], [TEXT_SEAT, "seat"], [TEXT_REPLAY, "seat"],
 	[TEXT_UNBUILT, "unbuilt"], [TEXT_UNKNOWN, "unknown"], [TEXT_DUPLICATE, "duplicate"],
@@ -232,6 +269,8 @@ const REASONS := [
 	[PracticeSwitches.TEXT_WAVES_FULL, "room"], [PracticeSwitches.TEXT_WAIT, "time"],
 	[PracticeSwitches.TEXT_NO_CAMP, "place"], [PracticeSwitches.TEXT_NO_JUNGLE, "gone"],
 	[PracticeSwitches.TEXT_NOTHING_TO_RESET, "gone"],
+	# The team pings (the words are in PingData; the computer pilots add the pilot number after the start).
+	[PingData.TEXT_HELD, "room"], [PingData.RETREAT_START, "time"], [PingData.FAR_START, "place"],
 ]
 ## Every code a refusal can have ("ok" is a success).
 const CODES := ["money", "room", "unlock", "place", "time", "gone", "late", "online", "seat", "value", "unbuilt", "unknown", "duplicate"]
@@ -274,8 +313,10 @@ static func may_send(kind: String, seat: int, squad = null) -> bool:
 			return int(_squad_field(squad, "owner_seat", -99)) == seat
 		return admiral or deputy
 	match kind:
-		SIEGE, WAYPOINT, MOTHERSHIP_MOVE, DEPUTY:
+		MOTHERSHIP_MOVE, DEPUTY:
 			return admiral
+		SIEGE, WAYPOINT:
+			return admiral or deputy
 		PING, REQUEST, ANSWER, PRACTICE:
 			return seat >= 0 and seat <= Rules.ADMIRAL_SEAT
 		PAUSE, SET_POSTURE:

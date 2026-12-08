@@ -8,22 +8,42 @@ extends RefCounted
 ##
 ## HOW IT WORKS: while the human is there (some input in the last 30 seconds) the deputy builds and
 ## researches: the drone line, repair bays and wards, the research plan with the preset's own steps first,
-## and the yard's buying. It never does what only the human seat may do: it places no waypoint, declares
-## no siege, moves no mothership and flies no ship (allows() says no to those steps), and it sends no
-## squadron order. After 30 seconds with no input (Absence, in ticks of the match, so a replay repeats
-## it) it switches itself on with the Balanced preset if it was off, and also plays the fleet layer
-## (goals and orders for the bought squadrons); it still places no waypoint, siege or mothership move. The
-## human's first input hands the seat back: the fleet layer goes off and the deputy goes back to the
+## and the yard's buying. While the human is there it places no waypoint, declares no siege and flies no
+## ship (allows() says no to those steps), and it sends no squadron order. After 30 seconds with no input
+## (Absence, in ticks of the match, so a replay repeats it) it switches itself on with the Balanced preset if it
+## was off, and also plays the fleet layer (goals and orders for the bought squadrons), places the waypoint,
+## declares and watches sieges and flies the Admiral's own ship on the computer Admiral's triggers (AdmiralField) with
+## none of the human seat's credits; a siege the human set keeps its lane and timing and is called off only when it
+## is dead. Present or away it never moves the mothership, sends no ping and posts no bounty. The
+## human's first input hands the seat back: the fleet layer goes off, the sieges the deputy declared are called off
+## (the human's own stay), the Admiral's ship it flies on its own trip is recalled home (a ship the human was flying when they left,
+## which the deputy took over, is handed back to the human's own controls at once instead, see THE TAKEOVER), and the deputy goes back to the
 ## preset the human last chose (or off). After 90 seconds with no input it files one "seat_open" event
 ## for the team (only filed: another player taking the seat is online play, not built). The preset is
 ## changed only by a DEPUTY order from the human seat. After a mutiny (the team's Admiral is no longer "human": a new
 ## computer Admiral holds the chair) tick() does nothing, so the deputy never replaces that Admiral. Nothing here draws
 ## a random number or reads the keyboard or mouse.
 ##
+## THE TAKEOVER: when the human goes away while their own ship is flying (the seat reads "flying" and the ship's controller is the
+## human's PlayerController), the deputy takes that ship over where it is, in the tick the away switch happens. The ship's driver
+## becomes a TakeoverDriver (an inner class below) that holds the human's own PlayerController and the seat's brain (a PilotAI, made
+## then if none exists, and given a fresh plan from where the ship is). AdmiralField opens a trip from where the ship is, for the
+## trigger that holds (defend, pilots down) or else the word "takeover", and its own recall flies the ship home and docks it. Every tick
+## the driver runs the human's PlayerController first, so the raw keys reach the ship's controls and the stopwatch, and only then the
+## brain, which overwrites the controls; the stopwatch therefore never sees the brain's output. The human's next input hands the ship
+## back in the same tick, mid-flight (position, velocity, heading and held controls kept): a flying control reaches the driver inside
+## the ship's own update, so it hands back there and then with that tick's keys already in the controls; an order of the seat is read by
+## tick(), which hands back before anything else of the hand-back runs. _end_takeover() is the one function that ends a takeover: the
+## ship's controller goes back to the same PlayerController, the takeover state is cleared, and the trip closes with the result word
+## "handed_back" (the brain is not recalled). While taken over the ship reads "deputy" (mark()). The takeover and the hand-back are
+## written to the match log as field lines (AdmiralField), so a replay repeats them. A taken-over ship is not a PilotAI to the
+## slipstream rule, so it stays out of the slipstream like any human ship.
+##
 ## WHO USES IT: WorldSetup calls Deputy.install() once the computer Admirals are made; OrderQueue holds the
 ## object (OrderQueue.deputy), calls tick() once a tick and note_controls() with the human ship's controls;
 ## AdmiralAI asks allows() before each of its human-seat steps; the Admiral's screens read `preset` and
-## `away`; the computer's order makers call computer_seat(); tests/deputy_check.gd checks all of it.
+## `away`; the computer's order makers call computer_seat(); Ship.sim_update() calls the TakeoverDriver's update() through
+## Ship.controller while a ship is taken over, and AdmiralField.replay() calls replay_takeover(); tests/deputy_check.gd checks all of it.
 
 ## The game world.
 var world: World
@@ -42,6 +62,45 @@ var away := false
 var sent_open := false
 ## The stopwatch of the human's input.
 var absence: Absence
+## True while the deputy flies the human's Admiral ship (AdmiralField sets it just before it launches the deputy's ship and
+## clears it when the trip ends and at the hand-back). World.launch reads it to give that ship the pilot brain, not a PlayerController.
+var flies_seat := false
+## True (the default) lets the deputy take the human's flying ship over while the human is away (see THE TAKEOVER). A check that flies the seat's own ship with no input for longer than 30 seconds sets it to false, so the deputy leaves that ship alone; nothing in a played match sets it.
+var takeover_enabled := true
+## The driver the human's ship has during a takeover (null when no ship is taken over).
+var _driver: TakeoverDriver = null
+## The ship the takeover flies (null when none).
+var _taken_ship: Ship = null
+## The field whose trip the takeover opened (null when none).
+var _taken_field: AdmiralField = null
+
+
+## The driver of a ship the deputy took over from the human (not a PlayerController: Deputy.mark reads "deputy" on it, and the slipstream
+## rule, which looks for a PilotAI, passes it by). Ship.sim_update() calls update() once a tick through Ship.controller. It holds the human's own
+## PlayerController and the seat's brain: the human's controller runs first, so the raw keys reach the ship's controls and the stopwatch
+## (through its record_controls call) before anything else writes them; a stopwatch that then counts the human as present gives the ship
+## back in the same tick, with this tick's keys already in the controls; otherwise the brain flies and overwrites the controls. The
+## stopwatch so never sees the brain's output.
+class TakeoverDriver extends RefCounted:
+	## The deputy that made this driver.
+	var deputy: Deputy
+	## The human's own controller, taken off the ship and given back at the hand-back.
+	var human: PlayerController
+	## The seat's brain that flies the ship while it is taken over.
+	var brain: PilotAI
+	## The brain's lock target, copied after its update (Ship.homing_target reads `lock_target` from the controller).
+	var lock_target: Unit = null
+
+	## One tick of the taken-over ship (see the class comment).
+	func update(ship: Ship, dt: float) -> void:
+		human.update(ship, dt)
+		if deputy.absence.ticks_away() < Absence.AWAY_TICKS:
+			deputy._end_takeover()
+			return
+		# The brain flies a real strafe; the human's controller set the stern-kick flag for the human's keys.
+		ship.kick_keys = false
+		brain.update(ship, dt)
+		lock_target = brain.lock_target
 
 
 ## Make the deputy of `t`'s human Admiral in world `w`.
@@ -72,6 +131,15 @@ static func computer_seat(w: World, t: int) -> int:
 	return Rules.ADMIRAL_SEAT
 
 
+## What the ship's marks say about who is at its controls: "deputy" when `ship` is the human's own profile's and flown by a
+## computer driver (the deputy's away trip, its takeover of the human's ship, or its recall after the human is back), else "". The ship keeps the human's profile,
+## so it stays YOU; only the word deputy is added (ShipVisual.name_label, Scoreboard.name_tag).
+static func mark(ship: Ship) -> String:
+	if ship != null and ship.profile != null and ship.profile.is_human and ship.controller != null and not (ship.controller is PlayerController):
+		return "deputy"
+	return ""
+
+
 ## The word a preset is shown as ("Off", "Balanced", "Attack", ...).
 static func word(p_preset: String) -> String:
 	return "Off" if p_preset == "off" else p_preset.capitalize()
@@ -82,12 +150,17 @@ func tick() -> void:
 	# After a mutiny the team's Admiral is "ai" (a new computer Admiral holds the chair): the deputy has no seat to help and
 	# must never replace it, so it does nothing from then on.
 	if world.teams[team].admiral != "human":
+		# (A ship still taken over when the chair passes goes back to the human's own controls.)
+		_end_takeover()
 		return
+	_check_taken()
 	absence.read_orders()
 	var gone := absence.ticks_away()
 	if gone >= Absence.AWAY_TICKS:
 		if not away:
 			_go_away()
+		# Away, and the human's own ship is flying: fly it from where it is (a no-op while a takeover is in force).
+		_try_takeover()
 	elif away:
 		_come_back()
 	if gone >= Absence.OPEN_TICKS:
@@ -104,13 +177,13 @@ func note_controls(ship: Ship) -> void:
 	absence.note_controls(ship.controls)
 
 
-## May the deputy's Admiral do `step` now? The waypoint, sieges, the mothership move and the ship's field trips are
-## the human seat's, never the deputy's; the fleet layer plays only while the human is away; the rest is allowed.
+## May the deputy's Admiral do `step` now? The mothership move is the human seat's, never the deputy's; the waypoint, the
+## sieges, the Admiral's ship (the field) and the fleet layer play only while the human is away; the rest is allowed.
 func allows(step: String) -> bool:
 	match step:
-		"waypoint", "siege", "mover", "field":
+		"mover":
 			return false
-		"fleet":
+		"waypoint", "siege", "field", "fleet":
 			return away
 	return true
 
@@ -143,6 +216,7 @@ func _apply(p_preset: String) -> void:
 		return
 	var ai := AdmiralAI.new(world, team, AdmiralProfile.make(p_preset, team))
 	ai.deputy = self
+	ai.field.deputy_seat = true
 	if away:
 		ai.set_fleet(true)
 	world.admiral_ai[team] = ai
@@ -160,10 +234,95 @@ func _go_away() -> void:
 
 ## The human is back: the fleet layer goes off, and the deputy goes back to the human's own setting.
 func _come_back() -> void:
+	# A ship the deputy took over goes back to the human's own controller first, before anything below can replace the AdmiralAI (and
+	# its open trip): the ship keeps flying, and the recall below then finds a PlayerController and leaves it alone.
+	_end_takeover()
 	away = false
+	# A siege the deputy declared is called off at once (AdmiralSiege stops running for the team while the human is there);
+	# a siege the human set before leaving stays.
+	var ts := world.teams[team] as TeamState
+	if ts.siege_lane != "" and ts.siege_by == "deputy":
+		world.command.set_siege(team, "", "")
+	# The Admiral's ship the deputy launched is recalled home: the brain it was launched with docks it, even when the deputy's
+	# Admiral is dropped below. A ship the deputy took over from the human was handed back above (its controller is the human's
+	# PlayerController again), so the test skips it and it keeps flying. The human's next launch is their own, with a PlayerController.
+	var seat := world.admiral_profile[team] as PilotProfile
+	if seat != null and seat.state == "flying" and seat.ship != null and not (seat.ship.controller is PlayerController):
+		var brain := world.pilot_ai.get(seat) as PilotAI
+		if brain != null:
+			brain.recalled = true
+			brain.home_reason = "recall"
+	flies_seat = false
 	if chosen == preset:
 		var ai := world.admiral_ai[team] as AdmiralAI
 		if ai != null:
 			ai.set_fleet(false)
 	else:
 		_apply(chosen)
+
+
+# --- the takeover ---------------------------------------------------------------------------
+
+## Take the human's flying ship over where it is, when the deputy is away (tick() calls this while the human is away; it does nothing
+## while a takeover is in force). Needs the seat flying a ship whose controller is the human's PlayerController and the team's
+## AdmiralAI (an away deputy always has one). AdmiralField makes or reuses the brain and opens the trip (and writes the "takeover" line to
+## the match log); the ship's driver then becomes a TakeoverDriver. `reason` and `lane` are given only by a replay of the log's
+## "takeover" line (AdmiralField.replay, through replay_takeover()); a null `lane` is a live takeover.
+func _try_takeover(reason: String = "", lane: Variant = null) -> void:
+	if _driver != null or not away or not takeover_enabled:
+		return
+	var seat := world.admiral_profile[team] as PilotProfile
+	var ai := world.admiral_ai[team] as AdmiralAI
+	if seat == null or ai == null or seat.state != "flying" or seat.ship == null or not is_instance_valid(seat.ship):
+		return
+	var ship := seat.ship as Ship
+	if not ship.alive or not (ship.controller is PlayerController):
+		return
+	var brain := ai.field.take_over(world.teams[team] as TeamState, reason, lane)
+	if brain == null:
+		return
+	var drv := TakeoverDriver.new()
+	drv.deputy = self
+	drv.human = ship.controller as PlayerController
+	drv.brain = brain
+	ship.controller = drv
+	_driver = drv
+	_taken_ship = ship
+	_taken_field = ai.field
+
+
+## A replay of the match log calls this for a "takeover" line (AdmiralField.replay): carry the takeover out with the log's own reason
+## and lane words, as a live one would (nothing happens when a takeover is already in force).
+func replay_takeover(reason: String, lane: String) -> void:
+	_try_takeover(reason, lane)
+
+
+## Forget a takeover whose ship is gone from the seat (docked, shot down, or another ship): the trip is closed by the field's own look at
+## the seat, so only the deputy's own state is cleared here (once a tick, before the stopwatch is read).
+func _check_taken() -> void:
+	if _driver == null:
+		return
+	var seat := world.admiral_profile[team] as PilotProfile
+	if seat == null or seat.state != "flying" or not is_instance_valid(_taken_ship) or seat.ship != _taken_ship or _taken_ship.controller != _driver:
+		_driver = null
+		_taken_ship = null
+		_taken_field = null
+
+
+## The one function that ends a takeover (the driver calls it on a flying control of the human, _come_back on an order, in this order):
+## (1) the ship's controller goes back to the human's own PlayerController, so the ship keeps its place, speed, heading and held
+## controls; (2) the takeover state is cleared (the brain is not recalled: the ship is not sent home); (3) the open trip closes with the
+## result word "handed_back" through the field (a log line and the FIELD_TRIP print). All three come before any AdmiralAI is replaced.
+func _end_takeover() -> void:
+	if _driver == null:
+		return
+	var drv := _driver
+	var ship := _taken_ship
+	var fld := _taken_field
+	if is_instance_valid(ship) and ship.controller == drv:
+		ship.controller = drv.human
+	_driver = null
+	_taken_ship = null
+	_taken_field = null
+	if fld != null:
+		fld.end_handed_back()

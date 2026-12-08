@@ -38,8 +38,6 @@ extends RefCounted
 
 ## The variant key this module belongs to.
 const KEY := "beacons"
-## Where the two beacons would stand (world positions): upper, then lower.
-const SPOTS := [Vector2(MapLayout.CX, MapLayout.CY - 3000.0), Vector2(MapLayout.CX, MapLayout.CY + 200.0)]
 ## A pilot within this many world units of a beacon counts as hovering at it.
 const CAPTURE_RADIUS := 700.0
 ## An enemy pilot within this many world units pauses a capture.
@@ -56,9 +54,6 @@ const PAY_RADIUS := 4000.0
 const BLACKOUT_EVERY := 90.0
 ## Seconds a blackout lasts.
 const BLACKOUT_TIME := 15.0
-## The y at which the map is split into the upper and lower half: the mid
-## lane's centre line at the middle of the map.
-const MID_Y := MapLayout.CY - 1400.0
 ## Seconds between two capture steps.
 const STEP := 0.25
 ## A jungler or flex seat needs this many friendly small ships within
@@ -85,11 +80,24 @@ var _t := 0.0
 var _acc := 0.0
 
 
+## Where the two beacons would stand (world positions): upper, then lower. Read
+## from the active map plan each time, so it follows the map in use.
+static func spots() -> Array:
+	return [Vector2(MapLayout.CX, MapLayout.CY - 3000.0), Vector2(MapLayout.CX, MapLayout.CY + 200.0)]
+
+
+## The y at which the map is split into the upper and lower half: the mid
+## lane's centre line at the middle of the map.
+static func mid_y() -> float:
+	return MapLayout.CY - 1400.0
+
+
 ## Hook the module into match `w`: place the beacons and start the tick.
 func install(w: World) -> void:
 	world = w
-	for i in SPOTS.size():
-		beacons.append({"pos": _free_spot(SPOTS[i]), "upper": i == 0, "owner": -1, "progress": [0.0, 0.0],
+	var spot_list := spots()
+	for i in spot_list.size():
+		beacons.append({"pos": _free_spot(spot_list[i]), "upper": i == 0, "owner": -1, "progress": [0.0, 0.0],
 			"pay_t": 0.0, "black_t": 0.0, "blackout_until": 0.0})
 	w.tick_hooks.append(Callable(self, "tick"))
 
@@ -131,7 +139,7 @@ func tick(dt: float) -> void:
 
 ## Is world point `p` in beacon `b`'s half of the map?
 func _in_half(b: Dictionary, p: Vector2) -> bool:
-	return (p.y < MID_Y) == bool(b["upper"])
+	return (p.y < mid_y()) == bool(b["upper"])
 
 
 ## One capture step for beacon `b`: progress for a team with a pilot within

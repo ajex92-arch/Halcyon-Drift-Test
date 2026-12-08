@@ -174,14 +174,15 @@ func _switch_cases() -> void:
 	var has := _apc != null and _has_static(_apc, "switch_line")
 	var std := AdmiralProfile.for_team(0, {})
 	var line := _switch(has, std)
-	_check("switch line: none for the standard profile", has and line == "", "'%s'" % line)
+	var std_named := has and line.contains("profile=standard") and line.contains("react_build_blocked=1") and line.contains("react_cap_full=1") and line.contains("react_ship_lost=1") and line.contains("react_under_attack=1") and line.contains("fleet_play=1") and line.contains("team_view=1") and line.contains("fleet_merge=1")
+	_check("switch line: the standard profile of a match names the seven match switches", std_named, "'%s'" % line)
 	var opts := {"admiral-set": "0:fleet_play=1;0:team_view=1"}
 	var l0 := _switch(has, AdmiralProfile.for_team(0, opts))
 	var l1 := _switch(has, AdmiralProfile.for_team(1, opts))
-	var ok := has and l0.contains("team 0") and l0.contains("Aurelian") and l0.contains("profile=standard") and l0.contains("fleet_play=1") and l0.contains("team_view=1") and l1 == ""
+	var ok := has and l0.contains("team 0") and l0.contains("Aurelian") and l0.contains("profile=standard") and l0.contains("fleet_play=1") and l0.contains("team_view=1") and l1.contains("team 1") and l1.contains("profile=standard") and l1.contains("team_view=1")
 	_check("switch line: names the profile and each changed row in the option's form", ok, "'%s' '%s'" % [l0, l1])
 	var same := _switch(has, AdmiralProfile.for_team(0, {"admiral-set": "0:fleet_play=0"}))
-	_check("switch line: a row set to its own standard value is no change", has and same == "", "'%s'" % same)
+	_check("switch line: a row set to its own table value is not named (the other six match switches still are)", has and not same.contains("fleet_play") and same.contains("react_cap_full=1"), "'%s'" % same)
 	var named := _switch(has, AdmiralProfile.for_team(1, {"admiral-profile": "1:weak"}))
 	_check("switch line: a named profile is a change", has and named.contains("profile=weak"), "'%s'" % named)
 

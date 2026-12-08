@@ -28,7 +28,8 @@ extends Control
 ## Below that, _build_difficulty() adds the difficulty row (also made in code):
 ## the heading DIFFICULTY with one button per level (Difficulty.ORDER: Easy,
 ## Medium, Hard, Very hard, Extreme) and the chosen level's one-line description,
-## which says that the setting changes the enemy's income in single player only.
+## which says that the setting changes the enemy's income in single player only and that on Hard, Very hard and
+## Extreme the enemy team's computer pilots also break away when a small ship sits on their tail.
 ## A button calls
 ## Game.choose_difficulty(), which also remembers the pick for the next run. The
 ## row starts on the level Game holds: the one last picked on this computer
@@ -43,12 +44,20 @@ extends Control
 ## Game.choose_test_wing() and Game.choose_cpu_wings() remember like it: "Test wing (3
 ## wingmen)" (off the first time; a Scout, a Fighter and a Bomber fly with the human pilot) and
 ## "Computer pilots' wings" (on the first time; every computer pilot gets the same three).
-## --test-wing and --cpu-wings set them at launch.
+## --test-wing and --cpu-wings set them at launch. At the right end of the same row sits the test
+## toggle "Capital handling (test)": on, the Destroyer and the Battlecruiser of both teams handle
+## better (rule variant capital_handling, ShipStats). Pressing it writes "on" or "off" into
+## Game.variants (set_capital_handling()), the same key --variant=capital_handling:on sets, so the
+## match header carries it and a replay reproduces the numbers. It is never remembered: it is off at
+## every launch, and the New match reload keeps what Game.variants holds.
 ## Under the wing row, _build_computer() adds the COMPUTER row: one button per profile of the computer
 ## Admiral (AdmiralProfileData.PROFILES: Standard, V0, Weak), which calls Game.choose_admiral_profile()
 ## (both teams' computer Admirals; never remembered), and at its right end, under No fog, the test toggle
 ## "Show the computer's memory (test)" (Game.choose_show_ai_memory(); off at every launch unless
-## --show-ai-memory is given; MemoryRings draws it). A profile option that cannot be used
+## --show-ai-memory is given; MemoryRings draws it), and right of it the test toggle "Break turn (test)": on, the
+## computer pilots of the enemy team fly a break turn when a small craft sits on their tail, at every level (rule
+## variant break_turn, written by set_break_turn() into Game.variants like capital handling; never remembered, off
+## at every launch). A profile option that cannot be used
 ## (Game.admiral_profile_error) shows as a line under the row, and the seat buttons wait.
 ## Below the difficulty row, _build_team() adds the team row (also made in code):
 ## the heading TEAM with two buttons, Aurelian and Vhorr (each in its team's
@@ -106,6 +115,8 @@ var _difficulty_blurb: Label = null
 var _unlock_button: Button = null
 ## The "No fog (test)" toggle, just left of Unlock everything. Made by _build_difficulty().
 var _fog_button: Button = null
+## The "Capital handling (test)" toggle, just left of No fog. Made by _build_difficulty().
+var _capital_button: Button = null
 ## The "Test wing (3 wingmen)" toggle, in the row of test options under the difficulty text.
 ## Made by _build_difficulty().
 var _test_wing_button: Button = null
@@ -115,6 +126,9 @@ var _cpu_wings_button: Button = null
 var _profile_buttons := {}
 ## The "Show the computer's memory (test)" toggle, at the right end of the COMPUTER row. Made by _build_computer().
 var _memory_button: Button = null
+## The "Break turn (test)" toggle, at the right end of the COMPUTER row, next to the memory toggle (the wing row
+## of test toggles is too wide for a fourth). Made by _build_computer().
+var _break_button: Button = null
 ## The line under the COMPUTER row that shows Game.admiral_profile_error; hidden while there is none.
 var _profile_note: Label = null
 ## The one-line description of each team the human can play for, by team number.
@@ -260,8 +274,8 @@ func _build_difficulty() -> void:
 	_show_difficulty()
 	_show_unlock()
 	_show_fog()
-	# Step 4: the two wing test options, in a row of their own under the difficulty text (they do not
-	# fit the difficulty row's width).
+	# Step 4: the two wing test options and the capital handling test option, in a row of their own under
+	# the difficulty text (they do not fit the difficulty row's width).
 	var wing_row := UiKit.hbox(8)
 	var wing_heading := UiKit.label("WINGMEN", 12, Palette.MIST)
 	wing_heading.custom_minimum_size = Vector2(100, 0)
@@ -275,9 +289,16 @@ func _build_difficulty() -> void:
 	_cpu_wings_button.toggle_mode = true
 	_cpu_wings_button.tooltip_text = "A test option. On: every computer pilot, on both teams, flies with the same three wingmen. They follow and fight but are given no orders. Remembered for the next run; turn it off if the match stutters."
 	wing_row.add_child(_cpu_wings_button)
+	# Step 4a: the test option "Capital handling (test)" at the end of the same row: a toggle, pressed while it
+	# is on. It is not remembered.
+	_capital_button = UiKit.button("", func() -> void: _toggle_capital())
+	_capital_button.toggle_mode = true
+	_capital_button.tooltip_text = "A test option. On: the Destroyer and the Battlecruiser of both teams get stronger main engines (+30%), side thrust, turning and kick limit (+10%); reverse thrust and top speed stay as they are. Not remembered: it is off at every launch."
+	wing_row.add_child(_capital_button)
 	col.add_child(wing_row)
 	col.move_child(wing_row, at)
 	_show_wings()
+	_show_capital()
 	# Step 5: the COMPUTER row (the computer Admiral's profile and the memory toggle) under the wing row;
 	# its error line wraps, so it joins _wide_texts.
 	_build_computer(col, at + 1)
@@ -307,12 +328,17 @@ func _build_computer(col: VBoxContainer, at: int) -> void:
 	_memory_button.toggle_mode = true
 	_memory_button.tooltip_text = "A test option. On: your screen draws a ring where a computer Admiral last saw each enemy ship or building it remembers; the ring fades as the memory does and shows its age in seconds. Rings only show for an Admiral that plays from memory (the team view switch). Only your screen changes. It is not remembered for the next run."
 	row.add_child(_memory_button)
+	_break_button = UiKit.button("", func() -> void: _toggle_break_turn())
+	_break_button.toggle_mode = true
+	_break_button.tooltip_text = "A test option. On: the computer pilots of the enemy team fly a break turn when a small craft sits on their tail, at every level. Off: only Hard, Very hard and Extreme have it. Not remembered: it is off at every launch."
+	row.add_child(_break_button)
 	_profile_note = UiKit.label("", 13, UiKit.accent(), true)
 	for node: Control in [row, _profile_note]:
 		col.add_child(node)
 		col.move_child(node, at)
 		at += 1
 	_show_computer()
+	_show_break_turn()
 
 
 ## The word a profile button shows for the profile `p_name`: its name with a capital ("Standard", "V0", "Weak").
@@ -404,6 +430,59 @@ func _toggle_fog() -> void:
 func _show_fog() -> void:
 	_fog_button.set_pressed_no_signal(Game.fog_off)
 	_fog_button.text = "No fog (test): %s" % ("ON" if Game.fog_off else "off")
+
+
+## The Capital handling toggle was pressed: switch it the other way for the coming match (not remembered),
+## and show it.
+func _toggle_capital() -> void:
+	set_capital_handling(not capital_handling_is_on())
+	_show_capital()
+
+
+## Put the capital handling switch on or off for the coming match: write "on" or "off" into Game.variants,
+## the dictionary --variant fills, for both teams (the match-wide variant, never the per-team table). The
+## screen is not needed, so a test can call it.
+static func set_capital_handling(on: bool) -> void:
+	Game.variants["capital_handling"] = "on" if on else "off"
+
+
+## Is the capital handling switch on in Game.variants (anything but "" and "off")?
+static func capital_handling_is_on() -> bool:
+	var v := Game.variant("capital_handling")
+	return v != "" and v != "off"
+
+
+## Show the switch as Game.variants holds it: pressed when on, and its text says ON or off.
+func _show_capital() -> void:
+	var on := capital_handling_is_on()
+	_capital_button.set_pressed_no_signal(on)
+	_capital_button.text = "Capital handling (test): %s" % ("ON" if on else "off")
+
+
+## The Break turn toggle was pressed: switch it the other way for the coming match (not remembered), and show it.
+func _toggle_break_turn() -> void:
+	set_break_turn(not break_turn_is_on())
+	_show_break_turn()
+
+
+## Put the break turn switch on or off for the coming match: write "on" or "off" into Game.variants, the
+## dictionary --variant fills, for both teams (the match-wide variant, never the per-team table). The screen is
+## not needed, so a test can call it.
+static func set_break_turn(on: bool) -> void:
+	Game.variants["break_turn"] = "on" if on else "off"
+
+
+## Is the break turn switch on in Game.variants (anything but "" and "off")?
+static func break_turn_is_on() -> bool:
+	var v := Game.variant("break_turn")
+	return v != "" and v != "off"
+
+
+## Show the switch as Game.variants holds it: pressed when on, and its text says ON or off.
+func _show_break_turn() -> void:
+	var on := break_turn_is_on()
+	_break_button.set_pressed_no_signal(on)
+	_break_button.text = "Break turn (test): %s" % ("ON" if on else "off")
 
 
 ## Level `level` was picked: use it for the coming match and remember it for the

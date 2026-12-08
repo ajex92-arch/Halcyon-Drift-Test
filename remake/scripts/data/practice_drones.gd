@@ -16,7 +16,7 @@ extends RefCounted
 ## A moving or drifting drone (speed above 0) flies round a circle whose
 ## length is LOOP_LEN, starting at its home place, and faces the way it flies.
 ## The default set the range puts on the map is a table of points
-## (PLACEMENT, CAPITAL_AT): each is worked out from a team's lane post, so it
+## (PLACEMENT, capital_at()): each is worked out from a team's lane post, so it
 ## follows the map. Change a number here and the whole range follows.
 ##
 ## WHO USES IT: PracticeDrone reads its row when it is made; PracticeRange
@@ -45,13 +45,16 @@ const PLACEMENT := {
 	"still": {"along": 900.0, "side": [-600.0, -200.0, 200.0, 600.0]},
 	"moving": {"along": 1700.0, "side": [-675.0, -225.0, 225.0, 675.0]},
 }
-## Where the capital drone drifts: the middle lane's centre line at the middle
-## of the map.
-const CAPITAL_AT := Vector2(MapLayout.CX, MapLayout.CY - 1400.0)
 ## The most steps a drone's place is moved to clear a rock [steps].
 const NUDGE_STEPS := 12
 ## How far each step of that move is [world units].
 const NUDGE := 250.0
+
+
+## Where the capital drone drifts: the middle lane's centre line at the middle
+## of the map, read from the active map plan.
+static func capital_at() -> Vector2:
+	return Vector2(MapLayout.CX, MapLayout.CY - 1400.0)
 
 
 ## True when `id` is a kind of drone this table has a row for.

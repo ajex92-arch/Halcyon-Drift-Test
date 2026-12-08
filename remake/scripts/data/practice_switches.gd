@@ -58,6 +58,9 @@ const DEAD_RESPAWN := 1.0
 const RESET_EVERY_TICKS := 1
 ## The panel's width (pixels at HUD scale 1).
 const PANEL_WIDTH := 220
+## How wide (pixels) the window must be, strictly wider, before the full column stays beside the open hangar; at this width or
+## less the column shows as its tab beside the hangar (one click opens it).
+const BESIDE_ABOVE := 1280.0
 ## The height (pixels) of each button on the panel.
 const BUTTON_HEIGHT := 28
 ## The size (pixels) of the collapsed tab.

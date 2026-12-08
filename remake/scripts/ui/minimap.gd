@@ -42,6 +42,8 @@ extends Control
 ## on none are made). LastSeen holds them; they are drawn in the same 5 Hz redraw, so nothing is timed.
 ## RT7 adds a group flash: in field mode (FieldMode) a double tap of a group's key (Groups.double_tapped) draws one steady ring round the
 ## dot of each squadron of the group for 0.3 s, at most one flash every 334 ms, on the same 5 Hz redraw (no tween, no timer node).
+## Ping marks (for the human's team, a pilot or the Admiral): a small white symbol at each live ping's spot, drawn above the fog in the same
+## 5 Hz redraw (_draw_ping_marks; the shapes, sizes, pulse and fade are PingGlyphs', the list is PingDraw.team_marks()).
 ##
 ## WHO USES IT: Hud makes it from scenes/ui/minimap.tscn and calls
 ## setup(world, overlay). MinimapStill calls draw_still(). It reads World, MapInfo (world.map), Vision
@@ -687,9 +689,24 @@ func _draw() -> void:
 	var cr := Rect2(to_map(cam.global_position - view * 0.5), view * k)
 	draw_rect(cr.intersection(rect), Palette.with_alpha(Palette.ICE, 0.7), false, 1.0)
 	draw_rect(rect, Palette.LINE, false, 1.0)
+	# The ping marks of our team, above the fog, for a pilot as for the Admiral (a spectator has no team and no marks).
+	if vt >= 0:
+		_draw_ping_marks(vt)
 	# RT6 S5: the Admiral's order lines and alert rings, and the layer buttons on the top edge.
 	_draw_marks(vt)
 	_draw_chips()
+
+
+## Draw a white mark for every live ping of team `vt` that is not refused, at the ping's spot, at the minimap's own mark size
+## (PingGlyphs) with the placing pulse and the fade of its age. The marks come from PingDraw.team_marks(); the age is counted
+## in match ticks, and the minimap redraws 5 times a second, so the 0.3 s pulse shows in about two pictures.
+func _draw_ping_marks(vt: int) -> void:
+	for m: Dictionary in PingDraw.team_marks(world, vt):
+		var kind := str(m["kind"])
+		var age := int(m["age"])
+		var at: Vector2 = m["point"]
+		var side := PingGlyphs.size_of(kind, true) * PingGlyphs.pulse_scale(age)
+		PingGlyphs.draw_mark(self, kind, to_map(at), side, PingGlyphs.fade_alpha(age), 1.0, true)
 
 
 ## S7A: let the last-seen memory look at the units once for viewing team `vt` (the same "does the fog hide enemies" decision the
@@ -887,7 +904,7 @@ func _feature_hides(hiders: Array, u: Unit, vt: int) -> bool:
 
 ## Feature hook: draw the marks of the feature modules that have
 ## minimap_marks(vt) -> Array of {pos, color, shape ("ring" or "diamond"),
-## r}: the Dreadnought and the salvage beacons.
+## r, text (optional)}: the Dreadnought, the salvage beacons and the running bounty of a pilot ("+300" beside a ring).
 func _draw_feature_marks(vt: int) -> void:
 	if world.features.is_empty():
 		return
@@ -902,6 +919,10 @@ func _draw_feature_marks(vt: int) -> void:
 				draw_colored_polygon(PackedVector2Array([m + Vector2(0, -r), m + Vector2(r, 0), m + Vector2(0, r), m + Vector2(-r, 0)]), col)
 			else:
 				draw_arc(m, r, 0.0, TAU, 16, col, 1.5, true)
+			# An optional text (the running bounty "+300") goes right of the mark in small type; a mark with no text key
+			# (the beacons, the epic neutral) is drawn as before.
+			if mk.has("text"):
+				_note(m + Vector2(r + 2.0, 3.0), str(mk["text"]), col)
 
 
 ## Draw the line through world points `pts` on the minimap (on canvas item `ci`), `width` pixels

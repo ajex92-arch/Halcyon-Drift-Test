@@ -360,14 +360,14 @@ func _line_clear(ship: Ship, tp: Vector2, hs: float) -> bool:
 	return ai.world.asteroids.segment_hit(from, to, TORP_RADIUS).is_empty()
 
 
-## How many point-defense guns stand near `tp` on the other side: the guns of
+## How many point-defense guns our team can see stand near `tp` on the other side: the guns of
 ## enemy ships, turrets and repair bays within COVER_RADIUS, one per unit,
 ## and two for an enemy mothership whose hull is that near.
 func _pd_cover(ship: Ship, tp: Vector2) -> int:
 	var world := ai.world
 	var n := 0
 	for u: Unit in world.unit_hash.query(tp, COVER_RADIUS, _scratch):
-		if not u.alive or u.team == ship.team or u.team == Rules.NEUTRAL:
+		if not u.alive or u.team == ship.team or u.team == Rules.NEUTRAL or not u.visible_to(ship.team):
 			continue
 		var mounts = u.get("mounts")
 		if mounts == null:

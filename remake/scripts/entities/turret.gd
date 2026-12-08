@@ -104,7 +104,7 @@ func setup(w: World, t: int, n: ResourceNode, slot_index: int, type_id: String, 
 	tdef = TurretData.TURRETS[type_id]
 	kind = Unit.K_TURRET
 	size_class = Rules.SIZE_STRUCTURE
-	radius = float(tdef["radius"])
+	radius = float(tdef["radius"]) * MapLayout.TURRET_SCALE
 	var ts: TeamState = w.teams[t]
 	hull_max = float(tdef["hull"]) * (1.0 + ts.turret_armor)
 	# No shield: both turret types have 0 (TurretData), so `shields` stays null

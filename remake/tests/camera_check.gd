@@ -16,6 +16,11 @@ extends Node
 ##     fires the guns;
 ##   - how far a pilot may zoom out is unchanged (5,200 units across for a
 ##     fighter; an Admiral's free camera still sees the whole map).
+## An Admiral's run ends with the mode 3 key check: with the command view open, one real R press leaves the repair-kit count alone and
+## one press of the energy-shields digit leaves the energy routing alone (the card owns those keys then); one PROBE line prints the numbers.
+## Then a click on the kit slot and one on the energy readout (the HUD's taps of those actions) must still work in mode 3.
+## A pilot's run ends with the jerk case: at the closest zoom with the ship at 900 units a second it prints the ship's screen offset
+## before one world tick, the step across the tick and the offset after three camera frames (PROBE lines; the jerk itself never fails).
 ## A spectator has no ship: Space must leave the camera alone.
 ##
 ## HOW IT WORKS: setup() looks at the key map and, for a pilot or an Admiral,
@@ -55,7 +60,7 @@ const FAR_A := Vector2(30000, 4200)
 ## A second parking spot, for the launch.
 const FAR_B := Vector2(30000, 27000)
 ## Where the ship hovers.
-const SPOT_A := Vector2(9000, MapLayout.CY)
+static var SPOT_A := Vector2(9000, MapLayout.CY)
 ## A spot to look at, as if it was clicked on the minimap.
 const LOOK_P := Vector2(15000, 6000)
 ## The speed the ship flies at while Space is held (world units a second).
@@ -85,6 +90,12 @@ var mark := Vector2.ZERO
 var max_off := 0.0
 ## True if the human's guns were ever told to fire while Space was down.
 var fired := false
+## The human's repair kits before the R probe (step 17, Admiral only).
+var kits_before := 0
+## Game.speed_zoom as it was before the jerk case turned it off (step 18, pilot seat).
+var speed_zoom_was := true
+## The ship's energy routing before the digit probe (step 17, Admiral only).
+var energy_before := 0
 
 
 ## main.gd calls this once, right after the World is built. Check the key
@@ -147,9 +158,14 @@ func _check_key_map() -> void:
 
 ## Press (`down` true) or let go of the Space key, as the keyboard would.
 func _space(down: bool) -> void:
+	_key(KEY_SPACE, down)
+
+
+## Press (`down` true) or let go of key `code`, as the keyboard would.
+func _key(code: Key, down: bool) -> void:
 	var ev := InputEventKey.new()
-	ev.physical_keycode = KEY_SPACE
-	ev.keycode = KEY_SPACE
+	ev.physical_keycode = code
+	ev.keycode = code
 	ev.pressed = down
 	Input.parse_input_event(ev)
 
@@ -223,6 +239,34 @@ func _launch() -> void:
 ## How many world units fit across the screen at the camera's current zoom.
 func _width() -> float:
 	return cam.get_viewport_rect().size.x / cam.zoom.x
+
+
+## The jerk case (step 18): the ship's screen offset ((ship place - camera place) x zoom, pixels) before one world tick, the ship's step
+## across that tick, and the offset after each of three camera frames of 1/144 s. The tick is World._physics_process called by hand once.
+## Prints PROBE lines; fails only when the camera is not at the closest zoom, the ship's step across the tick is not about 900/60 units
+## (so the tick ran), or the camera did not move.
+func _measure_jerk() -> void:
+	var lim := cam.zoom_limits()
+	var z := cam.zoom.x
+	_check("jerk case: the camera is at the closest zoom", absf(z - lim.y) <= lim.y * 0.0001, "zoom %.5f, limit %.5f" % [z, lim.y])
+	var p0 := ship.global_position
+	var cam0 := cam.global_position
+	var off0 := (p0 - cam0) * z
+	ship.velocity = FLY
+	world._physics_process(1.0 / 60.0)
+	var step_u := ship.global_position.distance_to(p0)
+	var offs: Array[Vector2] = []
+	for i in 3:
+		cam._process(1.0 / 144.0)
+		offs.append((ship.global_position - cam.global_position) * z)
+	var d1 := offs[0] - off0
+	var d2 := offs[1] - offs[0]
+	var d3 := offs[2] - offs[1]
+	print("PROBE jerk: zoom %.4f, offset before the tick (%.2f, %.2f) px, ship step across the tick %.2f units = %.2f px" % [z, off0.x, off0.y, step_u, step_u * z])
+	print("PROBE jerk: offset after frame 1 (%.2f, %.2f), 2 (%.2f, %.2f), 3 (%.2f, %.2f) px" % [offs[0].x, offs[0].y, offs[1].x, offs[1].y, offs[2].x, offs[2].y])
+	print("PROBE jerk: changes in px: before to frame 1 %.2f, frame 1 to 2 %.2f, frame 2 to 3 %.2f (x only %.2f, %.2f, %.2f)" % [d1.length(), d2.length(), d3.length(), d1.x, d2.x, d3.x])
+	_check("jerk case: the ship's step across one world tick is about 900/60 units (8 to 20)", step_u >= 8.0 and step_u <= 20.0, "%.2f units" % step_u)
+	_check("jerk case: the camera moved over the three frames", cam.global_position.distance_to(cam0) > 0.0, "moved %.3f units" % cam.global_position.distance_to(cam0))
 
 
 ## Print the total and quit. (The PROBE_JSON line is what the queue,
@@ -405,4 +449,62 @@ func _physics_process(dt: float) -> void:
 					_check("Admiral: C follows the ship (pilot zoom limit) and frees it again", not after_one and limited and cam.free, "free after one switch %s, limited %s, free after two %s" % [after_one, limited, cam.free])
 				elif role == "pilot":
 					_check("pilot: C follows the ship (still the pilot zoom limit) and frees it again", not after_one and limited and cam.free, "free after one switch %s, limited %s, free after two %s" % [after_one, limited, cam.free])
+				if role == "admiral":
+					_next()
+				elif role == "pilot":
+					_goto(18)
+				else:
+					_finish()
+		# 17 (Admiral only): the pilot's own keys while the command view is open (mode 3) yield to the card, so one press does one
+		# thing: one real R press leaves the repair-kit count alone, and one real 2 press (the energy-shields key) leaves the energy
+		# routing alone. (The card's side, the board opening and the squadron queued, is checked in rts_tour_research.)
+		17:
+			world.view_open = true
+			if first:
+				# A kit does nothing at full hull: hurt the ship first.
+				ship.hull = ship.hull_max * 0.5
+				world.human.buy_kit()
+				world.human.buy_kit()
+				kits_before = world.human.kit_count()
+				energy_before = ship.energy.mode
+				_key(KEY_R, true)
+				_key(KEY_2, true)
+			if step_t > 0.3:
+				_key(KEY_R, false)
+				_key(KEY_2, false)
+				var hud_node := get_tree().root.find_child("Hud", true, false)
+				print("PROBE clash in mode 3 (hull %.0f of %.0f): kits %d -> %d, energy mode %d -> %d (the shields key would make it %d), mode3 %s, home base_research key %s, flying use_kit key %s, hud %s" % [ship.hull, ship.hull_max, kits_before, world.human.kit_count(), energy_before, ship.energy.mode, Rules.ENERGY_SHIELDS, world.mode3(), ",".join(KeyMap.effective_keys("home", "base_research")), ",".join(KeyMap.effective_keys("flying", "use_kit")), hud_node != null])
+				_check("mode 3: one R press leaves the repair-kit count alone", world.human.kit_count() == kits_before, "kits %d -> %d" % [kits_before, world.human.kit_count()])
+				_check("mode 3: one press of the energy-shields digit leaves the energy routing alone", ship.energy.mode == energy_before, "energy mode %d -> %d" % [energy_before, ship.energy.mode])
+				_goto(19)
+		# 19 (Admiral only): the HUD's clicks still work in mode 3: a click on the repair-kit slot and a click on the energy readout reach the
+		# ship as taps of their actions (the last line of the HUD's click(), WorldSpeed.tap), and use a kit and set the energy routing; only
+		# the KEYS yield in mode 3.
+		19:
+			world.view_open = true
+			if first:
+				ship.hull = ship.hull_max * 0.5
+				kits_before = world.human.kit_count()
+				energy_before = ship.energy.mode
+				world.speed.tap("use_kit")
+				world.speed.tap("energy_shields")
+			if step_t > 0.3:
+				_check("mode 3: a click on the repair-kit slot uses a kit", world.human.kit_count() == kits_before - 1 and kits_before > 0, "kits %d -> %d" % [kits_before, world.human.kit_count()])
+				_check("mode 3: a click on the energy readout (shields) sets the energy routing", ship.energy.mode == Rules.ENERGY_SHIELDS and energy_before != Rules.ENERGY_SHIELDS, "energy mode %d -> %d" % [energy_before, ship.energy.mode])
+				world.view_open = false
+				_finish()
+		# 18 (pilot seat): the jerk of a following camera at the closest zoom, measured and never judged: the ship flies at 900 units a
+		# second and the speed zoom is off; the screen offset of the ship before one world tick, the ship's step across the tick and the
+		# offset after each of three camera frames at 144 a second are printed. Only the zoom, the step and a camera move can fail.
+		18:
+			if first:
+				speed_zoom_was = Game.speed_zoom
+				Game.speed_zoom = false
+				cam.free = false
+				cam.target_zoom = cam.zoom_limits().y
+			ship.global_position = SPOT_A + FLY * (6.0 + step_t)
+			ship.velocity = FLY
+			if step_t > 2.5:
+				_measure_jerk()
+				Game.speed_zoom = speed_zoom_was
 				_finish()

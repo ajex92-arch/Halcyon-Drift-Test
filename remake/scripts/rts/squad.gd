@@ -64,8 +64,9 @@ var formation: int = 0
 ## An empty Dictionary means idle. It has no `mode` key. Set by the order path.
 var order: Dictionary = {}
 
-## The list of orders waiting behind the standing one. Empty until the Shift list
-## exists. Set by the order path.
+## The orders waiting behind the standing one (the Shift list), each {kind, target_kind, target, tick, settings}, at most
+## OrderKinds.ORDER_LIST_CAP of them; the first starts when the standing order has run its course (SquadronThink). A goal and
+## the standing order are not counted. Plain data, not hashed. Set by the order path (SquadOrders) and SquadronThink.
 var order_list: Array = []
 
 ## The goal a bought squadron is working towards, as a Dictionary: {kind, target_kind, target, tick, settings, phase}. kind is
@@ -75,12 +76,23 @@ var order_list: Array = []
 ## the goal order path (SquadOrders); read by SquadronThink.
 var goal: Dictionary = {}
 
+## How many ships of the record are inside the mothership (docked after a Retreat). They are not in `member_uids`, which keeps
+## meaning "ships in space"; the places they hold stay used (Capacity counts them) and a record with ships aboard is not gone.
+## Plain data, not hashed. Set by DockRefit.
+var aboard: int = 0
+
+## The id of the refit item of the build list while one runs for this record (the missing ships being rebuilt), else "".
+## Plain data, not hashed. Set by Production when the item is made and cleared when the squadron launches or the item is cancelled.
+var refit_item: String = ""
+
 ## Where new or regrouping ships go, as a whole-number point in world units. Set by
 ## the yard and by the set-rally order.
 var rally: Vector2i = Vector2i.ZERO
 
-## What the squad is doing: 0 idle, 1 moving, 2 fighting, 3 retreating, 4 docked,
-## 5 refitting, 6 launching. Set by the brain that flies it.
+## What the squad is doing: 0 idle, 1 moving, 2 fighting, 3 retreating (a capital ship holding beside the mothership reads 3
+## while it flies there), 4 docked (every living ship aboard, no refit item), 5 refitting (ships aboard with a refit item in any
+## of its states), 6 launching (a new build until its ships exist, and a relaunch waiting for the mothership). Set by the brain
+## that flies it, and by DockRefit and Production for the docked states.
 var state: int = 0
 
 ## Which brain flies it: "standin" (the old stand-in), "squad" (the new brain, SquadronBrain) or "wingman". The yard writes

@@ -14,7 +14,9 @@ extends RefCounted
 ##  (World.bounty_hooks, read by Economy._ship_killed) and the score is
 ##  reset to 0. This replaces the 50-per-streak shutdown bonus (the tuned
 ##  number shutdown_per_streak is set to 0); the ace buff is unchanged.
-##  While the killer's team is behind, that payout is halved.
+##  While the killer's team is ahead, that is while the team it killed is
+##  behind, that payout is halved; it is paid whole to a team that is behind,
+##  and whole when nobody is behind.
 ##  (b) Structure bounties. ComebackDirector keeps its own deficit D and says
 ##  when a team is "behind" (from 14:00, D of 3 for 60 s, plus a 30 s
 ##  linger). Each enemy turret or repair bay that team destroys while
@@ -32,7 +34,9 @@ extends RefCounted
 ##  and "bounty_diverts".
 ##
 ## WHO USES IT: FeatureRegistry installs it for --variant=bounties:on or
-## bounties:equal.
+## bounties:equal. The kill feed (HudFeed) reads bounty_at_death() for the
+## figure on a kill line that ended a streak; running_bounty() is the number
+## a pilot carries now.
 
 ## The variant key.
 const KEY := "bounties"
@@ -58,8 +62,9 @@ const TREASURY_SHARE := 0.5
 const CONTRIB_WINDOW := 15.0
 ## A pilot this near (world units) to the structure when it falls also counts.
 const NEAR_RANGE := 3000.0
-## A payout earned while the killer's team is behind is multiplied by this.
-const BEHIND_ACC_MULT := 0.5
+## A payout earned while the killer's team is ahead, that is while the team it
+## killed is behind, is multiplied by this (it is not cut when nobody is behind).
+const LEADER_ACC_MULT := 0.5
 ## Flex pilots and junglers this near (world units) to a bounty structure
 ## fly off to attack it.
 const DIVERT_RANGE := 8000.0
@@ -74,6 +79,14 @@ var director: ComebackDirector
 var equal := false
 ## Each pilot's accrued score: PilotProfile -> points.
 var score := {}
+## The accrued bounty that was paid for each pilot's ship when it was last
+## destroyed, after halving, rounded UP to a whole credit: PilotProfile -> int.
+## Written by the pay hook after the halving, so a carried 300 reads 150 when the
+## victim's team was behind and 300 when it was not, and a part-credit payment
+## reads the next whole credit (0.5 reads 1, 1.5 reads 2, exactly 3.0 reads 3); a
+## later death overwrites it, and it is 0 when nothing was paid. Only the display
+## reads it (bounty_at_death()); the pay itself is not rounded.
+var death_bounty := {}
 ## The pilots currently flying off at a bounty structure: PilotProfile ->
 ## true. Used to count each diversion once.
 var diverting := {}
@@ -112,17 +125,63 @@ func _on_credits_earned(p: RefCounted, amount: float, reason: String) -> void:
 
 ## World.bounty_hooks entry: pilot `victim`'s ship `_ship` was destroyed.
 ## Returns the accrued bounty (score above the buffer, at most 700, halved
-## when the killer's team is behind) and resets the score to 0.
+## when the killer's team is ahead, that is when the victim's team is behind,
+## and whole when nobody is behind) and resets the score to 0. It also writes
+## the credits paid, after halving, rounded up to a whole credit, into
+## death_bounty (0 when nothing is paid); the pay it returns is not rounded.
 func _accrued_bounty(victim: PilotProfile, _ship: Ship) -> float:
 	var points := float(score.get(victim, 0.0))
 	score[victim] = 0.0
 	var pay := clampf(points - ACC_BUFFER, 0.0, ACC_CAP)
 	if pay <= 0.0:
+		death_bounty[victim] = 0
 		return 0.0
-	if director.is_behind(1 - victim.team):
-		pay *= BEHIND_ACC_MULT
+	if director.is_behind(victim.team):
+		pay *= LEADER_ACC_MULT
+	death_bounty[victim] = ceili(pay)
 	Game.count_usage("bounty_acc_paid", int(pay))
 	return pay
+
+
+## The running bounty pilot `p` carries now, in whole credits (rounded down):
+## their score above the buffer of 100, at most 700, and 0 for a pilot with no
+## score. It reads and writes nothing; the display shows this number.
+func running_bounty(p: PilotProfile) -> int:
+	return int(clampf(float(score.get(p, 0.0)) - ACC_BUFFER, 0.0, ACC_CAP))
+
+
+## The accrued bounty that was paid for pilot `p`'s ship when it was last
+## destroyed, after halving, rounded up to a whole credit (a payment of 0.5 reads
+## 1, 1.5 reads 2, exactly 3.0 reads 3; 0 when nothing was paid or they have not
+## been destroyed). It reads nothing but the store the pay hook wrote.
+func bounty_at_death(p: PilotProfile) -> int:
+	return int(death_bounty.get(p, 0))
+
+
+## Feature hook (the minimap): one ring with the running bounty beside it ("+300", in the ace colour) for each pilot who flies,
+## carries a bounty above 0 and whose ship the team `vt` the minimap shows can see (vt below 0 is a spectator who sees all): the
+## sight rule of the Tab list's Ship and Status cells (the Tab figure itself ignores sight) and of the minimap's dots; a feature that
+## blacks a contact out (minimap_hides, the beacons variant) hides its mark too. The Fleet layer button hides the dots but not the
+## marks. A bought ship's crew has none, and a pilot has at most one. It reads and writes nothing in the match.
+func minimap_marks(vt: int) -> Array:
+	var out: Array = []
+	for p: PilotProfile in world.profiles:
+		if p.is_crew or p.state != "flying" or p.ship == null or not is_instance_valid(p.ship) or not p.ship.alive:
+			continue
+		var carried := running_bounty(p)
+		if carried <= 0:
+			continue
+		if not (vt < 0 or FogOff.is_on() or p.team == vt or p.ship.visible_to(vt)):
+			continue
+		var blacked_out := false
+		for f: Object in world.features.values():
+			if f.has_method("minimap_hides") and f.call("minimap_hides", p.ship, vt):
+				blacked_out = true
+				break
+		if blacked_out:
+			continue
+		out.append({"pos": p.ship.global_position, "color": Palette.ACE, "shape": "ring", "r": 5.0, "text": "+%d" % carried})
+	return out
 
 
 ## A unit died: if it was an enemy turret or repair bay destroyed by the

@@ -62,7 +62,7 @@ static func _new_actions() -> Dictionary:
 		"group_5": [_k(KEY_F5)], "group_6": [_k(KEY_F6)], "group_7": [_k(KEY_F7)], "group_8": [_k(KEY_F8)],
 		"wing_follow": [], "wing_cover": [], "wing_attack": [], "wing_guard": [], "wing_hold": [], "wing_regroup": [],
 		"wing_formation": [], "wing_fire": [], "target": [_k(KEY_CAPSLOCK), _m(MOUSE_BUTTON_MIDDLE)],
-		"practice_panel": [_k(KEY_O)],
+		"practice_panel": [_k(KEY_O)], "team_wheel": [_k(KEY_T), _m(MOUSE_BUTTON_XBUTTON1)],
 	}
 
 ## How many checks failed.
@@ -95,6 +95,7 @@ func setup(_w: World) -> void:
 		print("key_map_check: warning: ", w)
 	_texts()
 	_wheel_mode()
+	_team_wheel()
 	_sources()
 	_file_round_trip()
 	print("key_map_check: %d failures" % _fails)
@@ -414,12 +415,42 @@ func _wheel_mode() -> void:
 	KeyMap.reset_to_defaults()
 
 
+## The team wheel (RT11): with its stage live the flying row is the InputMap action "team_wheel" (T and Mouse4); no other
+## shared or flying row takes either key; the home row is Mouse4 alone under layout B (T is the grid's there) and T and Mouse4
+## under layouts A and C; and the wheel keeps T in a recall match too, because Recall reads the period key: the text of
+## Hud.team_ready() does not name recall.
+func _team_wheel() -> void:
+	KeyMap.reset_to_defaults()
+	_check("team wheel: the stage is live", KeyMapData.LIVE_STAGES.has("RT11"))
+	_check("team wheel: the action exists with T and Mouse4", InputMap.has_action("team_wheel") and _events_of("team_wheel") == [_k(KEY_T), _m(MOUSE_BUTTON_XBUTTON1)], str(_events_of("team_wheel")))
+	var others := PackedStringArray()
+	for m: String in ["shared", "flying"]:
+		for r: Dictionary in KeyMap.rows_in_force(m):
+			if String(r["id"]) == "team_wheel":
+				continue
+			var keys := KeyMap.effective_keys(String(r["mode"]), String(r["id"]))
+			if keys.has("T") or keys.has("Mouse4"):
+				others.append("%s/%s" % [r["mode"], r["id"]])
+	_check("team wheel: no other shared or flying row takes T or Mouse4", others.is_empty(), ",".join(others))
+	for layout: String in ["A", "B", "C"]:
+		KeyMap.reset_to_defaults()
+		KeyMap.set_preset("home_layout", layout)
+		var want: Array = ["Mouse4"] if layout == "B" else ["T", "Mouse4"]
+		_check("team wheel: the home row under layout %s is %s" % [layout, str(want)], KeyMap.effective_keys("home", "team_wheel") == want, str(KeyMap.effective_keys("home", "team_wheel")))
+	KeyMap.reset_to_defaults()
+	var hud_src := FileAccess.get_file_as_string("res://scripts/ui/hud.gd")
+	var from := hud_src.find("func team_ready()")
+	var upto := hud_src.find("\nfunc ", from + 1)
+	var body := hud_src.substr(from, upto - from) if from >= 0 else ""
+	_check("team wheel: Hud.team_ready() exists and does not name recall (U8)", from >= 0 and not body.to_lower().contains("recall"), body)
+
+
 ## The owners read the actions the check names (a file that stops reading one would make the check true for nothing).
 func _sources() -> void:
 	var need := {
 		"res://scripts/main.gd": ["is_action(\"debug_launch\", true)"],
 		"res://scripts/ui/hud_input.gd": ["is_action(\"pause\", true)", "is_action(\"fast_motion\", true)", "is_action(\"slow_motion\", true)", "is_action(\"note\")"],
-		"res://scripts/features/recall.gd": ["KEY_T"], "res://scripts/features/mutiny.gd": ["KEY_M"],
+		"res://scripts/features/recall.gd": ["KEY_PERIOD"], "res://scripts/features/mutiny.gd": ["KEY_M"],
 		"res://scripts/features/surrender.gd": ["KEY_F10", "KEY_DELETE"],
 	}
 	for path: String in need:

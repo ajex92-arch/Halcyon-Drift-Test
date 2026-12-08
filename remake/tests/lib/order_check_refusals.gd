@@ -113,7 +113,7 @@ static func table(t) -> void:
 	expect(t, "GAME_SPEED with two human seats", rec(OrderKinds.GAME_SPEED, 5, true, {"hundredths": 200}), "online")
 	q.human_seats_override = -1
 	expect(t, "DRONE from a pilot's seat", rec(OrderKinds.DRONE, 3, true, {"node": ""}), "seat")
-	expect(t, "WAYPOINT from the deputy", rec(OrderKinds.WAYPOINT, -1, false, {"siege": 0}, [], "point", spot_i), "seat")
+	expect(t, "WAYPOINT from the deputy (its own play while the human is away, the seat rule allows it)", rec(OrderKinds.WAYPOINT, -1, false, {"siege": 0}, [], "point", spot_i), "ok")
 	expect(t, "SIEGE from a pilot", rec(OrderKinds.SIEGE, 2, false, {"phase": ""}), "seat")
 	expect(t, "BAY with a lane target", rec(OrderKinds.BAY, 5, true, {}, [], "lane", "mid"), "value")
 	expect(t, "TURRET of a type that does not exist", rec(OrderKinds.TURRET, 5, true, {"ttype": "x"}, [], "node", "n1"), "value")

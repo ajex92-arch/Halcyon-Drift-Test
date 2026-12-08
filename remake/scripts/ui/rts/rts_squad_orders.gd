@@ -1,7 +1,7 @@
 class_name RtsSquadOrders
 extends RefCounted
-## WHAT THIS IS: the orders the Admiral's screens send to the selected squadrons (Move, Hold, Stop, the stance, formation
-## and Position settings, and Attack through the smart right-click), as functions on the map layer (CommandOverlay), which keeps the selection and the answer line.
+## WHAT THIS IS: the orders the Admiral's screens send to the selected squadrons (Move, Hold, Stop, Retreat and its cancel, the
+## stance, formation and Position settings, and Attack through the smart right-click), as functions on the map layer (CommandOverlay), which keeps the selection and the answer line.
 ##
 ## HOW IT WORKS: only static functions that take the overlay. Every order is
 ## `world.orders.submit(Order.make(kind, team, Rules.ADMIRAL_SEAT, true, {}, subjects, target_kind, target))` with
@@ -10,7 +10,8 @@ extends RefCounted
 ## overlay's result line: the refusal text the queue gives at once, or "Move: 3 squadrons", with "; the mothership
 ## stays: Base, Move" when the mothership is selected too (a squadron order never goes to it). The smart right-click
 ## is Move on open ground and Attack on an enemy unit the team sees (the enemy mothership too), Escort on any friendly ship and
-## Defend on a structure of ours; our mothership says "Retreat: later stage" and sends nothing (that order comes with a later stage).
+## Defend on a structure of ours; our mothership is Retreat (the squadrons fly home and dock). An order carries the overlay's
+## next mode (replace, append for Shift or the Then cell, front for Ctrl or the First cell) and remove_entry takes one order off a list.
 ##
 ## WHO USES IT: CommandOverlay (the armed Move verb, the right click), CommandCard (Hold, Stop, Stance, Formation and the
 ## Position pick), tests/rts_tour.gd.
@@ -140,11 +141,13 @@ static func goal_at(ov: CommandOverlay, p: Vector2) -> String:
 	return send(ov, OrderKinds.DEFEND, "point", GoalPoints.snap(ov.world, p), ov.sel_squads, "Defend")
 
 
-## One order with settings for every selected squadron (the stance and formation cells). Says `text` on success.
+## One order with settings for every selected squadron (the stance and formation cells). Says `text` on success. A pending Then or
+## First is used up by it (take_mode puts the overlay's next mode back to "replace"; the order itself ignores the mode).
 static func send_set(ov: CommandOverlay, kind: String, settings: Dictionary, text: String) -> String:
 	if ov.sel_squads.is_empty():
 		ov.say("Select squadrons first", false)
 		return "Select squadrons first"
+	take_mode(ov)
 	var why := ov.world.orders.submit(Order.make(kind, ov.team, Rules.ADMIRAL_SEAT, true, settings, ov.sel_squads.duplicate(), "none", 0))
 	if why != "":
 		ov.say(why, false)
@@ -188,11 +191,35 @@ static func send(ov: CommandOverlay, kind: String, target_kind: String, target: 
 	if ids.is_empty():
 		ov.say("Select squadrons first", false)
 		return "Select squadrons first"
-	var why := ov.world.orders.submit(Order.make(kind, ov.team, Rules.ADMIRAL_SEAT, true, {}, ids.duplicate(), target_kind, target))
+	var mode := take_mode(ov)
+	var o := Order.make(kind, ov.team, Rules.ADMIRAL_SEAT, true, {}, ids.duplicate(), target_kind, target)
+	o["mode"] = mode
+	var why := ov.world.orders.submit(o)
 	if why != "":
 		ov.say(why, false)
 		return why
+	if mode == "append":
+		OrderLines.note_append(ov)
 	ov.say(_done_text(ov, label, ids.size()), true)
+	return ""
+
+
+## The mode the next order carries: the overlay's `next_mode` (set by the Then and First cells, or by the right-click's Shift and
+## Ctrl), which is put back to "replace" because one order uses it.
+static func take_mode(ov: CommandOverlay) -> String:
+	var mode := ov.next_mode
+	ov.next_mode = "replace"
+	return mode
+
+
+## Take one order off squadron `squad_id`'s list: a Stop with the setting entry `n` (0 is the running order, 1 to 6 a waiting one).
+## Returns the refusal text, "" for a sent order.
+static func remove_entry(ov: CommandOverlay, squad_id: int, n: int) -> String:
+	var why := ov.world.orders.submit(Order.make(OrderKinds.STOP, ov.team, Rules.ADMIRAL_SEAT, true, {"entry": n}, [squad_id], "none", 0))
+	if why != "":
+		ov.say(why, false)
+		return why
+	ov.say("Order dropped" if n == 0 else "Order %d taken off the list" % n, true)
 	return ""
 
 
@@ -210,12 +237,17 @@ static func hold(ov: CommandOverlay) -> String:
 	if recs.is_empty():
 		ov.say("Select squadrons first", false)
 		return "Select squadrons first"
+	var mode := take_mode(ov)
 	for rec in recs:
 		var at := Order.point(RtsSelect.centre_of(ov.world, rec))
-		var why := ov.world.orders.submit(Order.make(OrderKinds.HOLD, ov.team, Rules.ADMIRAL_SEAT, true, {}, [rec.id], "point", at))
+		var o := Order.make(OrderKinds.HOLD, ov.team, Rules.ADMIRAL_SEAT, true, {}, [rec.id], "point", at)
+		o["mode"] = mode
+		var why := ov.world.orders.submit(o)
 		if why != "":
 			ov.say(why, false)
 			return why
+	if mode == "append":
+		OrderLines.note_append(ov)
 	ov.say(_done_text(ov, "Hold", recs.size()), true)
 	return ""
 
@@ -223,6 +255,164 @@ static func hold(ov: CommandOverlay) -> String:
 ## The Stop verb: every selected squadron stops where it is (one Stop order for all of them).
 static func stop(ov: CommandOverlay) -> String:
 	return send(ov, OrderKinds.STOP, "none", 0, ov.sel_squads, "Stop")
+
+
+## The Retreat verb (the Retreat key, the Retreat cell, the right-click on our mothership): every selected squadron whose
+## standing order is not already a Retreat turns for home at once and docks. One press sends; a press with every selected
+## squadron already retreating sends nothing and says "Same order again". Returns the refusal text, "" for a sent order.
+static func retreat(ov: CommandOverlay) -> String:
+	if ov.sel_squads.is_empty():
+		ov.say("Select squadrons first", false)
+		return "Select squadrons first"
+	var ids: Array[int] = []
+	for id in ov.sel_squads:
+		var rec: Squad = ov.world.squads.get(id) as Squad
+		if rec != null and str(rec.order.get("kind", "")) != OrderKinds.RETREAT:
+			ids.append(id)
+	if ids.is_empty():
+		ov.say(OrderKinds.TEXT_DUPLICATE, false)
+		return OrderKinds.TEXT_DUPLICATE
+	# A Retreat is always a plain order: the mode of a Shift or Ctrl click on our mothership is ignored.
+	ov.next_mode = "replace"
+	return send(ov, OrderKinds.RETREAT, "none", 0, ids, "Retreat")
+
+
+## The Cancel retreat cell: the selected squadrons that are on their way home with no ship inside turn back to their goal. With
+## none of them retreating it says "Not retreating" and sends nothing. A pending Then or First is used up by a sent order (take_mode).
+## Returns the refusal text, "" for a sent order.
+static func cancel_retreat(ov: CommandOverlay) -> String:
+	if ov.sel_squads.is_empty():
+		ov.say("Select squadrons first", false)
+		return "Select squadrons first"
+	var ids: Array[int] = []
+	for id in ov.sel_squads:
+		var rec: Squad = ov.world.squads.get(id) as Squad
+		if rec != null and str(rec.order.get("kind", "")) == OrderKinds.RETREAT and rec.aboard == 0:
+			ids.append(id)
+	if ids.is_empty():
+		ov.say(OrderKinds.TEXT_NOT_RETREATING, false)
+		return OrderKinds.TEXT_NOT_RETREATING
+	take_mode(ov)
+	var why := ov.world.orders.submit(Order.make(OrderKinds.RETREAT, ov.team, Rules.ADMIRAL_SEAT, true, {"cancel": 1}, ids.duplicate(), "none", 0))
+	if why != "":
+		ov.say(why, false)
+		return why
+	ov.say(_done_text(ov, "Retreat cancelled", ids.size()), true)
+	return ""
+
+
+# --- the three mass orders --------------------------------------------------------------------
+
+## How long the first press of a mass order stays armed, in real seconds (the second press of the same one within it sends).
+const MASS_ARM_S := 3.0
+## The mass order of each mass cell of the Orders page.
+const MASS_OF := {"full_retreat": "retreat", "full_assault": "assault", "rally_all": "rally"}
+## The key of the overlay's meta that holds the armed mass order: {"which", "ms" (the real millisecond of the first press)}.
+const META_ARMED := "mass_armed"
+
+
+## The squadrons a mass order `which` ("retreat", "assault" or "rally") names now: every squadron of our team with a ship out, lowest
+## id first, but not those whose standing order is a Retreat (on their way home, or a capital ship holding beside the mothership).
+## A squadron inside the mothership or still launching has no ship out and is left out.
+static func mass_set(ov: CommandOverlay, _which: String) -> Array[int]:
+	var out: Array[int] = []
+	for rec: Squad in RtsSelect.our_squads(ov.world, ov.team):
+		if str(rec.order.get("kind", "")) == OrderKinds.RETREAT:
+			continue
+		out.append(rec.id)
+	return out
+
+
+## The lane of MapLayout.LANE_ORDER whose anchor is nearest to the middle of squadron `rec` (a tie goes to the lane first in the
+## list).
+static func nearest_lane(world: World, rec: Squad) -> String:
+	var centre := RtsSelect.centre_of(world, rec)
+	var best := ""
+	var best_d := INF
+	for lane: String in MapLayout.LANE_ORDER:
+		var d := centre.distance_to(GoalPoints.lane_anchor(world, rec.team, lane))
+		if d < best_d:
+			best_d = d
+			best = lane
+	return best
+
+
+## The mass order `which` that is armed (the first press made), or "" when none is.
+static func mass_armed(ov: CommandOverlay) -> String:
+	if not ov.has_meta(META_ARMED):
+		return ""
+	return str((ov.get_meta(META_ARMED) as Dictionary).get("which", ""))
+
+
+## Drop an armed mass order (Esc, or the time). Returns true when one was armed.
+static func mass_disarm(ov: CommandOverlay) -> bool:
+	if not ov.has_meta(META_ARMED):
+		return false
+	ov.remove_meta(META_ARMED)
+	return true
+
+
+## A press of a mass order's cell or key at real millisecond `now_ms`. With nothing armed (or another one armed, or the first one
+## armed longer ago than MASS_ARM_S) it arms `which`, says on the result line what will happen and sends nothing; the same press
+## within MASS_ARM_S sends the order and disarms. With no squadron in the field it says "No squadron in the field". Returns the
+## words said when it armed, else the refusal text, "" for a sent order.
+static func mass_press(ov: CommandOverlay, which: String, now_ms: int) -> String:
+	var ids := mass_set(ov, which)
+	if ids.is_empty():
+		mass_disarm(ov)
+		ov.say("No squadron in the field", false)
+		return "No squadron in the field"
+	if ov.has_meta(META_ARMED):
+		var armed: Dictionary = ov.get_meta(META_ARMED)
+		if str(armed.get("which", "")) == which and now_ms - int(armed.get("ms", 0)) <= int(MASS_ARM_S * 1000.0):
+			mass_disarm(ov)
+			return mass_send(ov, which, ids)
+	ov.set_meta(META_ARMED, {"which": which, "ms": now_ms})
+	var n := squads_word(ids.size())
+	var text := ""
+	match which:
+		"retreat":
+			text = "Full retreat: %s go home. Press again to send." % n
+		"assault":
+			text = "Full assault: %s push their nearest lane. Press again to send." % n
+		_:
+			text = "Rally: %s gather at the rally point. Press again to send." % n
+	ov.say(text, true)
+	return text
+
+
+## Send the mass order `which` to squadrons `ids`: Full retreat is one Retreat for all of them, Full assault one Push lane for each
+## lane that has a squadron (each squadron on its nearest lane, at most three orders), Rally one Move to the team's waypoint when it
+## is live, else to the mothership's rally point. Every order carries the setting mass, so a squadron that docks before the order
+## is carried out is skipped. A pending Then or First is used up by the order that is sent (take_mode; the first press, which only
+## arms, does not take it). Returns the first refusal text, "" when all were sent.
+static func mass_send(ov: CommandOverlay, which: String, ids: Array[int]) -> String:
+	take_mode(ov)
+	var world := ov.world
+	var orders: Array[Dictionary] = []
+	match which:
+		"retreat":
+			orders.append(Order.make(OrderKinds.RETREAT, ov.team, Rules.ADMIRAL_SEAT, true, {"mass": 1}, ids.duplicate(), "none", 0))
+		"assault":
+			for lane: String in MapLayout.LANE_ORDER:
+				var on_lane: Array[int] = []
+				for id in ids:
+					if nearest_lane(world, world.squads[id]) == lane:
+						on_lane.append(id)
+				if not on_lane.is_empty():
+					orders.append(Order.make(OrderKinds.PUSH_LANE, ov.team, Rules.ADMIRAL_SEAT, true, {"mass": 1}, on_lane, "lane", lane))
+		_:
+			var ts: TeamState = world.teams[ov.team]
+			var at: Vector2i = Order.point(ts.waypoint) if ts.has_waypoint() else ts.production.rally_point("mothership", 0, 0)
+			orders.append(Order.make(OrderKinds.MOVE, ov.team, Rules.ADMIRAL_SEAT, true, {"mass": 1}, ids.duplicate(), "point", at))
+	for o in orders:
+		var why := world.orders.submit(o)
+		if why != "":
+			ov.say(why, false)
+			return why
+	var word := "Full retreat" if which == "retreat" else ("Full assault" if which == "assault" else "Rally")
+	ov.say("%s: %s" % [word, squads_word(ids.size())], true)
+	return ""
 
 
 ## The enemy unit under world point `p` for a right click, or null: the enemy mothership when its hull is within the
@@ -286,11 +476,14 @@ static func target_kind_at(ov: CommandOverlay, p: Vector2) -> String:
 
 
 ## The smart right-click at world point `p` with squadrons selected: open ground sends Move to the selection, an enemy
-## sends Attack on it (the enemy mothership too); our pilot, a structure of ours or our mothership say "<Verb>: later
-## stage" and send nothing. Returns the refusal text ("" for a sent order or a later-stage verb).
-static func smart_order_at(ov: CommandOverlay, p: Vector2) -> String:
+## sends Attack on it (the enemy mothership too), our pilot Escort, a structure of ours Defend and our mothership Retreat (the
+## same as the Retreat key). `mode` is "replace" (the plain order), "append" (Shift: added to the end of the list) or "front"
+## (Ctrl: put first); our mothership ignores it. Returns the refusal text ("" for a sent order).
+static func smart_order_at(ov: CommandOverlay, p: Vector2, mode: String = "replace") -> String:
 	if ov.sel_squads.is_empty():
 		return ""
+	if mode != "replace":
+		ov.next_mode = mode
 	var what := target_kind_at(ov, p)
 	if what == "ground":
 		return send(ov, OrderKinds.MOVE, "point", Order.point(p), ov.sel_squads, "Move")
@@ -300,5 +493,10 @@ static func smart_order_at(ov: CommandOverlay, p: Vector2) -> String:
 		return escort_at(ov, p)
 	if what == "structure":
 		return defend_at(ov, p)
-	ov.say("%s: later stage" % str(CommandOverlay.LATER_VERBS[what]), false)
+	if what == "base":
+		return retreat(ov)
+	ov.next_mode = "replace"
+	var later := str(CommandOverlay.LATER_VERBS.get(what, ""))
+	if later != "":
+		ov.say("%s: later stage" % later, false)
 	return ""

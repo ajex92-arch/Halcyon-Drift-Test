@@ -24,9 +24,10 @@ extends RefCounted
 ##     (Space is not a flying key: it centers the camera, see CameraRig.)
 ##   Arrow keys: shield focus (put more shield on one side). Pressing the
 ##     side that is already focused goes back to balanced.
-##   1-4: energy routing (weapons, shields, thrusters, balanced); not while the X wheel is held.
+##   1-4: energy routing (weapons, shields, thrusters, balanced); not while the X wheel is held, and not in mode 3 (the keys are the
+##     command card's hull digits there; a click on the energy readout still works).
 ##   In mode 3 (the command view or board open) the aim holds like it does for the wheel, and clicks fire nothing.
-##   R: repair kit. F: dock. V: flight assist on/off.
+##   R: repair kit (in mode 3 the key is the command card's Research key; a click on the kit slot still works). F: dock. V: flight assist on/off.
 ## An Admiral who flies in mode 3 (the command view or the Admiral board open) does not steer: at the end
 ## of update() CoastController switches the engines off, holds the heading and
 ## brakes before a rock, a turret, a derelict or a mothership.
@@ -146,14 +147,16 @@ func update(ship: Ship, _dt: float) -> void:
 	for fk: Array in focus_keys:
 		if world.speed.just_pressed(fk[0]):
 			c.focus_request = Rules.FOCUS_BALANCED if ship.shields.focus == int(fk[1]) else int(fk[1])
-	# Step 7: energy routing (keys 1-4). Not while the X wheel is held: the digits are the wheel's then.
+	# Step 7: energy routing (keys 1-4). Not while the X wheel is held (the digits are the wheel's then). In mode 3 the KEYS yield (the
+	# digits queue the hulls on the command card then) but a click on the energy readout still works.
 	var energy_keys := [["energy_weapons", Rules.ENERGY_WEAPONS], ["energy_shields", Rules.ENERGY_SHIELDS],
 		["energy_thrusters", Rules.ENERGY_THRUSTERS], ["energy_balanced", Rules.ENERGY_BALANCED]]
 	for ek: Array in energy_keys:
-		if world.speed.just_pressed(ek[0]) and not world.wheel_hold:
+		if world.speed.just_pressed(ek[0]) and not world.wheel_hold and not _key_yields(world, ek[0]):
 			c.energy_request = int(ek[1])
-	# Step 8: repair kit (R).
-	if world.speed.just_pressed("use_kit"):
+	# Step 8: repair kit (R). In mode 3 the key yields (R and the digits are the command card's keys then: Research, the hulls); a click
+	# on the kit slot still works.
+	if world.speed.just_pressed("use_kit") and not _key_yields(world, "use_kit"):
 		c.use_kit = true
 	# Step 8b: vent the energy (Z; Shift+Z in key layout C).
 	if world.speed.just_pressed("vent"):
@@ -175,3 +178,10 @@ func update(ship: Ship, _dt: float) -> void:
 	# this tick, when they differ from the last line (OrderQueue.record_controls). Nothing here
 	# changes the controls or the match.
 	world.orders.record_controls(ship)
+
+
+## Does the key press of `action` yield to the command card in mode 3 (the command view or the board open)? True only for a real key
+## press: a click on the kit slot or the energy readout reaches the action as a tap of WorldSpeed and still works in mode 3. The
+## key's latch is read (WorldSpeed.key_tapped), so a press made on a frame without a tick at a slow game speed yields too.
+static func _key_yields(world: World, action: String) -> bool:
+	return world.mode3() and world.speed.key_tapped(action)

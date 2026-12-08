@@ -414,10 +414,22 @@ func set_waypoint(team: int, point: Vector2, declare_siege: bool = true, by_huma
 			ts.siege_lane = world.map.lane_for(point)
 			ts.siege_phase = "assault"
 			ts.siege_t = world.time
+			ts.siege_by = _declarer(team, by_human)
 		else:
 			ts.siege_lane = ""
 			ts.siege_phase = ""
+			ts.siege_by = ""
 	return _done(o, "")
+
+
+## Who declares a siege now for `team`: "human" when `by_human`, "deputy" for a computer order on a team with a human
+## Admiral (the deputy's), else "ai" (a computer Admiral's own). TeamState.siege_by keeps it.
+func _declarer(team: int, by_human: bool) -> String:
+	if by_human:
+		return "human"
+	if Deputy.computer_seat(world, team) == OrderKinds.DEPUTY_SEAT:
+		return "deputy"
+	return "ai"
 
 
 ## Set team `team`'s siege state: the lane being sieged ("" for none) and its phase
@@ -432,6 +444,11 @@ func set_siege(team: int, lane: String, phase: String) -> String:
 		return _early
 	var ts := world.teams[team]
 	var phase_changed := phase != "" and phase != ts.siege_phase
+	# A new declaration records who made it; a call-off clears it; a siege already on keeps its declarer.
+	if lane == "":
+		ts.siege_by = ""
+	elif ts.siege_lane == "":
+		ts.siege_by = _declarer(team, false)
 	ts.siege_lane = lane
 	ts.siege_phase = phase
 	if phase_changed:

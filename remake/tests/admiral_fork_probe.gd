@@ -29,7 +29,7 @@ var world: World
 ## How many checks failed so far.
 var fails := 0
 ## A test spot in open space (world units), where Halcyon test ships stand.
-const SPOT := Vector2(9000, MapLayout.CY)
+static var SPOT := Vector2(9000, MapLayout.CY)
 
 
 ## main.gd calls this once, right after the World is built: stop the minion

@@ -10,7 +10,7 @@ extends Control
 ## HOW IT WORKS: rings() lists what is to be drawn, one entry per record, and _draw() draws the list.
 ##   - The teams shown: the team the computer plays against the human (the enemy of the team the screen
 ##     watches as); both teams when nobody is seated. A team whose Admiral does not play from memory (the
-##     profile switch team_view is off, as in the standard profile) has no records, so no rings.
+##     profile switch team_view is off, as for a deputy or a profile made by hand) has no records, so no rings.
 ##   - A ship record: a ring at its last seen place, sized by the ship's size class; weight 1 when seen now,
 ##     falling in a straight line to 0 over the profile's memory_fade_s, as TeamView.where_weight() does but
 ##     measured at the present moment (the record itself is brought up to date once per Admiral think).

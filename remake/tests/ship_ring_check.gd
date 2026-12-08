@@ -9,6 +9,9 @@ extends Node
 ##   1. the ring: it draws once with no script error and writes no field of the ship; it draws nothing for another ship, a dead or docked
 ##      human or a spectator; each preset draws exactly its parts and a single switched-off part is missing; a broken zone shows its caps
 ##      for one second of match time and its recovery arc; a quiet Full frame is at most 14 drawing commands;
+##      then the small shield arcs on the ship's own picture (left out on the human's own ship while the ring's arcs show, back with that
+##      part off or the command view open, kept on an enemy ship) and the ring's centre against the camera's own transform after a
+##      teleport and at 2,000 units a second;
 ##   2. the torpedo warning: one inbound torpedo on a crossing path gives one mark whose time is the distance over the closing speed;
 ##      a miss, a dud on arrival, a friendly, a torpedo flying away and one the team cannot see give none; the arrowhead's tip is at
 ##      R + 4 + 18 x (t / 3) pixels; the danger sign comes with a mark in its last second, once however many there are; the pulse is
@@ -93,10 +96,13 @@ func _run() -> void:
 	get_tree().paused = true
 	await _frames(3)
 	await _ring_part()
+	await _small_arcs_part()
+	await _camera_part()
 	await _warning_part()
 	await _card_part()
 	await _shots_part()
 	await _menu_part()
+	await _other_arcs_part()
 	get_tree().paused = false
 	world.camera.set_process(true)
 	Game.ring_preset = was_preset
@@ -219,6 +225,95 @@ func _ring_part() -> void:
 			break
 	_expect(TargetKeys.my_ship(world) == _ship and (other == null or TargetKeys.my_ship(world) != other), "the ring belongs to the human's own ship only")
 	_ship.energy.mode = was_mode
+
+
+## Make ship picture `v` draw its shield arcs' kept picture again (a new picture key: DrawParts.version moves one, and stays there) and say how many times its
+## small arcs (ShieldArcs.draw) were drawn in the frames that follow. `in_mode3` holds the command view open only while the picture is told
+## what it looks like (the decision is kept for the drawing), and shuts it before any frame passes, as the other cases here do.
+func _arc_draws(v: ShipVisual, in_mode3: bool = false) -> int:
+	var cam := get_viewport().get_camera_2d()
+	var z := cam.zoom.x if cam != null else 1.0
+	DrawParts.version += 1
+	v.small_arc_draws = 0
+	world.view_open = in_mode3
+	v._update_shield(z)
+	world.view_open = false
+	await _frames(3)
+	return v.small_arc_draws
+
+
+## Part 1b: the small shield arcs on the ship's own picture and the ring's shield arcs sit on the same radius, so on the human's own ship the
+## small ones are left out while the ring's shield_arcs part is shown (the gate glow and the overload ring stay); with that part off, or the
+## command view open (no ring then), the small arcs are back, and another team's ship keeps its small arcs.
+func _small_arcs_part() -> void:
+	var vis := _ship.get_node_or_null("Visual") as ShipVisual
+	_expect(vis != null, "setup: the human's ship has its picture node")
+	if vis == null:
+		return
+	_expect(ShipRingParts.shown("shield_arcs") and not _ship.shields.single and _ship.shields.max_total > 0.0, "setup: the ring's shield_arcs part is shown and the ship has shield zones")
+	var n_on := await _arc_draws(vis)
+	_expect(n_on == 0, "the ring's arcs shown: the human's own ship draws no small shield arcs (%d draws)" % n_on)
+	Game.ring_parts_off = PackedStringArray(["shield_arcs"])
+	var n_off := await _arc_draws(vis)
+	_expect(n_off == 1, "the ring's shield_arcs part off: the small arcs are drawn (%d draws)" % n_off)
+	Game.ring_parts_off = PackedStringArray()
+	var n_view := await _arc_draws(vis, true)
+	_expect(n_view == 1, "the command view open (no ring): the small arcs are drawn (%d draws)" % n_view)
+	await _frames(3)
+
+
+## Part 1b2 (last, because it adds a ship): an enemy fighter beside the human's ship keeps its small shield arcs (the ring is the human's own only).
+func _other_arcs_part() -> void:
+	var team := Rules.CINDER if world.human_team == Rules.HALCYON else Rules.HALCYON
+	var sq := Squad.new()
+	sq.id = world.next_uid()
+	sq.team = team
+	sq.kind = RtsHulls.record_kind("fighter")
+	sq.hull_id = "fighter"
+	sq.max_members = RtsHulls.max_count("fighter")
+	sq.created_tick = world.tick_count
+	world.squads[sq.id] = sq
+	var p := Crew.make(world, team, "fighter", sq, 0)
+	world.profiles.append(p)
+	var foe := world.spawner.spawn_pilot_ship(p, _ship.global_position + Vector2(500.0, 0.0), 0.0)
+	foe.controller = null
+	foe.velocity = Vector2.ZERO
+	p.ship = foe
+	p.state = "flying"
+	sq.member_uids.append(foe.uid)
+	await _frames(3)
+	var ov := foe.get_node_or_null("Visual") as ShipVisual
+	_expect(ov != null and not foe.shields.single and foe.shields.max_total > 0.0, "setup: an enemy fighter with shield zones and a picture stands beside the ship")
+	if ov == null:
+		return
+	print("PROBE ship_ring_check: the enemy fighter is of team %d (the human's team %d), its picture is visible in the tree: %s" % [foe.team, _ship.team, ov.is_visible_in_tree()])
+	var n_foe := await _arc_draws(ov)
+	_expect(n_foe == 1, "an enemy ship keeps its small shield arcs (%d draws)" % n_foe)
+
+
+## Part 1c: the ring reads the camera's current transform. A big step of the camera (a teleport of 4,000 units) and a camera moving about
+## 2,000 units a second: after the camera's own step and one frame, the ring's centre of the last drawing (ShipRing.last_c) is the canvas
+## transform read after that frame times the ship's place. Every number is printed (PROBE lines).
+func _camera_part() -> void:
+	var cam := world.camera
+	var cases := [["a teleport of 4000 units", Vector2(4000.0, 0.0), 1], ["a camera moving about 2000 units a second", Vector2(2000.0 / 60.0, 0.0), 10]]
+	for cs: Array in cases:
+		var bad := 0
+		var worst := 0.0
+		for i: int in int(cs[2]):
+			cam._free_pos += cs[1] as Vector2
+			cam.global_position += cs[1] as Vector2
+			cam._process(0.016)
+			_ring.queue_redraw()
+			await _frames(1)
+			var want := get_viewport().get_canvas_transform() * _ship.global_position
+			var off := _ring.last_c.distance_to(want)
+			worst = maxf(worst, off)
+			if off > 0.5:
+				bad += 1
+		print("PROBE ship_ring_check: %s: %d of %d frames off by more than half a pixel, worst %.2f px" % [str(cs[0]), bad, int(cs[2]), worst])
+		_expect(bad == 0, "the ring's centre is the frame's own camera transform times the ship's place after %s (%d frames off, worst %.2f px)" % [str(cs[0]), bad, worst])
+	await _park()
 
 
 ## Part 2: the torpedo warning: the arrowheads, their place, the danger sign, the pulse, the hit notch and the beep.

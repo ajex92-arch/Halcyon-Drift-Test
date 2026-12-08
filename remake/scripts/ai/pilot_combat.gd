@@ -18,7 +18,10 @@ extends RefCounted
 ##   - other strike craft close in, then creep closer while sliding
 ##     sideways around the target, backing off when they get too close,
 ##     and fire when the nose points at it (the lance also switches on its
-##     Overload while the beam is on the target);
+##     Overload while the beam is on the target); one on a tail, a small enemy
+##     behind it with its nose on it, breaks for 1.2 s when break_on() says
+##     so (the start-screen switch, or the level table at Hard, Very hard and
+##     Extreme for the enemy team);
 ##   - a beam gun aims straight at the target (a beam hits at once, so
 ##     there is nothing to lead). All of a ship's turrets take the one aim
 ##     point, so a ship whose first gun is a beam aims every turret straight
@@ -60,6 +63,18 @@ extends RefCounted
 ## goal instead of straight at the target, unless the target is closer than
 ## this (world units).
 const HIDDEN_CLOSE := 450.0
+## The break turn: how long it lasts (seconds of world time).
+const BREAK_SECS := 1.2
+## The break turn: how long after it ends before another can start (seconds).
+const BREAK_COOLDOWN := 4.0
+## The break turn starts only when the nose is turned more than this (radians) from the target.
+const BREAK_BEHIND := 2.1
+## The break turn starts only when the target's nose is within this (radians) of pointing at us.
+const BREAK_NOSE := 0.35
+## The break turn starts only when the target is within this many times our first gun's reach.
+const BREAK_REACH := 1.2
+## How far (world units) from the ship the break's face point is, across the line to the target.
+const BREAK_AIM := 400.0
 
 ## The pilot brain this part belongs to (we read its target, goal, state,
 ## skill and orbit). It is reached through a weak link: see `_ai_ref`.
@@ -74,10 +89,33 @@ var ai: PilotAI:
 ## A weak link points at the brain without keeping it alive.
 var _ai_ref: WeakRef
 
+## The break turn: the world time it ends (-1.0 when none was started). A break is running while the
+## world time is below this.
+var _break_until := -1.0
+## The break turn: the world time its cooldown ends, so the next break can start.
+var _break_cool_until := -1.0
+## The break turn: which way it turns, +1.0 or -1.0, picked from the sideways drift when it started.
+var _break_side := 1.0
+
 
 ## Remember which brain we belong to.
 func _init(owner: PilotAI) -> void:
 	_ai_ref = weakref(owner)
+
+
+## Is the break turn on for this pilot? Never for a pilot on the human's team (the break is for the computer
+## pilots of the enemy team). Otherwise yes when the start screen's "Break turn (test)" switch is on (rule
+## variant break_turn, every level), or when the difficulty level says so for this team
+## (Difficulty.team_break_turn(): Hard, Very hard and Extreme). With no human seat the level route is off.
+static func break_on(brain: PilotAI) -> bool:
+	var world := brain.world
+	var team := brain.profile.team
+	var seat_team := world.human_team if (world.human_role == "pilot" or world.human_role == "admiral") else -1
+	if team == seat_team:
+		return false
+	if FeatureRegistry.is_on_for(team, "break_turn"):
+		return true
+	return Difficulty.team_break_turn(seat_team, team)
 
 
 ## Every tick: fight the target, or fly to the goal.
@@ -297,6 +335,29 @@ func fight(ship: Ship) -> void:
 			# beam is on a target.
 			if String(ship.def.get("special", "")) == "overload":
 				c.special = c.fire and ship.special_ready()
+			# The break turn (see break_on()). It sits last in the arm so it overrides the face point, the
+			# range rules, the fire line and the special rules above. A small craft that is behind us, within
+			# 1.2 times our reach, with its nose on us, starts a break when none is running and the cooldown is
+			# over; for BREAK_SECS the face point is across the line to it on the side picked at the start,
+			# at full thrust and boost, with no fire and no special (never the Snap turn).
+			var now := brain.world.time
+			var to_t := tp - ship.global_position
+			if (now >= _break_until and now >= _break_cool_until and not hidden
+					and ship.is_small() and target is Ship and (target as Ship).is_small()
+					and d <= reach * BREAK_REACH
+					and absf(Util.ang_diff(ship.rotation, to_t.angle())) > BREAK_BEHIND
+					and absf(Util.ang_diff(target.rotation, (-to_t).angle())) < BREAK_NOSE
+					and break_on(brain)):
+				_break_side = 1.0 if brain.orbit > 0.0 else -1.0
+				_break_until = now + BREAK_SECS
+				_break_cool_until = _break_until + BREAK_COOLDOWN
+			if now < _break_until:
+				c.face_point = ship.global_position + Vector2.from_angle(to_t.angle() + _break_side * PI * 0.5) * BREAK_AIM
+				c.forward = 1.0
+				c.strafe = 0.0
+				c.boost = true
+				c.fire = false
+				c.special = false
 	# No shots into the rock between us and a hidden target (and no focus
 	# shot or Overload spent on it).
 	if hidden:

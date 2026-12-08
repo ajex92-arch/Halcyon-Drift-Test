@@ -56,7 +56,7 @@ static func card_text(id: String) -> String:
 	return text
 
 
-## The reach line of hull `id`'s card: "Reach: heavy 1,353 - ion 1,600 - chaser 735 - flak 675 - PD 512",
+## The reach line of hull `id`'s card: "Reach: heavy 1,500 - ion 1,600 - chaser 735 - flak 675 - PD 512",
 ## only the guns the hull carries, each number the weapon's own reach (Weapons.reach) with a thousands comma.
 static func reach_line(id: String) -> String:
 	var names := {"heavy_cannon": "heavy", "ion_turret": "ion", "light_turret": "chaser", "flak_auto": "flak", "pd_gun": "PD"}

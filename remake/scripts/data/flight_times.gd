@@ -14,7 +14,9 @@ extends RefCounted
 ## A hull of the line (a corvette, frigate, destroyer or battlecruiser) flies
 ## by these numbers only while the build has the ships-of-the-line flight on
 ## (Rules.big_hull_flight()); with it off the sentence is empty for those hulls.
-## The strike craft's numbers are the same either way.
+## The strike craft's numbers are the same either way. With the capital handling test
+## switch on (rule variant capital_handling) the sentence of the Destroyer and the
+## Battlecruiser is empty too: their measured times are no longer these.
 ## The check tests/flight_times_check.gd flies every hull as the probe does and
 ## fails when a number here differs from the measured one by more than 0.15 s.
 ## When a change moves how a hull turns or stops, that check fails on purpose:
@@ -38,13 +40,27 @@ const TIMES := {
 }
 
 
+## Does the capital handling test switch change hull `hull_id` right now (the switch is on and the
+## hull is size class 3)? Its card is blank then, as for any changed model: the published numbers
+## are today's, not the switched ones.
+static func switched_by_capital_handling(hull_id: String) -> bool:
+	if not Ships.HULLS.has(hull_id) or int(Ships.HULLS[hull_id]["size"]) != Rules.SIZE_CAPITAL:
+		return false
+	var v := Game.variant("capital_handling")
+	return v != "" and v != "off"
+
+
 ## The card's sentence for hull `hull_id`, for example "Turns round in 11.3 s,
-## stops in 4.5 s". Empty when the hull has no row, or when it is a hull of the
-## line and the build flies without the ships-of-the-line model.
+## stops in 4.5 s". Empty when the hull has no row, when it is a hull of the
+## line and the build flies without the ships-of-the-line model, or when the
+## capital handling test switch is on and the hull is one it changes (the
+## Destroyer and the Battlecruiser; see switched_by_capital_handling()).
 static func line_for(hull_id: String) -> String:
 	if not TIMES.has(hull_id):
 		return ""
 	if Handling.has_line(hull_id) and not Rules.big_hull_flight():
+		return ""
+	if switched_by_capital_handling(hull_id):
 		return ""
 	var row: Dictionary = TIMES[hull_id]
 	return "Turns round in %.1f s, stops in %.1f s" % [float(row["turn180"]), float(row["stop"])]

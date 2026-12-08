@@ -101,6 +101,12 @@ var contact_t := 0.0
 ## when the assault starts, then measured again on contact. The stall check
 ## compares against it.
 var contact_ms_hp := 1.0
+## The siege start time (`TeamState.siege_t`) that the contact reading above belongs to, for a siege the human declared that
+## the away deputy watches (-1 = none yet): a new siege of the human's starts its contact reading afresh.
+var contact_for := -1.0
+## True once a big ship has been alive while the deputy watched the human's siege: "no big ships left" ends a human's siege
+## only after it has had one. Set only inside _run_siege, which runs only while the human is away.
+var big_seen := false
 
 
 ## Remember the world, our team and the lane helper. AdmiralAI makes this
@@ -202,6 +208,15 @@ func update(ts: TeamState) -> bool:
 func _run_siege(ts: TeamState, bigs: int) -> bool:
 	var move_waypoint := false
 	var ems_present := view.enemy_ms_present()
+	# A siege the human declared (watched here only while the human is away): its contact reading starts afresh, and a big
+	# ship seen is remembered, so that "no big ships left" can end it.
+	if ts.siege_by == "human" and contact_for != ts.siege_t:
+		contact_t = 0.0
+		contact_ms_hp = 1.0
+		big_seen = false
+		contact_for = ts.siege_t
+	if ts.siege_by == "human" and bigs >= 1:
+		big_seen = true
 	# Step 1: is the assault stalled? A stalled assault is called off so the
 	# fleet can regroup (playtest: one ran for 15 minutes). Stalled means:
 	# the enemy mothership lost less than 15% hull (STALL_FRAC) in the 120 s
@@ -228,12 +243,15 @@ func _run_siege(ts: TeamState, bigs: int) -> bool:
 			stalled = world.time - ts.siege_t > float(Rules.tune("siege_no_contact_time", prof.f("siege_no_contact_s")))
 	# Step 2: call it off: no big ships left, or stalled. No new siege for
 	# 60 s (COOLDOWN).
-	if bigs < 1 or stalled:
+	if (bigs < 1 and (ts.siege_by != "human" or big_seen)) or stalled:
 		AdmiralLog.of(world).expect(team, "SIEGE", "siege.off", "calls off the siege", "pressing on", "no big ships are left" if bigs < 1 else "the assault stalled")
 		AdmiralLog.feed(world, team, "The %s fleet calls off its assault on the %s mothership." % [Rules.TEAM_DISPLAY[team], Rules.TEAM_DISPLAY[1 - team]])
 		world.command.set_siege(team, "", "")
 		cooldown_until = world.time + float(Rules.tune("siege_cooldown", prof.f("siege_cooldown_s")))
 		return true
+	# A siege the human set keeps its lane and its timing: only the two end conditions above ever touch it.
+	if ts.siege_by == "human":
+		return false
 	# Step 3: the enemy mothership has moved more than 4,000 units
 	# (FOLLOW_DIST) off our siege lane (it can move from 20:00): siege the
 	# lane it is on now.

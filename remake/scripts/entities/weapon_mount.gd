@@ -69,6 +69,10 @@ const SPREAD_STEP := 0.012
 ## The shortest distance the spread is worked from, in world units (a close aim point cannot
 ## blow the angle up).
 const SPREAD_MIN_DIST := 100.0
+## The fixed order of the spray of a gun with "spray_open" (the Scout's and the Fighter's gun): the
+## side of the nose and the fraction of half the spread each open shot leaves at, before the
+## spray's width is applied. The entries add up to 0, so the spray leans to neither side.
+const SPRAY := [0.9, -0.6, 0.3, -1.0, 0.7, -0.6, 1.0, -0.4, 0.5, -0.8]
 
 ## The unit this gun is bolted to.
 var owner: Unit
@@ -172,6 +176,24 @@ var _auto_fire := false
 ## Multiplier on how fast a turret or self-aiming gun swings (the owner sets it each tick from
 ## its sensor part: 1.0 = whole, 0.75 = hurt, 0.5 = out). 1.0 for a ship with no parts.
 var slew_mult := 1.0
+## The burst level of a gun with "spray_open", in shots: 0 is tight, spray_open is the full width.
+## Each shot raises it by 1 and it falls back while the trigger is up (update()). Always 0 for a
+## gun without the spray.
+var spray_n := 0.0
+## An open shot's place in SPRAY. Back to 0 by the first shot of a settled burst.
+var spray_i := 0
+## Seconds the trigger has been up (counted only for a gun with "spray_open").
+var spray_up := 0.0
+## The weapon's "spray_tight": how many shots of a burst leave exactly along the nose (0 for a gun
+## without the spray).
+var _spray_tight := 0
+## The weapon's "spray_open": the burst level at which the spray reaches its full width. 0 means the
+## gun has no spray and keeps its random spread.
+var _spray_open := 0
+## The weapon's "spray_wait": seconds the trigger must be up before the burst level starts to fall.
+var _spray_wait := 0.0
+## The weapon's "spray_settle": seconds the burst level takes to fall from its full value to tight.
+var _spray_settle := 0.4
 
 
 ## Create a gun: owner `o`, weapon id `wid`, mount type name `type_name`
@@ -195,6 +217,20 @@ func _init(o: Unit, wid: String, type_name: String = "fixed", off: Vector2 = Vec
 	windup = int(round(float(def.get("windup", 0.0)) * 60.0))
 	if windup > 0:
 		run = RunGun.new(def)
+	_spray_tight = int(def.get("spray_tight", 0))
+	_spray_open = int(def.get("spray_open", 0))
+	_spray_wait = float(def.get("spray_wait", 0.0))
+	_spray_settle = maxf(0.01, float(def.get("spray_settle", 0.4)))
+
+
+## How far from the nose a shot of the spray leaves, as a fraction of half the weapon's spread, when
+## the burst level is `n` shots and the shot's place in SPRAY is `i`. `tight` shots leave along the
+## nose (0.0); then SPRAY[i] (wrapping round) times a width that grows from the first open shot
+## to the full 1.0 at level `open`.
+static func spray_frac(n: float, i: int, tight: int, open: int) -> float:
+	if n < float(tight):
+		return 0.0
+	return float(SPRAY[i % SPRAY.size()]) * clampf((n - float(tight) + 1.0) / float(maxi(1, open - tight)), 0.0, 1.0)
 
 
 ## Where the gun is in the world right now (its offset turned with the hull).
@@ -217,6 +253,15 @@ func update(dt: float, aim_point: Vector2, trigger: bool, fire_mult: float, dmg_
 	if cd > 0.0:
 		cd -= dt
 	engaged = false
+	# A gun with a spray: count the time the trigger is up, and once it has been up for the wait
+	# let the burst level fall back to tight.
+	if _spray_open > 0:
+		if trigger:
+			spray_up = 0.0
+		else:
+			spray_up += dt
+			if spray_up >= _spray_wait:
+				spray_n = maxf(0.0, spray_n - dt * float(_spray_open) / _spray_settle)
 	var turn_rate: float = _turn_rate * slew_mult
 	# A ship-of-the-line turret that has not fired for IDLE_TIME seconds swings faster until
 	# its next shot.
@@ -395,11 +440,19 @@ func _shoot(dmg_mult: float, range_mult: float, aim_at: Vector2) -> void:
 	# the owner's own speed.
 	for i in pellets:
 		# A battery gun has no dice: it leaves along the barrel, which aimed at its own place
-		# in the fixed spread (update()).
-		var da := 0.0 if battery else (randf() - 0.5) * spread * (2.0 if pellets > 2 else 1.0)
+		# in the fixed spread (update()). A gun with a spray has no dice either: its angle comes
+		# from its burst level (spray_frac()), and no random number is drawn. Both guns with a
+		# spray fire one pellet a shot, so the burst level moves once a shot.
+		var sprayed := _spray_open > 0 and not battery
+		var da := 0.0 if battery or sprayed else (randf() - 0.5) * spread * (2.0 if pellets > 2 else 1.0)
+		if sprayed:
+			da = spray_frac(spray_n, spray_i, _spray_tight, _spray_open) * spread * 0.5
 		var dir := Vector2.from_angle(a + da)
 		var vel := dir * speed + owner.velocity * 0.35
 		w.projectiles.spawn(mp + dir * 4.0, vel, life, float(def["dmg"]) * dmg_mult, kind, def, owner, homing_target)
+		if sprayed:
+			spray_i = 0 if spray_n < float(_spray_tight) else spray_i + 1
+			spray_n = minf(spray_n + 1.0, float(_spray_open))
 	# Step 4: play the firing sound (--sim-only sends no cues: only the
 	# sound player listens to them).
 	if not Game.sim_only:

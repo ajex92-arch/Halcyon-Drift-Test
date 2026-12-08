@@ -10,7 +10,7 @@ extends Node
 ##     give "" and the strike craft still give their sentence;
 ##   - the card's text (HangarShips.card_text) is built from that table: it ends
 ##     with the sentence (a hull whose data sets side_battery has the reach line
-##     after it: the sentence is a line of its own), and holds the hull's class
+##     after it, read word for word against HangarShips.reach_line: the sentence is a line of its own), and holds the hull's class
 ##     and short text;
 ##   - the shown number is the behaviour: it makes a flight table probe as
 ##     main.gd does (without calling its setup, which would print and quit),
@@ -111,6 +111,8 @@ func _check_card_text() -> void:
 			_expect(text.ends_with(want), "%s card text does not end with its sentence: %s" % [hid, text])
 		else:
 			_expect(rows.has(want), "%s card text has no line that is its sentence: %s" % [hid, text])
+			var last := rows[rows.size() - 1]
+			_expect(last == HangarShips.reach_line(hid) and last.begins_with("Reach: heavy "), "%s card's last line is not its reach line: %s" % [hid, last])
 		_expect(text.contains(Ships.blurb(hid)), "%s card text lacks the short text: %s" % [hid, text])
 		_expect(rows.size() == 3 + extra, "%s card text is not %d lines: %s" % [hid, 3 + extra, text])
 	Game.big_hull_flight = false

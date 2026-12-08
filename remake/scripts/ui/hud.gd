@@ -34,6 +34,10 @@ extends Control
 ##   Alarm       over the whole screen, hidden until needed: HudAlarm: the
 ##               sound and the edge marker that warn you a Bomber's run is
 ##               aimed at your ship (made in code by setup())
+##   PingCues    no picture, under the alarm: PingCues: the sound of each new team ping and the
+##               text of a refusal (made in code by setup())
+##   PingEdge    over the whole screen, under the alarm, drawing only: PingEdge: the dark tab on
+##               the screen edge for a team ping whose point is off the screen (made in code by setup())
 ##   TurnCues    over the whole screen, under the alarm, drawing only: TurnCues: the
 ##               heading tick, the turn arc and the stop-here ghost of the pilot's own
 ##               ship (made in code by setup(); hidden below 12 units a second)
@@ -169,8 +173,18 @@ var seat_bar: SeatBar
 var wing_wheel: WingWheel
 ## The Admiral's fleet wheel (hold X while flying; the pilot's seat uses the wing wheel).
 var order_wheel: OrderWheel
+## The team wheel (hold T or the mouse's fourth button: pings and answers for pilots and the Admiral).
+var team_wheel: TeamWheel
 ## The marks the wing puts on the map (a child of the World, like the overlay).
 var wing_marks: WingMarks
+## The order line the team pings draw on the map (a child of the World, like the wing marks).
+var ping_draw: PingDraw
+## The ears of the team pings: a cue for each new ping and the text of a refusal (a child of the HUD, made in code by setup()).
+var ping_cues: PingCues
+## The dark edge tab for a team ping that is off the screen (a child of the HUD, made in code by setup()).
+var ping_edge: PingEdge
+## The one line at the top of a pilot's screen: what the Admiral builds and researches, and the fleet against its cap.
+var pilot_strip: PilotStrip
 ## The Admiral's command view (the strip, the card, the selection and production panels); shows for the human
 ## Admiral only (made in code by setup()).
 var command_view: CommandView
@@ -221,6 +235,10 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	wing_marks = WingMarks.new()
 	world.add_child(wing_marks)
 	wing_marks.setup(self)
+	# The order line (an order to a named pilot, dotted until accepted, then solid) sits beside the wing's marks.
+	ping_draw = PingDraw.new()
+	world.add_child(ping_draw)
+	ping_draw.setup(world, world.human_team)
 	layout = HudLayout.new(self)
 	panels = HudPanels.new(self)
 	resized.connect(layout.apply)
@@ -248,6 +266,10 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	order_wheel = OrderWheel.new()
 	add_child(order_wheel)
 	order_wheel.setup(self)
+	# The team wheel covers the HUD the same way (made for every seat; only a human seat that may ping opens it).
+	team_wheel = TeamWheel.new()
+	add_child(team_wheel)
+	team_wheel.setup(self)
 	# Step 2: tell the widgets (already in the scene) what they show.
 	me_panel.world = w
 	feed.world = w
@@ -270,6 +292,14 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	var hits := HitMarkers.new()
 	add_child(hits)
 	hits.setup(world)
+	# The ears of the team pings (a cue for each new ping, and the text of a refusal): reads the book only, draws nothing.
+	ping_cues = PingCues.new()
+	add_child(ping_cues)
+	ping_cues.setup(self)
+	# The dark edge tab of a team ping whose point is off the screen (drawing only, under the alarm).
+	ping_edge = PingEdge.new()
+	add_child(ping_edge)
+	ping_edge.setup(self)
 	# The warning for the pilot a Bomber is aiming at (a sound and an edge marker).
 	# It is the last child, so it draws on top, and it stays hidden until needed.
 	var alarm := HudAlarm.new()
@@ -277,6 +307,10 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	alarm.setup(world)
 	if world.practice: add_child(PracticeStatus.new(world))   # the practice range's score line (a practice match only)
 	if world.practice: add_child(PracticePanel.new(world))   # the practice range's switches (a practice match only)
+	# The pilot strip (one line: what the Admiral builds and researches, the fleet against its cap): read-only, shown to a pilot.
+	pilot_strip = PilotStrip.new()
+	add_child(pilot_strip)
+	pilot_strip.setup(world)
 	# The death card (the cause, the weapon, the side and the attackers of the human's death, and the teammate watch): it takes the
 	# ship readout's place while the pilot has no ship.
 	death_card = HudDeathCard.new()
@@ -405,6 +439,17 @@ func wing_ready() -> bool:
 		return false
 	var lead := Squads.lead_record(world, h.team, h.slot)
 	return lead != null and Squads.wing_alive(world, lead.wing_id)
+
+
+## Can the human use the team wheel now (T): a human seat, the match being played, no big panel and no note box open,
+## and for a pilot a live ship (the wing wheel's rule). The Admiral may from the command view and from flying.
+func team_ready() -> bool:
+	var h := world.human
+	if h == null or world.phase != "play" or _any_panel_open() or _note_is_open():
+		return false
+	if world.human_role == "pilot":
+		return not world.mode3() and h.ship != null and is_instance_valid(h.ship) and h.ship.alive
+	return world.human_role == "admiral"
 
 
 ## The world point under the reticle now (the pilot's aim point), or under the mouse with no ship.

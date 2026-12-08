@@ -20,7 +20,7 @@ const NO_DICE_FILES := [
 ]
 
 ## The guard pocket of the Destroyer and the Battlecruiser, written out as plain numbers on purpose
-## (not read from the hull data, so a change of the guns' arcs makes this check fail). SquadEngine.guard_cone
+## (not read from the hull data). The cone sits at the 70 ceiling, so a change of the guns' arcs makes this check fail only when the widest aimed arc goes above 110 (180 - 110 = 70). SquadEngine.guard_cone
 ## is 180 minus the widest swing of a hull's aimed guns, kept between 16 and 70; C2 gave the two big
 ## hulls' main guns a turret arc of 35 (the chasers are 30), so the cone is 180 - 35 = 145 clamped to 70.
 ## The slots stand at 180 -/+ cone/2 degrees from the nose: 145 and 215.

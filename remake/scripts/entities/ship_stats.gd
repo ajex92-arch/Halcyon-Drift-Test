@@ -29,6 +29,17 @@ extends RefCounted
 ## it at launch (with a full repair), every 0.25 s, and on the next tick
 ## whenever `stats_dirty` is set (gear or module changes, ace, auras, EMP,
 ## routing changes, specials starting or ending).
+##
+## THE CAPITAL HANDLING TEST SWITCH: with rule variant capital_handling on (a
+## test lever, off by default; the start screen has a button for it), step 3 ends
+## by multiplying the main engine push (f_accel) of a size class 3 hull by
+## CAPITAL_ACCEL, and its side push (f_strafe), turn rate (f_turn) and kick cap
+## (f_kick_cap) by CAPITAL_SIDE. Everything after it (EMP, pods) multiplies on top.
+
+## The switch's factor on a capital ship's main engine push.
+const CAPITAL_ACCEL := 1.30
+## The switch's factor on a capital ship's side push, turn rate and kick cap.
+const CAPITAL_SIDE := 1.10
 
 
 ## Work out the armour points the pilot's gear adds to `ship`'s sections (one
@@ -96,6 +107,8 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	ship.f_strafe = float(h["strafe"]) * stats.mul("strafe_pct") * accel_mul / stats.mul("accel_pct")
 	ship.f_turn = float(h["turn"]) * turn_mul
 	ship.f_bleed = float(h["turn_bleed"])
+	ship.f_turn_cost = float(h.get("turn_cost", 0.0))
+	ship.f_turn_free = float(h.get("turn_free", 1.0))
 	ship.f_assist = float(h["assist"])
 	ship.f_cap_rate = float(h["cap_rate"])
 	ship.f_spool = float(h["spool"])
@@ -116,6 +129,19 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 		ship.f_side_arm = float(line["side_arm"]) * length
 		ship.f_gyr2 = pow(float(line["gyration"]) * length, 2.0)
 		ship.f_trim = float(line["trim"])
+	# The capital handling test switch (rule variant capital_handling, off in
+	# every normal match): a size class 3 hull (the Destroyer and the
+	# Battlecruiser), for both teams, gets stronger main engines, side thrust,
+	# turning and kick cap. Reverse thrust and top speed stay as they are. It sits
+	# here, before the EMP factor and the pods, so those multiply on top of it.
+	if ship.size_class == Rules.SIZE_CAPITAL:
+		var capital_switch := Game.variant("capital_handling")
+		if capital_switch != "" and capital_switch != "off":
+			ship.f_accel *= CAPITAL_ACCEL
+			ship.f_strafe *= CAPITAL_SIDE
+			ship.f_turn *= CAPITAL_SIDE
+			if ship.f_line:
+				ship.f_kick_cap *= CAPITAL_SIDE
 
 	# Step 4: boost. Hulls built with a booster use their own numbers; any
 	# other hull can boost only with a Boost Cell module, which gives

@@ -136,6 +136,9 @@ const OVERLOAD_BIT_SHIFT := 60
 ## The bit of the shield picture's key that says the shield is dark (overloaded or venting:
 ## the zones are not drawn lit), above the overload bit.
 const DARK_BIT_SHIFT := 61
+## The bit of the shield picture's key that says the small arcs are left out because the pilot's ring draws them (the human's own ship),
+## above the dark bit.
+const YIELD_BIT_SHIFT := 62
 ## The brightness (alpha) of the overload ring: steady, never pulsing.
 const OVERLOAD_RING_ALPHA := 0.85
 ## The brightness (alpha) of the wider faint band under the overload ring.
@@ -191,6 +194,12 @@ var _hull: DrawCache
 var _pulses := false
 ## The kept picture of the four shield arcs (a child of _spin, over the hull).
 var _shield: DrawCache
+## How many times this ship's small shield arcs (ShieldArcs.draw) have been drawn on their kept picture (a counter the ship ring
+## check reads, to see that the arcs yield to the pilot's ring on the human's own ship).
+var small_arc_draws := 0
+## True while the small shield arcs are left out because the pilot's ring draws them (see arcs_yield_to_ring); set when the picture's
+## key is worked out and read by the drawing.
+var _arcs_yield := false
 ## The size of each shield zone (front, rear, left, right) as of the last look (worked out again
 ## only when the shield total or focus change).
 var _caps := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
@@ -707,8 +716,22 @@ func _update_shield(z: float) -> void:
 	# The gate glow bits (one per zone, bits 56 to 59) change only when a zone's gate starts or
 	# ends, so the picture is not drawn again every frame of a gate.
 	# The overload and dark bits change only when a lockout or a Vent starts or ends.
-	var state_bits := (int(overload_on(ship)) << OVERLOAD_BIT_SHIFT) | (int(sh.dark) << DARK_BIT_SHIFT)
+	# The yield bit (62): the small arcs are left out on the human's own ship while the ring draws the same arcs. The decision is kept
+	# for the drawing, so a picture is never drawn on a different decision than its key.
+	_arcs_yield = arcs_yield_to_ring()
+	var state_bits := (int(overload_on(ship)) << OVERLOAD_BIT_SHIFT) | (int(sh.dark) << DARK_BIT_SHIFT) | (int(_arcs_yield) << YIELD_BIT_SHIFT)
 	_shield.want(ship.hull_id, DrawCache.STATE_BASE, ShieldArcs.key(sh, _caps, z) | (DrawParts.version << 28) | (gate_mask(sh) << GATE_BITS_SHIFT) | state_bits, 0.0, z)
+
+
+## Do this ship's small shield arcs yield to the pilot's ring? True for the human's own ship (TargetKeys.my_ship, which is none while the
+## command view or the board is open) while the ring's shield_arcs part is shown and the ship has shield zones (not one pool): the ring
+## draws the same arcs on the same radius. The gate glow and the overload ring stay; another ship keeps its small arcs. (The small
+## arcs' hit flash goes with them on the own ship.)
+func arcs_yield_to_ring() -> bool:
+	var sh := ship.shields
+	if sh == null or sh.single or sh.max_total <= 0.0 or not ShipRingParts.shown("shield_arcs"):
+		return false
+	return TargetKeys.my_ship(ship.world) == ship
 
 
 ## True while ship `s` is in an overload lockout (it is shown with a red ring); false for no
@@ -730,6 +753,14 @@ static func gate_mask(sh: ShieldZones) -> int:
 	return m
 
 
+## The text of a ship's name tag: "YOU" for the human's own ship, "YOU deputy" while the deputy flies it (Deputy.mark),
+## else the ship's name in capitals.
+static func name_label(p_is_human: bool, p_ship: Ship) -> String:
+	if p_is_human:
+		return "YOU deputy" if Deputy.mark(p_ship) == "deputy" else "YOU"
+	return p_ship.display_name.to_upper()
+
+
 ## Tell the bars' kept picture what the bars and the name look like now: nothing at all
 ## when they are not shown (too far out), else the hull and shield fill in 64ths and
 ## whether the name is shown (the name itself in `detail`, as a number).
@@ -740,6 +771,8 @@ func _update_gauges(z: float) -> void:
 		bits = 1 | (int(ship.hull_frac() * 64.0) << 1) | (int(ship.shields.fraction() * 64.0) << 8) | (DrawParts.version << 28)
 		if is_human or z > 0.45:
 			bits |= (1 << 16) | ((1 << 17) if is_human else 0)
+			# The word "deputy" beside YOU is part of the name tag's picture: a change of who flies asks for a new one.
+			bits |= (1 << 18) if Deputy.mark(ship) != "" else 0
 			detail = float(ship.display_name.hash() & 0xFFFFFF)
 	_gauges.want(ship.hull_id, DrawCache.STATE_BASE, bits, detail, z)
 
@@ -786,7 +819,9 @@ func _draw_shield_layer() -> void:
 		# A dark shield (overloaded or venting) shows no lit zones; an overloaded ship wears
 		# a steady red ring where the arcs would be.
 		if not ship.shields.dark:
-			ShieldArcs.draw(_shield, ship.shields, sr, px, z)
+			if not _arcs_yield:
+				small_arc_draws += 1
+				ShieldArcs.draw(_shield, ship.shields, sr, px, z)
 			_draw_gate_glow(_shield, ship.shields, sr, px, z)
 		if overload_on(ship):
 			var aa := DrawCache.is_close(z)
@@ -841,7 +876,7 @@ func _draw_bars_and_name(ci: CanvasItem, sr: float, drawn_len: float, col: Color
 		ci.draw_rect(Rect2(-bw / 2.0, by - 4.0 * px, bw * ship.shields.fraction(), 2.0 * px), Palette.SHIELD)
 	if DrawParts.name_tag and (is_human or z > 0.45):
 		var font := ThemeDB.fallback_font
-		var label := "YOU" if is_human else ship.display_name.to_upper()
+		var label := ShipVisual.name_label(is_human, ship)
 		ci.draw_string(font, Vector2(-60.0 * px, by - 8.0 * px), label, HORIZONTAL_ALIGNMENT_CENTER, 120.0 * px, int(11.0 * px), Palette.ICE if is_human else Palette.NEUTRAL)
 
 ## An arrow showing which way and how fast the ship drifts (its velocity),

@@ -8,7 +8,10 @@ extends RefCounted
 ## is needed, and after that it is only shown or hidden. Opening a panel
 ## hides the others (close_others). Where a panel sits: its side margins
 ## are fixed (the hangar 70 pixels in from the side edges, the board 24, the
-## help and the Controls page 110), and its top and bottom come from HudLayout, so a panel starts
+## help and the Controls page 110), except that in a practice range the hangar's left edge moves right
+## to stay a gap clear of the practice panel's column (left_for(), which relayout() keeps up to date; the
+## board, the help and the Controls page cover the column instead: covers_column()),
+## and its top and bottom come from HudLayout, so a panel starts
 ## under the top bar and the "me" panel and stops above the bottom strip of
 ## the HUD instead of sitting on it: above the ship readout while the pilot
 ## is flying, otherwise above the key line and the gear slots (relayout()
@@ -20,7 +23,7 @@ extends RefCounted
 ## the panel's current size: a panel is at least as wide as its cards, so a
 ## size measured from the panel itself could never get smaller again after
 ## the window shrank. When the window is resized and a panel's width changes
-## by more than 20 pixels, the panel rebuilds its current tab.
+## by more than 20 pixels (or, for the hangar, when its left edge moved), the panel rebuilds its current tab.
 ## The pause menu is the one panel that is not stretched over the window: it
 ## is a card in the middle of the room the other pieces leave free
 ## (relayout() hands it that room). The pause it holds outlasts the card: while
@@ -97,12 +100,19 @@ func panel_rect(c: Control, side: float) -> void:
 ## panel that is already right.
 func relayout() -> void:
 	var bottom := hud.layout.panel_bottom(true)
+	var hangar_left := left_for(HANGAR_SIDE)
 	for pair: Array in [[hud.hangar, HANGAR_SIDE], [hud.board, BOARD_SIDE], [hud.help, HELP_SIDE], [hud.controls, CONTROLS_SIDE]]:
 		var c: Control = pair[0]
-		var top := hud.layout.panel_top(pair[1])
+		var left: float = pair[1]
+		if c != null and c == hud.hangar:
+			left = hangar_left
+		var top := hud.layout.panel_top(left)
 		if c != null and (absf(c.offset_top - top) > 0.5 or absf(c.offset_bottom + bottom) > 0.5):
 			c.offset_top = top
 			c.offset_bottom = -bottom
+	if hud.hangar != null and absf(hud.hangar.offset_left - hangar_left) > 0.5:
+		hud.hangar.offset_left = hangar_left
+	refit(true)
 	# The pause menu's card is centred in the room under the top bar (and the "me"
 	# panel, if the card reaches over it) and above the bottom strip.
 	if hud.pause_menu != null:
@@ -127,18 +137,48 @@ func relayout() -> void:
 ## (Connected to the HUD's own `resized`, which fires on every window size
 ## change; a panel's own `resized` does not fire when it cannot shrink.)
 func on_window_resized() -> void:
-	if hud.hangar != null and absf(UiKit.panel_width(hud.hangar) - _hangar_w) > 20.0:
+	refit(false)
+
+
+## Rebuild each panel whose width (UiKit.panel_width) moved by more than 20 pixels from the width its cards were last laid out for.
+## `only_visible` limits it to the panels that show: relayout() asks that, so a hangar whose left edge moved beside the column
+## has its cards laid out again at once, while the window resize asks them all.
+func refit(only_visible: bool) -> void:
+	if hud.hangar != null and (hud.hangar.visible or not only_visible) and absf(UiKit.panel_width(hud.hangar) - _hangar_w) > 20.0:
 		_hangar_w = UiKit.panel_width(hud.hangar)
 		hud.hangar._set_tab(hud.hangar.tab)
-	if hud.board != null and absf(UiKit.panel_width(hud.board) - _board_w) > 20.0:
+	if hud.board != null and (hud.board.visible or not only_visible) and absf(UiKit.panel_width(hud.board) - _board_w) > 20.0:
 		_board_w = UiKit.panel_width(hud.board)
 		hud.board._set_tab(hud.board.tab)
-	if hud.help != null and absf(UiKit.panel_width(hud.help) - _help_w) > 20.0:
+	if hud.help != null and (hud.help.visible or not only_visible) and absf(UiKit.panel_width(hud.help) - _help_w) > 20.0:
 		_help_w = UiKit.panel_width(hud.help)
 		hud.help.rebuild()
-	if hud.controls != null and absf(UiKit.panel_width(hud.controls) - _controls_w) > 20.0:
+	if hud.controls != null and (hud.controls.visible or not only_visible) and absf(UiKit.panel_width(hud.controls) - _controls_w) > 20.0:
 		_controls_w = UiKit.panel_width(hud.controls)
 		hud.controls.rebuild()
+
+
+## Is the hangar open (the practice panel's column stays on screen beside it)?
+func beside_open() -> bool:
+	return hud.hangar != null and hud.hangar.visible
+
+
+## Does a panel that hides the practice panel's column show: the Admiral board, the help, the scoreboard, the Controls page or the
+## pause menu (the hangar and the death card do not: the column stays beside them)?
+func covers_column() -> bool:
+	for c: Control in [hud.board, hud.help, hud.controls, hud.scoreboard, hud.pause_menu]:
+		if c != null and c.visible:
+			return true
+	return false
+
+
+## Where the hangar's left edge is, in pixels from the window's left: `side` (its own margin, HANGAR_SIDE) or, while it shows
+## beside the practice panel's column, a gap right of the column's right edge when that is further right. A hidden hangar is at
+## `side`, and so is every hangar of a normal match (no practice panel).
+func left_for(side: float) -> float:
+	if hud.hangar == null or not hud.hangar.visible:
+		return side
+	return maxf(side, PracticePanel.column_right(hud) + HudLayout.GAP)
 
 
 ## Show the hangar (making it first if needed) and hide the other panels.
@@ -147,6 +187,8 @@ func open_hangar() -> void:
 	var world := hud.world
 	if world.human == null:
 		return
+	# Step 0: a hangar going from hidden to shown tells the practice panel (a hand open lasts for one opening).
+	var was_shown := hud.hangar != null and hud.hangar.visible
 	# Step 1: first time only: make the hangar, 70 pixels in from the sides.
 	if hud.hangar == null:
 		hud.hangar = HANGAR_SCENE.instantiate()
@@ -155,7 +197,11 @@ func open_hangar() -> void:
 		_hangar_w = UiKit.panel_width(hud.hangar)
 		hud.hangar.setup(world, world.human)
 		hud.hangar.closed.connect(func() -> void: hud.hangar.visible = false)
-	# Step 2: show it alone.
+	# Step 2: show it alone, to the right of the practice panel's column when there is one.
+	if not was_shown:
+		var practice := hud.get_node_or_null("PracticePanel") as PracticePanel
+		if practice != null:
+			practice.beside_opened()
 	hud.hangar.visible = true
 	close_others(hud.hangar)
 

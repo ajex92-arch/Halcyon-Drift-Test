@@ -15,7 +15,9 @@ extends RefCounted
 ##   3. Jungle (MapBuilderJungle): the monster camps, the entrances from
 ##      the lanes into the jungle, winding paths that link each quarter's
 ##      entrances and camps, and a straight road from a gate to each ore
-##      node.
+##      node. A plan that writes out its own rocks (its "generate" list has
+##      "jungle" off) gets the plan step (MapBuilderPlan) in its place: the camps
+##      and the entrances from the plan's lists, no winding paths.
 ##      The edge fields (MapBuilderEdge) come with it: small openings in the
 ##      outer walls of the top and bottom lanes, each with a cluster of open
 ##      pockets behind it.
@@ -27,14 +29,20 @@ extends RefCounted
 ##   5. Fill (MapBuilderFill): rocks scattered over every spot that is not
 ##      a lane, a base, a node, a camp or a jungle path (the centre line of
 ##      the map included).
-##   6. Emit rocks: copy every rock into the finished map, plus its mirror
-##      copy (see below).
+##   6. Emit rocks: copy every rock into the finished map, plus its partner
+##      copy (see below). The rocks the plan writes out itself (a plan whose
+##      "generate" list has the generators off) come after the generated ones.
 ##   7. Route graph (MapBuilderRoute): the road map for AI ships and drones.
+## The plan's "generate" list (MapLayout.GENERATE) says which of the edge fields,
+## the walls and the fill are made from the seed; the standard map has all of
+## them on.
 ##
-## Fair for both sides: everything is made on Aurelian's half of the map
-## (x < CX, the left half) and then mirrored onto Vhorr's half, so the two
-## sides are exactly the same. "Mirrored" means flipped left-to-right
-## across the centre line x = CX, like a reflection (MapLayout.mirror()).
+## Fair for both sides: everything is made on Aurelian's half of the map and
+## then copied onto Vhorr's half by the plan's symmetry, so the two sides are
+## exactly the same. On the standard map the copy is a mirror: flipped
+## left-to-right across the centre line x = CX, like a reflection
+## (MapLayout.mirror()); the other symmetry is a half-turn about the map's
+## centre (MapLayout.partner() gives the copy under either).
 ##
 ## Same seed, same map: the random numbers come from Mulberry, a random
 ## number maker that always gives the same numbers in the same order when
@@ -53,7 +61,8 @@ extends RefCounted
 ## THE PARTS: each big step lives in its own file next to this one:
 ##   map_builder_nodes.gd  (MapBuilderNodes)  step 2, ore nodes
 ##   map_builder_jungle.gd (MapBuilderJungle) step 3, camps, entrances, paths
-##   map_builder_edge.gd   (MapBuilderEdge)   step 3, the edge fields
+##   map_builder_plan.gd   (MapBuilderPlan)   step 3 for a plan with its own rocks
+##   map_builder_edge.gd  (MapBuilderEdge)   step 3, the edge fields
 ##   map_builder_walls.gd  (MapBuilderWalls)  step 4, lane walls and gates
 ##   map_builder_fill.gd   (MapBuilderFill)   step 5, filler rocks
 ##   map_builder_route.gd  (MapBuilderRoute)  step 7, the route graph
@@ -136,12 +145,26 @@ func _run() -> MapInfo:
 	_bases_and_lanes()
 	# Steps 2 to 5: each part is made, used once and then thrown away. They
 	# all add to this builder's shared lists.
+	# The plan's "generate" list says which of the edge, walls and fill steps
+	# make rocks from the seed; the standard map has them all on, so its steps
+	# and every random draw stay as they were.
 	MapBuilderNodes.new(self).run()
-	MapBuilderJungle.new(self).run()
-	MapBuilderEdge.new(self).run()
-	MapBuilderWalls.new(self).run()
-	MapBuilderFill.new(self).run()
-	# Step 6: copy the rocks (and their mirror copies) into the map.
+	# The jungle is made from the seed when the plan says so (the standard map);
+	# otherwise the plan step makes its camps and entrances from the plan's lists.
+	if bool(MapLayout.GENERATE["jungle"]):
+		MapBuilderJungle.new(self).run()
+	else:
+		MapBuilderPlan.new(self).run()
+	if bool(MapLayout.GENERATE["edge"]):
+		MapBuilderEdge.new(self).run()
+	if bool(MapLayout.GENERATE["walls"]):
+		MapBuilderWalls.new(self).run()
+	if bool(MapLayout.GENERATE["fill"]):
+		MapBuilderFill.new(self).run()
+	# The rocks the plan writes out come after the generated ones (none on the
+	# standard map).
+	_add_plan_rocks()
+	# Step 6: copy the rocks (and their partner copies) into the map.
 	_emit_rocks()
 	# Step 7: the road map for AI ships and drones (no random numbers).
 	MapBuilderRoute.new(self).run()
@@ -164,10 +187,20 @@ func _bases_and_lanes() -> void:
 		corridors.append({"id": id, "pts": info.lanes[id], "half": float(l["half"])})
 
 
+## The rocks the plan writes out (MapLayout.PLAN_ROCKS), added to the rock list
+## in file order so that step 6 gives each its partner copy. Their "kind" (the
+## last number of each entry) is not used yet.
+func _add_plan_rocks() -> void:
+	for rk: Array in MapLayout.PLAN_ROCKS:
+		rocks.append({"p": Vector2(float(rk[0]), float(rk[1])), "r": float(rk[2]), "node": false, "mirror": true})
+
+
 ## Step 6: copy every rock into the map's rock lists (rock_pos, rock_r,
 ## rock_node; the same index in each list is the same rock). A rock marked
 ## `mirror` also gets a copy on Vhorr's half, unless it sits right on the
-## centre line (within 1 world unit), where its copy would land on itself.
+## centre line (within 1 world unit), where its copy would land on itself. The
+## rocks the plan writes out without a partner (MapLayout.PLAN_ROCKS_UNPAIRED)
+## come last, once each.
 func _emit_rocks() -> void:
 	for rk: Dictionary in rocks:
 		var p: Vector2 = rk["p"]
@@ -177,8 +210,19 @@ func _emit_rocks() -> void:
 		info.rock_pos.append(p)
 		info.rock_r.append(r)
 		info.rock_node.append(1 if node else 0)
-		# Its mirror copy, right after it.
-		if bool(rk["mirror"]) and absf(p.x - MapLayout.CX) > 1.0:
+		# Its partner copy, right after it. Under the mirror a rock within 1 unit
+		# of the centre line is not copied; under the half-turn a rock within 1
+		# unit of its own partner is not.
+		if MapLayout.SYMMETRY == "half_turn":
+			if bool(rk["mirror"]) and p.distance_to(MapLayout.partner(p)) > 1.0:
+				info.rock_pos.append(MapLayout.partner(p))
+				info.rock_r.append(r)
+				info.rock_node.append(1 if node else 0)
+		elif bool(rk["mirror"]) and absf(p.x - MapLayout.CX) > 1.0:
 			info.rock_pos.append(MapLayout.mirror(p))
 			info.rock_r.append(r)
 			info.rock_node.append(1 if node else 0)
+	for rk: Array in MapLayout.PLAN_ROCKS_UNPAIRED:
+		info.rock_pos.append(Vector2(float(rk[0]), float(rk[1])))
+		info.rock_r.append(float(rk[2]))
+		info.rock_node.append(0)

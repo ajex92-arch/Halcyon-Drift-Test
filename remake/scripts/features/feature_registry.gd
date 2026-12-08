@@ -234,6 +234,10 @@ const FEATURES := [
 	# fleet_cap: the old limit on bought minions; it loads but nothing reads it
 	# now, the fleet limit is RtsHulls.CAP_IN_FORCE (FleetCapFeature).
 	["fleet_cap", preload("res://scripts/features/fleet_cap.gd")],
+	# capital_handling: the test switch for the Destroyer's and the
+	# Battlecruiser's handling (the multiplier itself is in ShipStats.recompute;
+	# this module only records the usage).
+	["capital_handling", preload("res://scripts/features/capital_handling.gd")],
 ]
 
 

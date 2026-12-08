@@ -10,11 +10,13 @@ extends Node
 ##      sound at a time) and builds ("bakes") every sound once from simple
 ##      tones and hiss, using SfxSynth.
 ##   2. The simulation sends Events.cue(name, pos) whenever something makes
-##      a noise. _on_cue() plays the ones the player would hear: on or near
+##      a noise. _on_cue() hands them to _play(), which plays the ones the player would hear: on or near
 ##      the screen, not hidden in the fog of war, and louder near the middle
 ##      of the view (_gain_at). Cues at Vector2.ZERO are interface sounds
 ##      and are always heard (so is the "alarm" HudAlarm sounds for a Bomber's
-##      run aimed at your ship). Unknown cue names are ignored.
+##      run aimed at your ship). Unknown cue names are ignored. The two hit
+##      cues "hit" and "shield_hit" are not played from here: hits arrive by
+##      the hit route (see step 6).
 ##   3. Noisy cue names have a short minimum gap between two plays
 ##      (MIN_GAP), so a 30-ship brawl doesn't turn into noise.
 ##   4. The voices take turns; when all 14 are busy, the sound that started
@@ -24,16 +26,33 @@ extends Node
 ##      (CalloutData.hears). A call ignores position and fog, so it is heard
 ##      wherever the speaker is on the map. Each line is a short placeholder
 ##      tone pattern baked from CalloutData until recorded voices exist.
+##   6. The hit route. While the human flies (the hit crosses' own test), a hit
+##      of your own ship on another unit plays ONE of three new sounds and never
+##      the old one: shot_shield (the shields took it all), shot_hull (the
+##      enemy's hull took damage) or shot_ping (the hit broke a shield zone,
+##      zone over hull over shield), and a unit your shot kills plays shot_ping
+##      too. These three are heard at full volume with no place, distance or fog
+##      fade, like an interface sound. A hit on your ship plays today's "hit" (the
+##      hull was hurt) or "shield_hit" (the shields took it all) at your ship.
+##      Another ship's hit while you fly plays nothing. While the human does not
+##      fly (the command view, docked, a spectator, an all-computer match with a
+##      window), every hit sounds as it always did. hit_route() and kill_route()
+##      decide this from plain values; the simulation's own cues are unchanged.
 ##
 ## WHO USES IT: main.gd makes one only when there is a window (and the HUD
 ## scene exists) and calls setup(world). It listens to Events.cue, which
-## weapons, combat, effects, ships, the mothership and the hangar send, and
-## to Events.callout, which CalloutData.say sends.
+## weapons, combat, effects, ships, the mothership and the hangar send, to
+## Events.hit_landed and Events.unit_killed, which combat sends (the hit
+## route), and to Events.callout, which CalloutData.say sends.
 ##
 ## To add a sound: bake it in _ready() under the cue name the simulation
 ## sends. The pilot's ring sends two warning beeps: "torp_warn" (a torpedo is
 ## coming, TORP_WARN_HZ) and "energy_empty" (the battery cannot pay a gun,
 ## ENERGY_EMPTY_HZ, a lower tone so the two are told apart by ear).
+## The team pings have seven cues of their own (PingSounds: Look here, Attack, Defend, Retreat, Danger, "On my way" and
+## "Can't"), each done within 0.25 s, and a quiet twin of each kind for a merged repeat; PingCues sends them by name
+## ("ping_attack", "ping_attack_soft", ...) and no ping cue has a MIN_GAP entry. They are baked after the callouts, from their own
+## random numbers seeded 1 (never _rng), so the older sounds and their play-time pitch draws stay as they were.
 ##
 ## Note: the hiss sounds and the small random pitch changes use Sfx's own
 ## random numbers (_rng), never the game's shared random sequence. So
@@ -47,11 +66,18 @@ const VOICES := 14
 ## The smallest gap (seconds of real time) between two plays of the same
 ## cue. Cues not listed here have no gap.
 const MIN_GAP := {"fire": 0.06, "pd": 0.08, "flak": 0.08, "shell": 0.1, "torp": 0.12, "hit": 0.05,
-	"shield_hit": 0.05, "boom": 0.08, "bump": 0.2, "alarm": 0.6, "torp_warn": 0.34, "energy_empty": 0.4}
+	"shield_hit": 0.05, "boom": 0.08, "bump": 0.2, "alarm": 0.6, "torp_warn": 0.34, "energy_empty": 0.4,
+	"shot_shield": 0.08, "shot_hull": 0.08, "shot_ping": 0.12}
 ## The pitch (Hz) of the torpedo warning's beep.
 const TORP_WARN_HZ := 1040.0
 ## The pitch (Hz) of the empty-energy beep: an octave under the torpedo warning's, so the two sound different.
 const ENERGY_EMPTY_HZ := 520.0
+## The cue name of the sound for your own shot that the shields took all of (a short glassy tick).
+const SHOT_SHIELD := "shot_shield"
+## The cue name of the sound for your own shot that damaged the enemy's hull (a dull thunk).
+const SHOT_HULL := "shot_hull"
+## The cue name of the sound for your own shot that broke a shield zone, or killed a unit (a rising ping).
+const SHOT_PING := "shot_ping"
 
 ## The running match (for the camera, the fog and the viewing team). Set
 ## by setup().
@@ -71,6 +97,9 @@ var _rng := RandomNumberGenerator.new()
 ## How many times each spoken line was started: line id -> count. Kept so a
 ## check can read what played.
 var callouts_heard := {}
+## How many times each sound cue was started: cue name -> count (raised only when a sound really starts, after the
+## gap and the loudness test). Kept so a check can read what played.
+var cues_heard := {}
 ## When each spoken line last played: line id -> seconds since the game
 ## started (real time, not match time).
 var _last_callout := {}
@@ -124,15 +153,39 @@ func _ready() -> void:
 	# The beep of the pilot's empty-energy warning (ShipRing): one short low tone with no hiss layer, so it draws no random number.
 	_streams["energy_empty"] = SfxSynth.bake(0.1, [SfxSynth.tone(ENERGY_EMPTY_HZ, 0.08, "square", 0.06, 0.0)])
 	# The Battlecruiser's Broadside charge: the explosion's own sound (nothing new is baked, so the
-	# random numbers above stay in order), played lower and longer in _on_cue().
+	# random numbers above stay in order), played lower and longer in _play().
 	_streams["broadside_charge"] = _streams["boom"]
 	# The spoken callout lines: one placeholder stream per line of CalloutData.
 	# They take no random numbers, so every sound above keeps its own.
 	for id: String in CalloutData.ORDER:
 		_streams["callout_" + id] = _bake_callout(CalloutData.LINES[id]["notes"])
-	# Step 3: listen for cues and spoken calls from the simulation.
+	# The team pings' cues (PingSounds): seven sounds and a quiet twin of each kind of ping. They are baked after
+	# everything above and from their own random numbers (seeded 1), never _rng, so no older sound changes and the
+	# pitch draws made at play time do not move. They have no minimum gap (MIN_GAP names no ping cue).
+	var ping_rng := RandomNumberGenerator.new()
+	ping_rng.seed = 1
+	for ping_id: String in PingSounds.IDS:
+		_streams[PingSounds.cue_name(ping_id, false)] = PingSounds.bake(ping_id, false, ping_rng)
+		if ping_id in PingSounds.SOFT_IDS:
+			_streams[PingSounds.cue_name(ping_id, true)] = PingSounds.bake(ping_id, true, ping_rng)
+	# The three sounds for your own shots (starting values, to be tuned): tones only with no hiss layer, so they draw no
+	# random number and every older sound keeps its own bytes. They come after the callouts for the same reason.
+	_streams[SHOT_SHIELD] = SfxSynth.bake(0.06, [SfxSynth.tone(1500.0, 0.04, "sine", 0.05, -300.0)])
+	_streams[SHOT_HULL] = SfxSynth.bake(0.07, [SfxSynth.tone(300.0, 0.05, "square", 0.07, -120.0)])
+	_streams[SHOT_PING] = SfxSynth.bake(0.14, [SfxSynth.tone(880.0, 0.12, "triangle", 0.07, 660.0)])
+	# Step 3: listen for cues, spoken calls, hits and kills from the simulation.
 	Events.cue.connect(_on_cue)
 	Events.callout.connect(_on_callout)
+	Events.hit_landed.connect(_on_hit_landed)
+	Events.unit_killed.connect(_on_unit_killed)
+
+
+## Stop listening to hits and kills when Sfx leaves the tree (the way HitMarkers does).
+func _exit_tree() -> void:
+	if Events.hit_landed.is_connected(_on_hit_landed):
+		Events.hit_landed.disconnect(_on_hit_landed)
+	if Events.unit_killed.is_connected(_on_unit_killed):
+		Events.unit_killed.disconnect(_on_unit_killed)
 
 
 ## Remember the running match `w`. main.gd calls this right after adding
@@ -182,7 +235,78 @@ func _on_callout(line: String, team: int) -> void:
 
 ## A sound cue arrived (Events.cue): play sound `cue` for world position
 ## `pos`, if the player would hear it. Vector2.ZERO = an interface sound.
+## The hit cues "hit" and "shield_hit" are not played here: the simulation still sends them for every hit, but the sound of a hit
+## arrives by the hit route (_on_hit_landed), which decides who hears which one.
 func _on_cue(cue: String, pos: Vector2) -> void:
+	if cue == "hit" or cue == "shield_hit":
+		return
+	_play(cue, pos)
+
+
+## Which sound a hit makes (a pure function of plain values). `flying`: the human flies a living ship; `shooter`: the hit is your
+## own ship's; `target`: the hit landed on your ship; `hull_dmg`: what the hull took (0 when the shields took it all);
+## `zone_broke`: the hit emptied a shield zone. Not flying: today's sounds for every hit ("hit" when the hull took damage, else
+## "shield_hit"). Flying and your shot: SHOT_PING when a zone broke, else SHOT_HULL when the hull took damage, else SHOT_SHIELD.
+## Flying and a hit on you: "hit" or "shield_hit" as today. Flying and neither: "" (silent).
+static func hit_route(flying: bool, shooter: bool, target: bool, hull_dmg: float, zone_broke: bool) -> String:
+	var old := "hit" if hull_dmg > 0.0 else "shield_hit"
+	if not flying:
+		return old
+	if shooter:
+		if zone_broke:
+			return SHOT_PING
+		return SHOT_HULL if hull_dmg > 0.0 else SHOT_SHIELD
+	if target:
+		return old
+	return ""
+
+
+## Which sound a kill makes: SHOT_PING only when the human flies and the killing blow is your own ship's, else "" (silent).
+static func kill_route(flying: bool, shooter: bool) -> String:
+	return SHOT_PING if flying and shooter else ""
+
+
+## Does the human fly a living ship now (the hit crosses' own test)?
+func _flying() -> bool:
+	var me := world.human if world != null else null
+	return not (me == null or me.state != "flying" or me.ship == null or not is_instance_valid(me.ship) or not me.ship.alive)
+
+
+## Is `info` a blow of the human's own ship? (A hit by your drones or other things you launched is not your shot.)
+func _is_my_shot(info: RefCounted) -> bool:
+	var d := info as DamageInfo
+	return d != null and world != null and world.human != null and d.source != null and is_instance_valid(d.source) and d.source == world.human.ship
+
+
+## A hit landed (Events.hit_landed): play the sound the hit route gives, if any. Your own shots play a new sound with no place
+## (heard at full volume, like an interface sound); a hit on your ship plays the old sound at your ship; with no world it routes as
+## not flying (today's sounds).
+func _on_hit_landed(target: Node, info: RefCounted, hull_dmg: float, zone_broke: bool) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	var flying := _flying()
+	var shooter := flying and _is_my_shot(info)
+	var mine := flying and world.human.ship == target
+	var cue := hit_route(flying, shooter, mine, hull_dmg, zone_broke)
+	if cue == "":
+		return
+	if cue in [SHOT_SHIELD, SHOT_HULL, SHOT_PING]:
+		_play(cue, Vector2.ZERO)
+	else:
+		_play(cue, (target as Node2D).global_position if target is Node2D else Vector2.ZERO)
+
+
+## A unit was destroyed (Events.unit_killed): a unit your own shot killed plays SHOT_PING (a killing hit that also broke a zone
+## plays one ping, because the ping's gap holds the second back).
+func _on_unit_killed(_unit: Node, info: RefCounted) -> void:
+	var flying := _flying()
+	var cue := kill_route(flying, flying and _is_my_shot(info))
+	if cue != "":
+		_play(cue, Vector2.ZERO)
+
+
+## Play sound `cue` for world position `pos`, if the player would hear it. Vector2.ZERO = an interface sound.
+func _play(cue: String, pos: Vector2) -> void:
 	# Step 1: unknown names are ignored.
 	if not _streams.has(cue):
 		return
@@ -212,6 +336,7 @@ func _on_cue(cue: String, pos: Vector2) -> void:
 	if cue == "broadside_charge":
 		p.pitch_scale = 0.6
 	p.play()
+	cues_heard[cue] = int(cues_heard.get(cue, 0)) + 1
 
 
 ## How loud (0..1) a sound at world position `pos` should be. Full volume

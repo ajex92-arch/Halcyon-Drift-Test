@@ -132,6 +132,9 @@ const ENERGY_ARC_ALPHA := 0.9
 var world: World
 ## How many drawing commands the last _draw() made: the check reads it.
 var drawn := 0
+## The ring's centre on the screen (the canvas transform read at draw time times the ship's place) in the last _draw(): the check
+## compares it with the transform of the frame, to see that the ring is not a frame behind the camera.
+var last_c := Vector2.ZERO
 ## The arrowheads now: one Dictionary for each, {"bearing" (the direction from the ship to the torpedo, radians), "t" (seconds to
 ## impact, 0 to 3), "d" (world units to the hit circle), "slot" (the shot's number)}, nearest first.
 var marks: Array = []
@@ -321,6 +324,7 @@ func _draw() -> void:
 	var xf := get_viewport().get_canvas_transform()
 	var z := xf.get_scale().x
 	var c := xf * s.global_position
+	last_c = c
 	var r := TurnCues.ring_px(ring_world(s, z), z)
 	if ShipRingParts.shown("shield_arcs"):
 		_draw_shields(s, c, r)

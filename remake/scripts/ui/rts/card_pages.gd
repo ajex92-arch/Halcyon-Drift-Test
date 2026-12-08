@@ -13,7 +13,9 @@ extends RefCounted
 ## cells with its own letters (the keys are read from the key map, never written here). `rows_without_cell()` lists any
 ## key row of a page that has no cell, for the tour's check that every row has a place in every layout. A cell may carry the kind of
 ## the order its click ends in, shared with another cell (Stance and Position were both SET_STANCE; Goal carries DEFEND, the word its
-## default click ends in, and its click routes by what is clicked); a cell whose kind is "" never lights.
+## default click ends in, and its click routes by what is clicked); a cell whose kind is "" never lights. Then and First are the left-only routes of Shift and Ctrl on the right-click: they set the
+## overlay's next order mode. Full assault, Full retreat and Rally are mass orders: they need no selection and a press arms them
+## (a second press sends).
 ##
 ## WHO USES IT: CommandCard (builds its buttons from it), tests/rts_tour.gd.
 
@@ -33,7 +35,10 @@ const CELLS := {
 	"orders/hold": {"name": "Hold", "row": "order_hold", "kind": OrderKinds.HOLD, "tip": "Hold: the selected squadrons stay where they are and fight from there."},
 	"orders/stop": {"name": "Stop", "row": "order_stop", "kind": OrderKinds.STOP, "tip": "Stop: the selected squadrons stop where they are."},
 	"orders/patrol": {"name": "Patrol", "row": "order_patrol", "kind": OrderKinds.PATROL, "tip": "Patrol between two spots."},
-	"orders/retreat": {"name": "Retreat", "row": "order_retreat", "kind": OrderKinds.RETREAT, "tip": "Retreat to the mothership and dock."},
+	"orders/retreat": {"name": "Retreat", "row": "order_retreat", "kind": OrderKinds.RETREAT, "tip": "Retreat: the selected squadrons fly home and dock at the mothership; ships they lost are rebuilt for ore and the squadron launches again with its goal. A right-click on your mothership does the same."},
+	"orders/cancel_retreat": {"name": "Cancel retreat", "row": "", "kind": OrderKinds.RETREAT, "tip": "Cancel retreat: a squadron on its way home with no ship inside turns back to its goal."},
+	"orders/then": {"name": "Then", "row": "", "kind": OrderKinds.MOVE, "tip": "Then: the next order you give is added to the end of the squadron's list of waiting orders (up to six). Shift and a right-click does the same."},
+	"orders/first": {"name": "First", "row": "", "kind": OrderKinds.MOVE, "tip": "First: the next order you give is put first and the one running waits behind it. Ctrl and a right-click does the same."},
 	"orders/defend": {"name": "Defend", "row": "order_defend", "kind": OrderKinds.DEFEND, "tip": "Defend a point or one of your structures."},
 	"orders/goal": {"name": "Goal", "row": "order_goal", "kind": OrderKinds.DEFEND, "tip": "Goal: give the squadrons a job to work towards, then click the target."},
 	"orders/escort": {"name": "Escort", "row": "order_escort", "kind": OrderKinds.ESCORT, "tip": "Escort one of your pilots."},
@@ -45,8 +50,9 @@ const CELLS := {
 	"orders/formation": {"name": "Formation", "row": "order_formation", "kind": OrderKinds.SET_FORMATION, "tip": "Formation: the shape the squadrons fly in."},
 	"orders/push_lane": {"name": "Push lane", "row": "order_push_lane", "kind": OrderKinds.PUSH_LANE, "tip": "Push a lane with the selected squadrons."},
 	"orders/merge": {"name": "Merge", "row": "order_merge", "kind": OrderKinds.MERGE, "tip": "Merge short squadrons into one."},
-	"orders/full_assault": {"name": "Full assault", "row": "order_full_assault", "kind": "", "tip": "Full assault: every squadron attacks."},
-	"orders/full_retreat": {"name": "Full retreat", "row": "order_full_retreat", "kind": "", "tip": "Full retreat: every squadron falls back."},
+	"orders/full_assault": {"name": "Full assault", "row": "order_full_assault", "kind": OrderKinds.PUSH_LANE, "tip": "Full assault: every squadron in the field pushes the lane nearest it. Press twice: the first press shows what will happen."},
+	"orders/full_retreat": {"name": "Full retreat", "row": "order_full_retreat", "kind": OrderKinds.RETREAT, "tip": "Full retreat: every squadron in the field flies home and docks. Press twice: the first press shows what will happen."},
+	"orders/rally_all": {"name": "Rally", "row": "order_rally_all", "kind": OrderKinds.MOVE, "tip": "Rally: every squadron in the field gathers at the rally point. Press twice: the first press shows what will happen."},
 	"build/scout": {"name": "Scout", "row": "build_scout", "kind": "", "tip": ""},
 	"build/fighter": {"name": "Fighter", "row": "build_fighter", "kind": "", "tip": ""},
 	"build/lance": {"name": "Lance", "row": "build_lance", "kind": "", "tip": ""},
@@ -84,7 +90,7 @@ const CELLS := {
 ## Layout B (and C): a 3x3 grid R T Y / F G H / V B N.
 const LAYOUT_B := {
 	"orders": {"cols": 3, "grid": ["attack_move", "patrol", "goal", "hold", "stop", "retreat", "stance", "formation", "merge"],
-		"extra": ["move", "defend", "escort"], "more": ["position", "push_lane", "full_assault", "full_retreat"], "pop": POSITIONS},
+		"extra": ["move", "defend", "escort"], "more": ["position", "push_lane", "full_assault", "full_retreat", "cancel_retreat", "then", "first", "rally_all"], "pop": POSITIONS},
 	"build": {"cols": 3, "grid": ["fighter", "lance", "bomber", "scout", "logistics", "support", "flak", "ion", "capitals"],
 		"extra": ["drone", "size", "repeat"], "more": [], "pop": ["destroyer", "battlecruiser"]},
 	"base": {"cols": 3, "grid": ["research", "drone", "deputy", "turret", "repair", "ward", "waypoint", "hangar", "move"],
@@ -93,7 +99,7 @@ const LAYOUT_B := {
 ## Layout A: the classic 4x3 grid Q W E R / A S D F / Z X C V (X is the pilot's order wheel: a blank place here).
 const LAYOUT_A := {
 	"orders": {"cols": 4, "grid": ["move", "hold", "patrol", "retreat", "attack_move", "stop", "defend", "escort", "stance", "", "push_lane", "merge"],
-		"extra": ["goal", "formation", "position"], "more": ["full_assault", "full_retreat"], "pop": POSITIONS},
+		"extra": ["goal", "formation", "position"], "more": ["full_assault", "full_retreat", "cancel_retreat", "then", "first", "rally_all"], "pop": POSITIONS},
 	"build": {"cols": 4, "grid": ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion", "destroyer", "", "battlecruiser", "drone"],
 		"extra": ["capitals", "size", "repeat"], "more": [], "pop": ["destroyer", "battlecruiser"]},
 	"base": {"cols": 4, "grid": ["turret", "torpedo", "repair", "ward", "move", "rally", "waypoint", "deputy", "deputy_preset", "", "cancel", "production"],

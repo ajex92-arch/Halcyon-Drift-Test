@@ -40,6 +40,12 @@ extends Node
 const EPS := 0.0001
 ## The kill pay of the table, in credits, for each hull: 12% of its price.
 const KILL_PAY := {"scout": 0.0, "fighter": 18.0, "lance": 36.0, "bomber": 42.0, "logistics": 60.0, "support": 66.0, "flak": 132.0, "ion": 150.0, "destroyer": 264.0, "battlecruiser": 456.0}
+## The fun probe's time part (preloaded like tests/fun_probe.gd does).
+const TimePart := preload("res://tests/lib/fun_probe_time.gd")
+## The fun probe's kills part (preloaded like tests/fun_probe.gd does).
+const KillsPart := preload("res://tests/lib/fun_probe_kills.gd")
+## The fun probe's fights part (preloaded like tests/fun_probe.gd does).
+const FightsPart := preload("res://tests/lib/fun_probe_fights.gd")
 
 ## The running match (set by setup()).
 var world: World
@@ -69,6 +75,7 @@ func _physics_process(_dt: float) -> void:
 	_money_cases()
 	_death_cases()
 	_pay_cases()
+	_fun_probe_cases()
 	print("crew_check: %d failures (%d checks)" % [fails, checks])
 	get_tree().quit()
 
@@ -288,3 +295,41 @@ func _pay_cases() -> void:
 	world.combat.kill(m, _blow(crew_killer))
 	world.combat.kill(vs, _blow(crew_killer))
 	_check("pay: a crew's last hit on a minion or a pilot's ship pays nobody", crew_killer.credits == 0.0 and killer.credits == c1 and victim_pilot.deaths == 1)
+
+
+## The fun probe counts a crew as a pilot nowhere: not in a fight's presence, not as a ship death, not as a pilot kill.
+func _fun_probe_cases() -> void:
+	var time_part = TimePart.new()
+	var kills = KillsPart.new(time_part)
+	var fights = FightsPart.new()
+	fights.present[0] = {}
+	var crew_ship := _crew_ship(0, "fighter", _squad(0, "squadron", "fighter"))
+	var pilot := _pilot("Probe Pilot", 0)
+	pilot.hull_id = "fighter"
+	var pilot_ship := world.launch(pilot)
+	pilot_ship.controller = null
+	var enemy := _pilot("Probe Enemy", 1)
+	var victim := _pilot("Probe Victim", 1)
+	victim.hull_id = "fighter"
+	var victim_ship := world.launch(victim)
+	victim_ship.controller = null
+	_check("fun_probe: the pilot is an AI pilot and the crew is not", pilot.is_ai_pilot() and not crew_ship.profile.is_ai_pilot())
+	fights._note_present(0, crew_ship)
+	fights._note_present(0, pilot_ship)
+	_check("fun_probe: late presence holds the pilot and not the crew", fights.present[0].size() == 1 and fights.present[0].has(pilot))
+	var deaths0: int = kills.ship_deaths
+	kills.on_unit_killed(world, crew_ship, _blow(enemy))
+	_check("fun_probe: a crew ship's death is not counted as a ship death", kills.ship_deaths == deaths0)
+	var kills0: int = kills.pilot_kills
+	var by_pilot0 := int(kills.deaths_by.get("pilot", 0))
+	var crew_blow := _blow(crew_ship.profile)
+	kills.on_unit_killed(world, victim_ship, crew_blow)
+	_check("fun_probe: a crew's last hit on a pilot ship is no pilot kill and no death by a pilot", kills.pilot_kills == kills0 and int(kills.deaths_by.get("pilot", 0)) == by_pilot0 and not KillsPart.is_pilot_kill(victim_ship, crew_blow))
+	var kills1: int = kills.pilot_kills
+	var pilot_blow := _blow(pilot)
+	kills.on_unit_killed(world, victim_ship, pilot_blow)
+	_check("fun_probe: control, a pilot's last hit on an enemy pilot ship still counts one pilot kill", kills.pilot_kills == kills1 + 1 and KillsPart.is_pilot_kill(victim_ship, pilot_blow))
+	var minions0: Array = (kills.by_size["minions"] as Array).duplicate()
+	var minion := world.spawner.spawn_minion(1, "fighter", "mid", world.mothership(1).global_position + Vector2(900, 0))
+	kills.on_unit_killed(world, minion, _blow(crew_ship.profile))
+	_check("fun_probe: a crew's last hit on a minion leaves the minion last-hit counts unchanged", kills.by_size["minions"] == minions0)

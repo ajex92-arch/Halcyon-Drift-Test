@@ -213,7 +213,7 @@ func _jungler_pick(brain: PilotAI, ship: Ship) -> void:
 	var best: Derelict = null
 	var bd := INF
 	for b: Derelict in battleships:
-		var mine := (b.global_position.x < MapLayout.CX) == (ship.team == Rules.HALCYON)
+		var mine := MapLayout.home_side(b.global_position) == ship.team
 		var d := b.global_position.distance_to(ship.global_position) + (0.0 if mine else 6000.0)
 		if d < bd:
 			bd = d

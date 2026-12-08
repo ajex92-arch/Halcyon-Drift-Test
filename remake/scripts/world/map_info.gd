@@ -97,7 +97,8 @@ func warm_up() -> void:
 		_build_open()
 
 
-## True inside a lane corridor or a base clearing. It looks
+## True inside a lane corridor or a base clearing (and, on a map with written
+## rocks, not under a rock). It looks
 ## up the grid square `p` falls in, so near an edge the answer is the one
 ## for that square's middle. Points off the map use the nearest edge
 ## square. Builds the grid first if warm_up() hasn't.
@@ -110,7 +111,10 @@ func in_open_lane(p: Vector2) -> bool:
 
 
 ## Work out the open-space grid: for every square, run the exact test on
-## its middle point.
+## its middle point. On a map whose plan writes out its rocks
+## (MapLayout.PLAN_ROCKS is not empty) a square whose middle lies inside a built
+## rock is then not open: a rock drawn across a lane closes it. The standard map
+## has no written rocks, so its grid is exactly the exact test's.
 func _build_open() -> void:
 	# Enough squares to cover the whole map.
 	_open_cols = int(ceil(MapLayout.W / OPEN_CELL))
@@ -121,6 +125,22 @@ func _build_open() -> void:
 		for cx in _open_cols:
 			var c := Vector2((float(cx) + 0.5) * OPEN_CELL, (float(cy) + 0.5) * OPEN_CELL)
 			_open[cx + cy * _open_cols] = 1 if _open_exact(c) else 0
+	if MapLayout.PLAN_ROCKS.is_empty():
+		return
+	# Close the squares under the rocks: each rock looks only at the squares its
+	# bounding box covers.
+	for i in rock_pos.size():
+		var p := rock_pos[i]
+		var r := float(rock_r[i])
+		var x0 := maxi(0, int(ceil((p.x - r) / OPEN_CELL - 0.5)))
+		var x1 := mini(_open_cols - 1, int(floor((p.x + r) / OPEN_CELL - 0.5)))
+		var y0 := maxi(0, int(ceil((p.y - r) / OPEN_CELL - 0.5)))
+		var y1 := mini(_open_rows - 1, int(floor((p.y + r) / OPEN_CELL - 0.5)))
+		for cy in range(y0, y1 + 1):
+			for cx in range(x0, x1 + 1):
+				var c := Vector2((float(cx) + 0.5) * OPEN_CELL, (float(cy) + 0.5) * OPEN_CELL)
+				if c.distance_squared_to(p) <= r * r:
+					_open[cx + cy * _open_cols] = 0
 
 
 ## The exact (slower) open-space test: is `p` closer to a lane's centre line

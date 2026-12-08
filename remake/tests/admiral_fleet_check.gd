@@ -81,6 +81,7 @@ func _physics_process(_dt: float) -> void:
 	_near_cases()
 	_unpark_cases()
 	_unpark_path_cases()
+	_merge_cases()
 	_dword_cases()
 	_goal_replay_cases()
 	_reset(0.0, 0.0)
@@ -1422,6 +1423,272 @@ func _up_t10() -> void:
 	_up_end(sc)
 
 
+# --- the merge step through the whole layer -----------------------------------------------------------------------------------
+
+## The merge step's cases (admiral-builds-1208), driven through fleet.think so that a deleted call or filter in _play turns one red:
+## M1 the merge itself, M2 another hull, M3 too far apart, M4 the sight test (view on: seen, then hidden), M5 the switch off, M6 a
+## squadron the reactions called home, M7 the base alarm, M8 three short squadrons, M9a the helper group, M9b an unpark job and the
+## pair left out of the attack and unpark orders, M9c the help hook given the list without the merged pair, M10 the profile a
+## Deputy's Admiral gets. The team view's switch is put back at the end and every scene's ships die.
+func _merge_cases() -> void:
+	var tv_saved := _ai().lanes.view.prof.raw("team_view")
+	_mg_m1()
+	_mg_m2_m3()
+	_mg_m4()
+	_mg_m5_m7()
+	_mg_m8()
+	_mg_m9a_b()
+	_mg_m9c()
+	_mg_m10()
+	_ai().lanes.view.prof.set_value("team_view", tv_saved)
+	_ai().lanes.view.reset()
+	_reset(0.0, 0.0)
+
+
+## A fresh merge scene: team 0 reset (world time 500 s), the team view on and emptied, a bought squadron "a" of two Fighters and "b" of
+## two ships of `hull_b`, `gap` units apart at P, and a fleet made afresh on the Admiral's view with `prof` (null: fleet_play and
+## fleet_merge on, no order delay, so an order is carried out inside the think that sends it). The Dictionary holds "ok", "label", "a",
+## "b", "react", "fleet", "prof" and "recs" (every squadron the scene made, for _mg_end); no think has run.
+func _mg_scene(label: String, hull_b: String, gap: float, prof: AdmiralProfile = null) -> Dictionary:
+	var ai := _ai()
+	var sc := {"ok": false, "label": label, "recs": []}
+	_reset(9000.0, 500.0)
+	ai.lanes.view.prof.set_value("team_view", 1)
+	ai.lanes.view.reset()
+	var p: AdmiralProfile = prof if prof != null else _prof(["fleet_merge"])
+	var a := _squad("fighter", 2)
+	var b := _squad(hull_b, 2)
+	if a != null:
+		(sc["recs"] as Array).append(a)
+	if b != null:
+		(sc["recs"] as Array).append(b)
+	if a == null or b == null:
+		_check("merge: set-up the two squadrons were made", false, label)
+		return sc
+	_place(a, P)
+	_place(b, P + Vector2(gap, 0.0))
+	var react := AdmiralReactions.new(world, 0, ai.lanes, ai.field, _prof())
+	sc["a"] = a
+	sc["b"] = b
+	sc["react"] = react
+	sc["prof"] = p
+	sc["fleet"] = AdmiralFleet.new(world, 0, ai.lanes, react, p)
+	sc["ok"] = true
+	return sc
+
+
+## One more squadron of `count` Fighters for scene `sc`, at `at` (null, with a failed set-up check, when the fleet has no room).
+func _mg_extra(sc: Dictionary, count: int, at: Vector2) -> Squad:
+	var rec := _squad("fighter", count)
+	if rec == null:
+		_check("merge: set-up the extra squadron was made", false, str(sc["label"]))
+		return null
+	(sc["recs"] as Array).append(rec)
+	_place(rec, at)
+	return rec
+
+
+## One think of the scene's fleet at world time `at`: the view is brought up to date, then the fleet thinks.
+func _mg_think(sc: Dictionary, at: float) -> void:
+	var fleet: AdmiralFleet = sc["fleet"]
+	world.time = at
+	fleet.view.refresh()
+	fleet.think(_ts())
+
+
+## How many Merge orders the scene's outbox has sent (carried out or refused).
+func _mg_sent(sc: Dictionary) -> int:
+	var st: Dictionary = (sc["fleet"] as AdmiralFleet).outbox.stats()
+	return int(st.get("merge_ok", 0)) + int(st.get("merge_fail", 0))
+
+
+## The scene fleet's merge_orders counter (0 for none).
+func _mg_count(sc: Dictionary) -> int:
+	return int((sc["fleet"] as AdmiralFleet).counters.get("merge_orders", 0))
+
+
+## True when the scene's fleet sent no Merge order and counted none.
+func _mg_none(sc: Dictionary) -> bool:
+	return _mg_sent(sc) == 0 and not (sc["fleet"] as AdmiralFleet).counters.has("merge_orders")
+
+
+## The kind of `rec`'s standing order ("" for none).
+func _mg_kind(rec: Squad) -> String:
+	return str(rec.order.get("kind", ""))
+
+
+## End a scene: the ships of every squadron it made die, so the next scene starts with a clean world.
+func _mg_end(sc: Dictionary) -> void:
+	var recs: Array = sc["recs"]
+	for rec: Squad in recs:
+		for uid: int in rec.member_uids:
+			var s: Variant = world.by_uid.get(uid)
+			if s != null and is_instance_valid(s):
+				(s as Unit).alive = false
+
+
+## M1: two short Fighter squadrons 500 units apart, no enemy, switch on: one think sends one MERGE (counted once), and the host (the
+## lower id on a tie) ends with 3 ships and the donor with 1.
+func _mg_m1() -> void:
+	var sc := _mg_scene("M1", "fighter", 500.0)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		_check("merge: M1 two short Fighter squadrons 500 units apart: one think sends exactly one MERGE", _mg_sent(sc) == 1 and int((sc["fleet"] as AdmiralFleet).outbox.stats().get("merge_ok", 0)) == 1, str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+		_check("merge: M1 ... and the counter merge_orders is 1", _mg_count(sc) == 1, str((sc["fleet"] as AdmiralFleet).counters))
+		_check("merge: M1 ... the host (the lower id) has 3 ships and the donor 1", a.member_uids.size() == 3 and b.member_uids.size() == 1, "%d %d" % [a.member_uids.size(), b.member_uids.size()])
+	_mg_end(sc)
+
+
+## M2: a Fighter and a Lance squadron, both short, in the same place: no MERGE. M3: two short Fighter squadrons 5,000 units apart (more
+## than fleet_group_join): no MERGE.
+func _mg_m2_m3() -> void:
+	var sc := _mg_scene("M2", "lance", 100.0)
+	if bool(sc["ok"]):
+		_mg_think(sc, 500.0)
+		_check("merge: M2 a Fighter and a Lance squadron, both short, in the same place: no MERGE", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+	sc = _mg_scene("M3", "fighter", 5000.0)
+	if bool(sc["ok"]):
+		_mg_think(sc, 500.0)
+		_check("merge: M3 two short Fighter squadrons 5,000 units apart: no MERGE", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+
+
+## M4 (the sight test, view on): an enemy ship 1,000 units from the pair that the team SEES: no MERGE; the same ship HIDDEN (its sight
+## bit cleared, a think past the resend gap): one MERGE, so the case has teeth. The ship's sight bit is put back and it dies at the end.
+func _mg_m4() -> void:
+	var made := world.teams[1].production.spawn_now("fighter", 1)
+	var esq: Squad = world.squads.get(int(made.get("squad", -1))) as Squad
+	var foe: Ship = null
+	if esq != null and not esq.member_uids.is_empty():
+		foe = world.by_uid.get(int(esq.member_uids[0])) as Ship
+	var sc := _mg_scene("M4", "fighter", 500.0)
+	if foe == null:
+		_check("merge: set-up M4 the enemy ship was made", false)
+	elif bool(sc["ok"]):
+		var fleet: AdmiralFleet = sc["fleet"]
+		var mask := foe.visible_mask
+		foe.global_position = fleet._centre_of(fleet._ships_of(sc["a"] as Squad)) + Vector2(1000.0, 0.0)
+		foe.visible_mask |= 1
+		_mg_think(sc, 500.0)
+		_check("merge: M4 an enemy ship the team sees 1,000 units from the pair (view on): no MERGE, the attack posture plays on", fleet.view.enabled() and _mg_none(sc) and fleet.posture.state == AdmiralPosture.ATTACK, str(fleet.outbox.stats()))
+		foe.visible_mask &= ~1
+		_mg_think(sc, 500.0 + (sc["prof"] as AdmiralProfile).f("react_resend_gap_s") + 5.0)
+		_check("merge: M4 the same ship hidden (the view refreshed): one MERGE", _mg_sent(sc) == 1 and _mg_count(sc) == 1, str(fleet.outbox.stats()))
+		foe.visible_mask = mask
+	if foe != null:
+		foe.alive = false
+	_mg_end(sc)
+
+
+## M5: as M1 with fleet_merge 0: no MERGE, no counter. M6: as M1 with the donor's id in react._called (not free): no MERGE. M7: as M1
+## with the base alarm on: no MERGE (the alarm think plays nothing).
+func _mg_m5_m7() -> void:
+	var sc := _mg_scene("M5", "fighter", 500.0, _prof())
+	if bool(sc["ok"]):
+		_mg_think(sc, 500.0)
+		_check("merge: M5 as M1 with fleet_merge 0: no MERGE and no counter", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+	sc = _mg_scene("M6", "fighter", 500.0)
+	if bool(sc["ok"]):
+		var react: AdmiralReactions = sc["react"]
+		react._called[(sc["b"] as Squad).id] = true
+		_mg_think(sc, 500.0)
+		_check("merge: M6 as M1 with the donor called home by the reactions: no MERGE", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+	sc = _mg_scene("M7", "fighter", 500.0)
+	if bool(sc["ok"]):
+		_alarm(P, true)
+		_mg_think(sc, 500.0)
+		_check("merge: M7 as M1 with the base alarm on (the alarm think ran): no MERGE", _mg_none(sc) and int((sc["fleet"] as AdmiralFleet).counters.get("alarm_thinks", 0)) == 1, str((sc["fleet"] as AdmiralFleet).counters))
+		_alarm(P, false)
+	_mg_end(sc)
+
+
+## M8: three short Fighter squadrons in one group: exactly one MERGE in the first think (the third squadron is left as it was).
+func _mg_m8() -> void:
+	var sc := _mg_scene("M8", "fighter", 500.0)
+	if bool(sc["ok"]):
+		var c := _mg_extra(sc, 2, P + Vector2(1000.0, 0.0))
+		_mg_think(sc, 500.0)
+		_check("merge: M8 three short Fighter squadrons in one group: exactly one MERGE in the first think", c != null and _mg_sent(sc) == 1 and _mg_count(sc) == 1 and c.member_uids.size() == 2, str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+
+
+## M9a: as M1 with a helper group left by the last think (fleet._help with the keys _help_think reads, "ids" holding both squadrons):
+## no MERGE. M9b: as M1 with the donor on an unpark job: no MERGE; and in M1's own think (the unpark row on) the merged pair gets no Move
+## and no Attack from the attack or unpark steps.
+func _mg_m9a_b() -> void:
+	var sc := _mg_scene("M9a", "fighter", 500.0)
+	if bool(sc["ok"]):
+		(sc["fleet"] as AdmiralFleet)._help = {"lane": "bot", "ids": [(sc["a"] as Squad).id, (sc["b"] as Squad).id], "point": P}
+		_mg_think(sc, 500.0)
+		_check("merge: M9a as M1 with both squadrons in the helper group of the last think: no MERGE", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+	var up := _prof(["fleet_merge"])
+	up.set_value("fleet_unpark_s", 30000)
+	sc = _mg_scene("M9b job", "fighter", 500.0, up)
+	if bool(sc["ok"]):
+		var b: Squad = sc["b"]
+		b.order = {"kind": OrderKinds.ATTACK, "target_kind": "unit", "target": 0, "settings": {}}
+		_mg_think(sc, 500.0)
+		_check("merge: M9b as M1 with the donor on an unpark job: no MERGE", (sc["fleet"] as AdmiralFleet)._on_unpark_job(b) and _mg_none(sc), str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+	var up2 := _prof(["fleet_merge"])
+	up2.set_value("fleet_unpark_s", 30000)
+	sc = _mg_scene("M9b pair", "fighter", 500.0, up2)
+	if bool(sc["ok"]):
+		var pa: Squad = sc["a"]
+		var pb: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		_check("merge: M9b ... in a think that sends a MERGE the pair gets no Move and no Attack", _mg_sent(sc) == 1 and _mg_kind(pa) == "" and _mg_kind(pb) == "", "%s %s" % [str(pa.order), str(pb.order)])
+	_mg_end(sc)
+
+
+## M9c (shape item 6b): the help hook is handed the free list without the merged pair, as _play hands it. Merged pair and a full third
+## squadron in one group: after M1's think the helper group the hook forms from a given need holds the third squadron only (the groups
+## the think left do not hold the merged pair either). That _play hands the hook `left` and not `free` is read in the diff.
+func _mg_m9c() -> void:
+	var sc := _mg_scene("M9c", "fighter", 500.0)
+	if bool(sc["ok"]):
+		var fleet: AdmiralFleet = sc["fleet"]
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		var c := _mg_extra(sc, 3, P + Vector2(1000.0, 0.0))
+		_mg_think(sc, 500.0)
+		var merged: Array = [b.id, a.id]
+		var left: Array[Squad] = []
+		for rec: Squad in fleet.free_squads():
+			if not merged.has(rec.id):
+				left.append(rec)
+		var lane_pt := _ai().lanes.lane_point("bot", 0.4)
+		var given := {"bot": {"need": 4.0, "centre": lane_pt, "human": false}}
+		fleet.outbox.begin_think()
+		var helping := fleet._help_think(left, world.time, given)
+		fleet.outbox.end_think()
+		var ids: Array = fleet._help.get("ids", [])
+		_check("merge: M9c the helper group formed from the list without the merged pair holds neither of them", c != null and _mg_sent(sc) == 1 and helping.has(c.id) and ids.has(c.id) and not ids.has(a.id) and not ids.has(b.id) and not helping.has(a.id) and not helping.has(b.id), str([helping, ids, merged]))
+	_mg_end(sc)
+
+
+## M10 (the user's "No, leave mine alone"): a profile made the way the Deputy's Admiral is (AdmiralProfile.make of a preset, no match
+## switch) has fleet_merge off, and M1's scene with that profile sends no MERGE.
+func _mg_m10() -> void:
+	var dp := AdmiralProfile.make("balanced", 0)
+	_check("merge: M10 the profile a Deputy's Admiral is made with (make of a preset) has fleet_merge off", dp != null and not dp.on("fleet_merge"))
+	if dp == null:
+		return
+	dp.set_value("fleet_play", 1)
+	dp.set_value("fleet_order_delay_ticks", 0)
+	var sc := _mg_scene("M10", "fighter", 500.0, dp)
+	if bool(sc["ok"]):
+		_mg_think(sc, 500.0)
+		_check("merge: M10 ... and M1's scene with that profile (the fleet layer on) sends no MERGE", _mg_none(sc) and (sc["fleet"] as AdmiralFleet).thinks == 1, str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+
+
 # --- the d word of the match log -------------------------------------------------------------------------------------------
 
 ## The log's d word (RT8 build 8c, Order.to_line / from_line / result_of): a computer order of the Admiral's seat decided before its
@@ -1506,15 +1773,29 @@ func _goal_replay_cases() -> void:
 	_check("goalreplay: at the logged tick replay_ai sets the goal lane the log has", fleet.influence.goal == lane, fleet.influence.goal)
 	_check("goalreplay: ... and the \"lane\" rally then reads it (the front point of that lane)", _prod().rally_point("lane", 0, 0) == ai.lanes.front_point(lane), str(_prod().rally_point("lane", 0, 0)))
 	# A goal line of a team with no fleet layer is skipped, not an error.
-	var other := 1 if world.admiral_ai.size() > 1 and world.admiral_ai[1] != null and (world.admiral_ai[1] as AdmiralAI).fleet == null else -1
-	player._file({"field": true, "apply_tick": base + 5, "team": other if other >= 0 else 0, "op": "goal", "a": "top", "b": ""})
+	# Since T-144 team 1 has a fleet layer, so the case takes it away on purpose and puts it back right after the case. The line's goal is a
+	# lane other than team 0's goal, so a line that reached team 0's fleet would show.
+	var ai1: AdmiralAI = null
+	if world.admiral_ai.size() > 1 and world.admiral_ai[1] != null:
+		ai1 = world.admiral_ai[1] as AdmiralAI
+	var fleet1: AdmiralFleet = null
+	if ai1 != null:
+		fleet1 = ai1.fleet
+		ai1.fleet = null
+	var other := 1 if ai1 != null and ai1.fleet == null else -1
+	var line_goal := "bot" if lane == "top" else "top"
+	player._file({"field": true, "apply_tick": base + 5, "team": other if other >= 0 else 0, "op": "goal", "a": line_goal, "b": ""})
 	var keep := fleet.influence.goal
 	world.tick_count = base + 5
 	if other >= 0:
 		q.replay_ai(0)
 		_check("goalreplay: a goal line of a team with no fleet layer changes nothing here", fleet.influence.goal == keep)
 	else:
+		_check("goalreplay: the no-fleet case ran (a team without a fleet layer was found)", other >= 0)
 		player.due(base + 5)
+	# Team 1's fleet layer goes back.
+	if ai1 != null:
+		ai1.fleet = fleet1
 	# A decided record: filed under its decision tick, queued (not applied) by replay_ai, once.
 	var pt := Order.point(Vector2(1000.0, 2000.0))
 	var late := Order.make(OrderKinds.MOVE, 0, Rules.ADMIRAL_SEAT, false, {}, [4], "point", pt)

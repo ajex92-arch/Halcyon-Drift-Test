@@ -11,7 +11,9 @@ extends RefCounted
 ## a refusal text and runs when the order is submitted and again when it is carried out. handle()
 ## runs at the start of the next tick: it drops a repeat of the wing's last order (the same kind and
 ## target within 30 ticks), then writes the order, the formation or the stances into every record of
-## the wing. The wing's brains read the records. A gesture function never changes the game: it only
+## the wing. The wing's brains read the records. A bought squadron's order carries a mode (replace, append or front): append
+## lines it up behind the standing order in the record's order list, front makes it stand now, and a mass order (setting mass)
+## skips the squadrons that cannot take it. A gesture function never changes the game: it only
 ## returns the order record (Order.make) the pilot's screen submits, or the text of why it can't.
 ## The words on the screen ("Cover me", "Wing: attacking Vhorr-2") come from the label functions
 ## here, so no screen keeps a second copy.
@@ -37,6 +39,8 @@ const TEXT_MERGE_HULL := "That order is not valid: only the same ship type can m
 const TEXT_MERGE_FULL := "That order is not valid: that squadron is full"
 ## A merge names the donor itself as the host.
 const TEXT_MERGE_SELF := "That order is not valid: a squadron cannot merge into itself"
+## A merge names a host or a donor that has ships inside the mothership (its code is "time": OrderKinds holds the same words).
+const TEXT_MERGE_DOCKED := "Not while docked"
 
 ## An enemy this close (world units) to the reticle can be picked.
 const PICK_ENEMY_RADIUS := 300.0
@@ -49,11 +53,11 @@ const ROLE_LABELS := {"follow": "Form on me", "defend": "Cover me"}
 
 # --- registering ------------------------------------------------------------------------------
 
-## Hand the checker and the handler of the seven squad kinds, and of STOP, DEFEND, PUSH_LANE and MERGE (a bought squadron's orders), to world
-## `w`'s order queue.
+## Hand the checker and the handler of the seven squad kinds, and of STOP, DEFEND, PUSH_LANE, MERGE and RETREAT (a bought squadron's
+## orders), to world `w`'s order queue.
 static func register(w: World) -> void:
 	var kinds: Array = OrderKinds.SQUADRON_KINDS.duplicate()
-	kinds.append_array([OrderKinds.STOP, OrderKinds.DEFEND, OrderKinds.PUSH_LANE, OrderKinds.MERGE])
+	kinds.append_array([OrderKinds.STOP, OrderKinds.DEFEND, OrderKinds.PUSH_LANE, OrderKinds.MERGE, OrderKinds.RETREAT])
 	for kind: String in kinds:
 		w.orders.checkers[kind] = func(o: Dictionary) -> String: return check(w, o)
 		w.orders.handlers[kind] = func(o: Dictionary) -> String: return handle(w, o)
@@ -95,7 +99,10 @@ static func check(w: World, o: Dictionary) -> String:
 	# A bought squadron (the Admiral's) takes Move, Hold, Stop and Attack only (OrderKinds.BOUGHT_KINDS).
 	if is_bought(first):
 		return check_bought(w, o)
-	if kind == OrderKinds.STOP:
+	# The list modes are for bought squadrons; a pilot's wing keeps the one standing order.
+	if str(o.get("mode", "replace")) != "replace":
+		return OrderKinds.TEXT_UNBUILT
+	if kind == OrderKinds.STOP or kind == OrderKinds.RETREAT:
 		return OrderKinds.TEXT_UNBUILT
 	# Otherwise only a pilot's wing has a brain; the other squadron orders come with a later stage.
 	var lead := wing_of(w, o)
@@ -132,25 +139,53 @@ static func check(w: World, o: Dictionary) -> String:
 ## a unit of another team that the order's team sees now (the enemy mothership too; there is no leash, a bought
 ## squadron flies as far as the target is). Defend takes a point, a unit of the order's own team or a lane; Escort
 ## any friendly ship (a big one too) that is not in the squadron itself; Push lane a lane id. The stance and formation
-## orders take no target. Merge takes the host squadron (see _check_merge). Returns "" or the refusal text.
+## orders take no target. Merge takes the host squadron (see _check_merge); Retreat takes none (see _check_retreat). A squadron
+## with ships aboard the mothership is not gone; with some ships aboard and some still out it takes only a stance or a
+## formation ("Already docked" for the rest). The mode of the order (OrderKinds.MODES) adds the list rules: a Stop or a Merge
+## in a list mode is "Not in an order list"; a Stop with the setting entry names 0 or a place of the squadron's list; a Move,
+## Attack, Hold or Retreat appended or put first obeys _check_list_mode. An order with the setting mass (a mass order) skips
+## a squadron that cannot take it (see mass_skips) instead of refusing the whole order, and is refused "No squadron can take
+## that" only when none is left. Returns "" or the refusal text.
 static func check_bought(w: World, o: Dictionary) -> String:
 	var kind := str(o.get("kind", ""))
 	if not OrderKinds.BOUGHT_KINDS.has(kind):
 		return OrderKinds.TEXT_UNBUILT
 	var team := int(o.get("team", -1))
+	var mode := str(o.get("mode", "replace"))
+	var settings: Dictionary = o.get("settings", {})
+	if mode != "replace" and (kind == OrderKinds.STOP or kind == OrderKinds.MERGE):
+		return OrderKinds.TEXT_NOT_LISTED
+	var mass := int(settings.get("mass", 0)) == 1
+	var joined := 0
 	for sid in o.get("subjects", []):
 		var rec: Squad = w.squads.get(int(sid))
-		if rec == null or rec.member_uids.is_empty():
+		if mass and mass_skips(rec, kind):
+			continue
+		joined += 1
+		if rec == null or rec.member_uids.size() + rec.aboard == 0:
 			return OrderKinds.TEXT_GONE_SQUAD
 		if not is_bought(rec):
 			return OrderKinds.TEXT_VALUE
 		if rec.team != team:
 			return OrderKinds.TEXT_SEAT
+		# Half inside: some ships aboard and some still flying home. The retreat is past the point where a plain order can
+		# cancel it, so only a stance or a formation is taken (the docked record needs its Retreat to finish the dock).
+		if rec.aboard > 0 and not rec.member_uids.is_empty() and kind != OrderKinds.SET_STANCE and kind != OrderKinds.SET_FORMATION:
+			return OrderKinds.TEXT_DOCKED
+	if mass and joined == 0:
+		return OrderKinds.TEXT_NONE_JOIN
 	var target_kind := str(o.get("target_kind", "none"))
 	match kind:
 		OrderKinds.STOP, OrderKinds.SET_STANCE, OrderKinds.SET_FORMATION:
 			if target_kind != "none":
 				return OrderKinds.TEXT_VALUE
+			# Stop with an entry: 0 (the running order) or a place of the list of every squadron named.
+			if kind == OrderKinds.STOP and settings.has("entry"):
+				for sid in o.get("subjects", []):
+					var listed: Squad = w.squads.get(int(sid))
+					var entry := int(settings["entry"])
+					if entry != 0 and entry > listed.order_list.size():
+						return OrderKinds.TEXT_VALUE
 		OrderKinds.ATTACK:
 			if target_kind != "unit":
 				return OrderKinds.TEXT_VALUE
@@ -187,10 +222,66 @@ static func check_bought(w: World, o: Dictionary) -> String:
 				return OrderKinds.TEXT_VALUE
 		OrderKinds.MERGE:
 			return _check_merge(w, o, team)
+		OrderKinds.RETREAT:
+			var why := _check_retreat(w, o, team)
+			if why != "":
+				return why
+			if mode != "replace" and int(settings.get("cancel", 0)) == 1:
+				return OrderKinds.TEXT_NOT_LISTED
 		_:
 			if target_kind != "point":
 				return OrderKinds.TEXT_VALUE
+	if mode != "replace" and OrderKinds.LIST_KINDS.has(kind):
+		return _check_list_mode(w, o, mode)
 	return ""
+
+
+## The list rules for a Move, Attack, Hold or Retreat sent in mode "append" or "front", for every squadron named: with no standing
+## order, or a Stop standing, and an empty list an append just stands (see _stands_open); otherwise an append is refused "Nothing runs after that order" when the last
+## order of the squadron (the last waiting one, else the standing one) is of an ending kind (OrderKinds.ENDING_KINDS) and "The
+## order list is full" at OrderKinds.ORDER_LIST_CAP waiting orders; a put-first is refused "The order list is full" when the old
+## standing order is a Move or an Attack and the list is full (an old Hold, Retreat or Stop is dropped, so nothing grows).
+## Returns "" or the refusal text.
+static func _check_list_mode(w: World, o: Dictionary, mode: String) -> String:
+	for sid in o.get("subjects", []):
+		var rec: Squad = w.squads.get(int(sid))
+		if mode == "append":
+			if _stands_open(rec) and rec.order_list.is_empty():
+				continue
+			if OrderKinds.ENDING_KINDS.has(_tail_kind(rec)):
+				return OrderKinds.TEXT_AFTER_END
+			if rec.order_list.size() >= OrderKinds.ORDER_LIST_CAP:
+				return OrderKinds.TEXT_LIST_FULL
+		elif mode == "front":
+			var old := str(rec.order.get("kind", ""))
+			if (old == OrderKinds.MOVE or old == OrderKinds.ATTACK) and rec.order_list.size() >= OrderKinds.ORDER_LIST_CAP:
+				return OrderKinds.TEXT_LIST_FULL
+	return ""
+
+
+## Does squadron `rec` have no standing order that an appended order has to wait behind: nothing stands, or a Stop stands (a Stop never
+## ends by itself, so an order behind it would never start)? The appended order then becomes the standing order.
+static func _stands_open(rec: Squad) -> bool:
+	return rec.order.is_empty() or str(rec.order.get("kind", "")) == OrderKinds.STOP
+
+
+## The kind of the last order of `rec`: the last waiting order, else the standing one ("" for none).
+static func _tail_kind(rec: Squad) -> String:
+	if not rec.order_list.is_empty():
+		return str((rec.order_list[rec.order_list.size() - 1] as Dictionary).get("kind", ""))
+	return str(rec.order.get("kind", ""))
+
+
+## Is squadron `rec` left out of a mass order of `kind` (setting mass 1)? A record that is gone, is not a bought squadron, has
+## any ship inside the mothership (docked, or half inside) or, for a mass Retreat, already stands under Retreat takes no part:
+## the order goes on for the others, and refuses only when none is left. The check and the carrying out both ask this, so a
+## squadron that docked between the press and the apply is skipped.
+static func mass_skips(rec: Squad, kind: String) -> bool:
+	if rec == null or rec.member_uids.size() + rec.aboard == 0 or not is_bought(rec):
+		return true
+	if rec.aboard > 0:
+		return true
+	return kind == OrderKinds.RETREAT and str(rec.order.get("kind", "")) == OrderKinds.RETREAT
 
 
 ## The merge rules: the host (the order's target) is a bought squadron of the order's team with a ship alive, no donor is
@@ -200,16 +291,20 @@ static func _check_merge(w: World, o: Dictionary, team: int) -> String:
 	if str(o.get("target_kind", "")) != "squadron":
 		return OrderKinds.TEXT_VALUE
 	var host: Squad = w.squads.get(int(o.get("target", 0)))
-	if host == null or host.member_uids.is_empty():
+	if host == null or host.member_uids.size() + host.aboard == 0:
 		return OrderKinds.TEXT_GONE_SQUAD
 	if not is_bought(host):
 		return OrderKinds.TEXT_VALUE
 	if host.team != team:
 		return OrderKinds.TEXT_SEAT
+	if host.aboard > 0:
+		return TEXT_MERGE_DOCKED
 	for sid in o.get("subjects", []):
 		var donor: Squad = w.squads.get(int(sid))
 		if donor.id == host.id:
 			return TEXT_MERGE_SELF
+		if donor.aboard > 0:
+			return TEXT_MERGE_DOCKED
 		if donor.hull_id != host.hull_id:
 			return TEXT_MERGE_HULL
 	if host.member_uids.size() >= host.max_members:
@@ -217,10 +312,35 @@ static func _check_merge(w: World, o: Dictionary, team: int) -> String:
 	return ""
 
 
+## The Retreat rules: the target is none; the team has a mothership to dock at (not asked for the cancel setting); no
+## record named has a ship aboard (the retreat is under way or done: only a plain order after the dock, and never a second
+## Retreat or a cancel); the cancel setting needs a record whose standing order is a Retreat. Returns "" or the refusal text.
+static func _check_retreat(w: World, o: Dictionary, team: int) -> String:
+	if str(o.get("target_kind", "none")) != "none":
+		return OrderKinds.TEXT_VALUE
+	var cancel := int((o.get("settings", {}) as Dictionary).get("cancel", 0)) == 1
+	var mass := int((o.get("settings", {}) as Dictionary).get("mass", 0)) == 1
+	if not cancel and w.mothership(team) == null:
+		return OrderKinds.TEXT_NO_HOME
+	for sid in o.get("subjects", []):
+		var rec: Squad = w.squads.get(int(sid))
+		if mass and mass_skips(rec, OrderKinds.RETREAT):
+			continue
+		if rec.aboard > 0:
+			return OrderKinds.TEXT_DOCKED
+		if cancel and str(rec.order.get("kind", "")) != OrderKinds.RETREAT:
+			return OrderKinds.TEXT_NOT_RETREATING
+	return ""
+
+
 ## Carry out an order for every bought squadron it names. Move, Hold and Attack write the squadron's standing order (the goal
 ## is kept: a Hold pauses it, a Move or an Attack that ends gives the squadron back to it). Stop clears the goal and stands
 ## still. Defend, Escort and Push lane write a new goal and clear the standing order and the old goal's notes. The stance
-## and formation orders write only the settings they carry. Merge moves ships from the donors to the host (see _merge). The
+## and formation orders write only the settings they carry. Retreat writes the standing order (clearing the list and the route
+## notes; the goal is kept) or, with the setting cancel, clears it and the waiting orders start on the next think (see remake\scripts\rts\squadron_think.gd). The mode of the order decides how a Move,
+## Attack, Hold or Retreat is written (_place_order): replace empties the list, append adds to its end, front stands now and sends
+## the old Move or Attack to the list's front; a goal sent in a list mode only sets the goal; a Stop with the setting entry removes
+## one order of the list (_remove_entry). A mass order skips the squadrons mass_skips names. Merge moves ships from the donors to the host (see _merge). The
 ## move stance is no longer overwritten by an order (it used to be set to hold by a Hold and to manoeuvre by every other order);
 ## the brain treats a Hold order as the hold leash by the order itself. A repeat is not looked for.
 static func _handle_bought(w: World, o: Dictionary) -> String:
@@ -229,10 +349,15 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 		return _merge(w, o)
 	var apply_tick := int(o["apply_tick"])
 	var settings: Dictionary = o["settings"]
+	var mode := str(o.get("mode", "replace"))
+	var mass := int(settings.get("mass", 0)) == 1
 	for sid in o["subjects"]:
 		var rec: Squad = w.squads.get(int(sid))
+		if mass and mass_skips(rec, kind):
+			continue
 		if rec == null:
 			return OrderKinds.TEXT_GONE_SQUAD
+		var entry := {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate()}
 		match kind:
 			OrderKinds.SET_STANCE:
 				if settings.has("fire"):
@@ -242,22 +367,76 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 			OrderKinds.SET_FORMATION:
 				rec.formation = int(settings["formation"])
 			OrderKinds.DEFEND, OrderKinds.ESCORT, OrderKinds.PUSH_LANE:
+				# A goal sent in a list mode is set for when the list ends: the standing order and the list stay.
 				rec.goal = {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate(), "phase": ""}
-				rec.order = {}
+				if mode == "replace":
+					rec.order = {}
+					rec.order_list = []
 				_forget_goal_notes(rec)
 			OrderKinds.STOP:
+				if settings.has("entry"):
+					_remove_entry(rec, int(settings["entry"]), apply_tick)
+					continue
 				rec.goal = {}
 				_forget_goal_notes(rec)
-				rec.order = {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate()}
+				rec.order = entry
+				rec.order_list = []
+			OrderKinds.RETREAT:
+				if int(settings.get("cancel", 0)) == 1:
+					# Cancel retreat: the standing Retreat goes. The waiting orders are not held: the think of the next tick starts the first
+					# of them (_end_finished_order in squadron_think.gd), then the rest in turn, then the goal.
+					DockRefit.forget_route(rec)
+					rec.order = {}
+				elif _place_order(rec, entry, mode):
+					# A Retreat sent as a plain order replaces the standing order and the list; only the goal is kept (it comes back
+					# after the launch).
+					DockRefit.forget_route(rec)
+					if w.events_rts != null:
+						w.events_rts.push({"kind": "squadron_retreating", "team": rec.team, "uid": 0, "data": {"squad": rec.id}})
 			_:
-				rec.order = {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate()}
+				_place_order(rec, entry, mode)
 	return ""
 
 
+## Put `entry` (an order record without the mode) into `rec` by `mode`: "replace" makes it the standing order and empties the
+## list; "append" makes it the standing order when the squadron has no standing order, or a Stop standing, and no list, else adds it to the end of
+## the list; "front" makes it the standing order now and sends an old Move or Attack to the front of the list (an old Hold, Retreat
+## or Stop is dropped). Returns true when `entry` became the standing order.
+static func _place_order(rec: Squad, entry: Dictionary, mode: String) -> bool:
+	if mode == "append":
+		if _stands_open(rec) and rec.order_list.is_empty():
+			rec.order = entry
+			return true
+		rec.order_list.append(entry)
+		return false
+	if mode == "front":
+		var old := str(rec.order.get("kind", ""))
+		if old == OrderKinds.MOVE or old == OrderKinds.ATTACK:
+			rec.order_list.push_front(rec.order)
+		rec.order = entry
+		return true
+	rec.order = entry
+	rec.order_list = []
+	return true
+
+
+## Take one order off `rec`'s list: entry 0 is the running order (it is dropped and the first waiting order starts, else the goal
+## runs); entry 1 to ORDER_LIST_CAP is that place of the list. The goal and the stances are not touched.
+static func _remove_entry(rec: Squad, entry: int, apply_tick: int) -> void:
+	if entry == 0:
+		rec.order = {}
+		if not rec.order_list.is_empty():
+			var next: Dictionary = rec.order_list.pop_front()
+			next["tick"] = apply_tick
+			rec.order = next
+		return
+	rec.order_list.remove_at(entry - 1)
+
+
 ## Forget the private notes of the old goal in `rec`'s engine notes (the straggler count, the push point, the last
-## places, the blocked mark), so the next goal starts clean.
+## places, the blocked mark, the escort's wait for its first approach), so the next goal starts clean.
 static func _forget_goal_notes(rec: Squad) -> void:
-	for key: String in ["strag", "push_at", "push_t", "push_lane", "defend_last", "charge_last", "blocked_until", "blocked_at", "prog_t"]:
+	for key: String in ["strag", "push_at", "push_t", "push_lane", "defend_last", "charge_last", "blocked_until", "blocked_at", "prog_t", "escort_wait"]:
 		rec.engine.erase(key)
 
 

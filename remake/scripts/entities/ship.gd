@@ -116,6 +116,11 @@ var f_max := 0.0
 var f_turn := 0.0
 ## The fraction (0..1) of turning speed lost at top speed.
 var f_bleed := 0.0
+## How much speed a hard turn costs, per radian a second of turning above the free share (0 = a
+## turn never costs speed; set by the hull's handling row, ShipFlight.fly() reads it).
+var f_turn_cost := 0.0
+## The share (0..1) of the turning speed that turns for free (1.0 = every turn is free).
+var f_turn_free := 1.0
 ## Flight assist strength: how fast sideways drift dies away (per second).
 var f_assist := 0.0
 ## How fast speed above the cap is pulled back down (per second).

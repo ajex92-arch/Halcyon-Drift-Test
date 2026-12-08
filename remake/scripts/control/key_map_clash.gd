@@ -20,7 +20,7 @@ extends RefCounted
 ## Keys that other features read straight from the keyboard when their rule variant is
 ## on: the key, the variant, how to name it, and the modes it works in (empty: all).
 const VARIANT_KEYS := [
-	{"key": "T", "variant": "recall", "label": "the recall variant", "modes": ["flying", "flying_board"]},
+	{"key": "Period", "variant": "recall", "label": "the recall variant", "modes": ["flying", "flying_board"]},
 	{"key": "M", "variant": "mutiny", "label": "the mutiny variant", "modes": ["flying", "flying_board"]},
 	{"key": "F10", "variant": "surrender", "label": "the surrender vote", "modes": []},
 	{"key": "Delete", "variant": "surrender", "label": "the surrender vote", "modes": []},

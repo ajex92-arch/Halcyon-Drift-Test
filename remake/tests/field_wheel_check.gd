@@ -225,7 +225,8 @@ func _kinds(orders: Array) -> String:
 
 
 ## A new bought squadron of `n` crew ships of hull "fighter" for `team`, placed at `at` (null controllers: they sit still).
-func _squad(team: int, n: int, at: Vector2) -> Squad:
+## A `slot` of 0 or more seats the crew there; the default -1 leaves the seat to the crew maker (a yard seat).
+func _squad(team: int, n: int, at: Vector2, slot: int = -1) -> Squad:
 	var s := Squad.new()
 	s.id = world.next_uid()
 	s.team = team
@@ -235,7 +236,7 @@ func _squad(team: int, n: int, at: Vector2) -> Squad:
 	s.created_tick = world.tick_count
 	world.squads[s.id] = s
 	for i in n:
-		var p := Crew.make(world, team, "fighter", s, s.member_uids.size())
+		var p := Crew.make(world, team, "fighter", s, s.member_uids.size(), slot)
 		world.profiles.append(p)
 		var sh := world.spawner.spawn_pilot_ship(p, at + Vector2(float(i) * 60.0, 0.0), 0.0)
 		sh.controller = null
@@ -307,6 +308,7 @@ func _pilot_case() -> void:
 	await _frames(2)
 	await _pilot_middle_probe()
 	await _cover_drag_cases()
+	await _team_basic()
 
 
 ## The pilot's middle click at an enemy with the wing wheel open (the same shape as case (k)): the enemy is marked and the wheel
@@ -317,23 +319,59 @@ func _pilot_middle_probe() -> void:
 		_check("(e) the pilot has a ship for the middle click", false, "")
 		return
 	var team := world.human_team
+	me.controls.target_id = TargetKeys.NONE
+	var click_p := Vector2(900.0, 200.0)
+	await _mouse_to(Vector2(640.0, 330.0))
+	hud.router.handle(_key(KEY_X, true))
+	var tick_before := world.tick_count
+	var polled := 0
+	while not hud.wing_wheel.is_open and polled < 600:
+		await get_tree().process_frame
+		polled += 1
+	var tick_after := world.tick_count
+	print("DIAG probe-wait tick_before=%d tick_after=%d ticks=%d open=%s frames=%d" % [tick_before, tick_after, tick_after - tick_before, hud.wing_wheel.is_open, polled])
+	_check("(e) the wing wheel is open for the middle click", hud.wing_wheel.is_open, "")
+	if not hud.wing_wheel.is_open:
+		hud.wing_wheel.close()
+		hud.router.end_hold()
+		hud.router.handle(_key(KEY_X, false))
+		return
 	var at := me.global_position + Vector2(380.0, 40.0)
 	var foe := _squad(1 - team, 1, at)
 	await _ticks(3)
 	var foe_ship: Ship = world.by_uid.get(foe.member_uids[0])
 	if foe_ship == null:
 		_check("(e) the enemy for the middle click is there", false, "")
+		hud.wing_wheel.close()
+		hud.router.end_hold()
+		hud.router.handle(_key(KEY_X, false))
 		return
 	foe_ship.visible_mask |= 1 << team
 	var foe_uid := foe_ship.uid
 	world.test_mouse = at
-	me.controls.target_id = TargetKeys.NONE
-	var click_p := Vector2(900.0, 200.0)
-	await _mouse_to(Vector2(640.0, 330.0))
-	hud.router.handle(_key(KEY_X, true))
-	await _real_wait(300)
-	_check("(e) the wing wheel is open for the middle click", hud.wing_wheel.is_open, "")
+	var mouse_p := Vector2.ZERO
+	if world.test_mouse != null:
+		mouse_p = world.test_mouse as Vector2
+	var click_valid := is_instance_valid(foe_ship)
+	var click_line := "DIAG probe-click tick=%d foe=%d valid=%s" % [world.tick_count, foe_uid, click_valid]
+	if click_valid:
+		var fpos := foe_ship.global_position
+		click_line += " alive=%s vis=%d foe_pos=%.1f,%.1f mouse=%.1f,%.1f gap=%.1f me_pos=%.1f,%.1f me_gap=%.1f target=%d" % [foe_ship.alive, (foe_ship.visible_mask >> team) & 1, fpos.x, fpos.y, mouse_p.x, mouse_p.y, fpos.distance_to(mouse_p), me.global_position.x, me.global_position.y, me.global_position.distance_to(fpos), me.controls.target_id]
+	else:
+		click_line += " mouse=%.1f,%.1f me_pos=%.1f,%.1f target=%d" % [mouse_p.x, mouse_p.y, me.global_position.x, me.global_position.y, me.controls.target_id]
+	print(click_line)
+	var foe_age := world.tick_count - foe.created_tick
+	var foe_seen := click_valid and ((foe_ship.visible_mask >> team) & 1) == 1
+	var foe_live := click_valid and foe_ship.alive
+	_check("(e) the enemy is alive, seen and at most 20 ticks old when the middle click is made", foe_live and foe_seen and foe_age <= 20, "age=%d valid=%s alive=%s seen=%s" % [foe_age, click_valid, foe_live, foe_seen])
 	await _middle_click(click_p)
+	var result_valid := is_instance_valid(foe_ship)
+	var result_line := "DIAG probe-result tick=%d target=%d foe=%d valid=%s" % [world.tick_count, me.controls.target_id, foe_uid, result_valid]
+	if result_valid:
+		result_line += " alive=%s vis=%d gap=%.1f open=%s" % [foe_ship.alive, (foe_ship.visible_mask >> team) & 1, foe_ship.global_position.distance_to(mouse_p), hud.wing_wheel.is_open]
+	else:
+		result_line += " open=%s" % [hud.wing_wheel.is_open]
+	print(result_line)
 	_check("(e) with the wing wheel open a middle click at an enemy marks it", me.controls.target_id == foe_uid, "%d, the enemy is %d" % [me.controls.target_id, foe_uid])
 	_check("(e) and the wing wheel is still open", hud.wing_wheel.is_open, "")
 	hud.wing_wheel.close()
@@ -420,9 +458,9 @@ func _admiral_cases() -> void:
 	if got.size() == 2:
 		_check("(a) each HOLD is at its squadron's centre", got[0]["target"] == Order.point(RtsSelect.centre_of(world, squad_a)) and got[1]["target"] == Order.point(RtsSelect.centre_of(world, squad_b)))
 	await _ticks(3)
-	# The lit slices Defend here, Escort me and Push this lane (4, 5, 7) each give their order (RT12).
+	# The lit slices Retreat (6, first: the goal orders after it clear it), Defend here, Escort me and Push this lane (4, 5, 7) each give their order.
 	world.test_mouse = Vector2(18800.0, 14200.0)
-	var lit := [[4, OrderKinds.DEFEND], [5, OrderKinds.ESCORT], [7, OrderKinds.PUSH_LANE]]
+	var lit := [[6, OrderKinds.RETREAT], [4, OrderKinds.DEFEND], [5, OrderKinds.ESCORT], [7, OrderKinds.PUSH_LANE]]
 	for pair: Array in lit:
 		await _open_wheel(middle)
 		await _mouse_to(_slice_point(int(pair[0])))
@@ -431,8 +469,8 @@ func _admiral_cases() -> void:
 		got = _orders_since(id0)
 		_check("(a) slice %d (%s) is lit: one %s order" % [int(pair[0]), str((OrderWheel.SLICES[int(pair[0])] as Array)[0]), str(pair[1])], got.size() == 1 and str(got[0]["kind"]) == str(pair[1]), _kinds(got))
 		await _ticks(3)
-	# A dim slice and the dead zone: no order, and the dim one says "later stage".
-	for i in [0, 6]:
+	# A dim slice (Attack-move) and the dead zone: no order, and the dim one says "later stage".
+	for i in [0]:
 		await _open_wheel(middle)
 		await _mouse_to(_slice_point(i))
 		hud.toast_box.show_text(MARK)
@@ -709,6 +747,11 @@ func _admiral_cases() -> void:
 
 	# --- (l) the middle drag that a cover takes the release of -------------------------------------------------------
 	await _cover_drag_cases()
+
+	# --- the team wheel (T): exclusivity, the aim freeze, the key's release, and last the named pilot (n) -------------------
+	await _team_basic()
+	await _team_release_cases()
+	await _named_pilot_cases()
 
 
 ## True while the camera's middle-button drag is on.
@@ -1014,3 +1057,267 @@ func _angle_cases() -> void:
 	_check("(j) slice_at for six slices names WingWheel.hit_at's slice at %d of 24 angles" % same6, same6 == 24)
 	_check("(j) slice_at for eight slices names OrderWheel.hit_at's slice at %d of 24 angles" % same8, same8 == 24)
 	_check("(j) the dead zone and the outside are -1", RadialMenu.slice_at(Vector2(10.0, 0.0), 8, OrderWheel.DEAD_R, OrderWheel.RING_R) == -1 and RadialMenu.slice_at(Vector2(0.0, 400.0), 8, OrderWheel.DEAD_R, OrderWheel.RING_R) == -1)
+
+
+# --- the team wheel (T and the mouse's fourth button) -----------------------------------------------------
+
+## The ticks the team cases waited to clear the live-ping limit of the Admiral's seat (reported at the end).
+var _live_wait := 0
+## The pilots case (n) made (profiles), kept so the case can name them.
+var _own_pilot: PilotProfile
+## The other team's pilot case (n) made.
+var _foe_pilot: PilotProfile
+
+
+## How many pings and answers have been submitted so far by any seat of either team (the order queue's own counters), so a case can tell that nothing was sent even when the computer's orders use up order numbers.
+func _team_sent() -> int:
+	var n := 0
+	var counts := world.orders.counters()
+	for team_key in counts:
+		for kind: String in [OrderKinds.PING, OrderKinds.ANSWER]:
+			if (counts[team_key] as Dictionary).has(kind):
+				n += int((counts[team_key][kind] as Dictionary)["submitted"])
+	return n
+
+
+## DIAG (evidence only, no check): the order queue's submitted counts as one flat map, "t0.PING" -> n, for every kind and both teams.
+func _diag_snap() -> Dictionary:
+	var flat := {}
+	var counts := world.orders.counters()
+	for team_key in counts:
+		for kind: String in (counts[team_key] as Dictionary):
+			flat["%s.%s" % [str(team_key), kind]] = int((counts[team_key][kind] as Dictionary)["submitted"])
+	return flat
+
+
+## DIAG (evidence only, no check): prints ONE line with what the order queue shows at `site`: the tick, how far the order number moved since `id0`, the queue length, the last order submitted, and the kinds whose submitted count rose since `snap`.
+func _diag_line(site: String, id0: int, snap: Dictionary) -> void:
+	var now := _diag_snap()
+	var keys := now.keys()
+	keys.sort()
+	var moved: Array = []
+	for k in keys:
+		var rose := int(now[k]) - int(snap.get(k, 0))
+		if rose > 0:
+			moved.append("%s+%d" % [str(k), rose])
+	var last: Dictionary = world.orders.last_submitted
+	var last_txt := "none"
+	if not last.is_empty():
+		var what := str((last.get("settings", {}) as Dictionary).get("what", "-"))
+		last_txt = "%s/%d/%s" % [str(last.get("kind", "")), int(last.get("id", 0)), what]
+	print("DIAG %s tick=%d delta=%d queue=%d last=%s moved=%s" % [site, world.tick_count, world.orders.next_id - id0, world.orders.queue.size(), last_txt, "none" if moved.is_empty() else ",".join(moved)])
+
+
+## The point of the team wheel's slice `i` middle (pixels, the HUD's space).
+func _team_slice_point(i: int) -> Vector2:
+	var mid := deg_to_rad(-90.0 + 45.0 * float(i))
+	return hud.team_wheel.center + Vector2.from_angle(mid) * ((TeamWheel.DEAD_R + TeamWheel.RING_R) * 0.5)
+
+
+## The mouse's fourth button (the team key's second binding) down or up at HUD point `p`, as a real mouse sends it.
+func _mouse4(p: Vector2, down: bool) -> void:
+	var win := get_viewport().get_final_transform() * p
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_XBUTTON1
+	ev.pressed = down
+	ev.position = win
+	ev.global_position = win
+	Input.parse_input_event(ev)
+
+
+## Before a send from the human's seat: let the flood gap pass (181 ticks, never inside 180) and, when the seat holds
+## 4 live pings, step to the tick the oldest is gone (born + 1201), so no send is refused by the live limit. The book
+## is only read here. The ticks of the second wait are counted in _live_wait.
+func _flood_wait() -> void:
+	await _ticks(181)
+	var book := world.pings[world.human_team] as PingBook
+	var seat := world.human.slot
+	var born: Array = []
+	for p: Ping in book.live(world.tick_count):
+		if p.seat == seat and p.what != PingData.KIND_DANGER:
+			born.append(p.born)
+	if born.size() >= PingData.MAX_LIVE:
+		born.sort()
+		var n: int = int(born[0]) + PingData.LIFE_TICKS + 1 - world.tick_count
+		if n > 0:
+			_live_wait += n
+			await _ticks(n)
+
+
+## Hold the team key until the team wheel is open (real milliseconds), with the mouse put at `at` first. True when it opened.
+func _open_team(at: Vector2) -> bool:
+	await _mouse_to(at)
+	hud.router.handle(_key(KEY_T, true))
+	await _real_wait(250)
+	return hud.team_wheel.is_open
+
+
+## Cases (t): the team wheel in this seat. T held past 130 ms opens it and freezes the aim; with it open neither of the other
+## two wheels opens; Esc closes it and frees the aim; letting go in the dead zone or over a dim slice sends nothing and
+## frees the aim.
+func _team_basic() -> void:
+	var tw := hud.team_wheel
+	hud._close_others(null)
+	await _frames(3)
+	_check("(t) the team wheel is ready for this seat and none of the wheels is open", hud.team_ready() and not tw.is_open and not hud.wing_wheel.is_open and not hud.order_wheel.is_open)
+	var n0 := _team_sent()
+	var basic_id0 := world.orders.next_id
+	var basic_snap := _diag_snap()
+	var opened := await _open_team(Vector2(640.0, 330.0))
+	_check("(t) T held past 130 ms opens the team wheel and holds the aim", opened and tw.visible and world.wheel_hold, "open %s" % opened)
+	_check("(t) it has eight slices (the labels and the dim flags)", tw.slice_labels().size() == 8 and PingData.SLICES.size() == 8)
+	# The other two wheels never open while it is open.
+	hud.router.handle(_key(KEY_X, true))
+	await _real_wait(250)
+	_check("(t) with the team wheel open, X held opens neither the wing wheel nor the fleet wheel", tw.is_open and not hud.wing_wheel.is_open and not hud.order_wheel.is_open)
+	hud.router.handle(_key(KEY_X, false))
+	await _ticks(2)
+	# Esc closes it and frees the aim.
+	hud.router.handle(_key(KEY_ESCAPE, true))
+	hud.router.handle(_key(KEY_ESCAPE, false))
+	_check("(t) Esc closes the team wheel and the aim is free", not tw.is_open and not tw.visible and not world.wheel_hold)
+	hud.router.handle(_key(KEY_T, false))
+	_diag_line("basic-esc", basic_id0, basic_snap)
+	_check("(t) and letting go of T afterwards sends nothing", _team_sent() == n0)
+	await _ticks(3)
+	# Let go in the dead zone: nothing, closed, aim free.
+	opened = await _open_team(Vector2(640.0, 330.0))
+	await _mouse_to(tw.center)
+	hud.router.handle(_key(KEY_T, false))
+	_diag_line("basic-dead", basic_id0, basic_snap)
+	_check("(t) letting go in the dead zone sends nothing, closes the wheel and frees the aim", opened and not tw.is_open and not world.wheel_hold and _team_sent() == n0)
+	await _ticks(3)
+	# Let go over a dim slice (Need repair, slice 5): nothing, closed, aim free.
+	opened = await _open_team(Vector2(640.0, 330.0))
+	await _mouse_to(_team_slice_point(5))
+	hud.router.handle(_key(KEY_T, false))
+	_diag_line("basic-dim", basic_id0, basic_snap)
+	_check("(t) letting go over a dim Need slice sends nothing, closes the wheel and frees the aim", opened and not tw.is_open and not world.wheel_hold and _team_sent() == n0)
+	await _ticks(3)
+
+
+## Cases for the Admiral's seat: the tap sends a Look here ping, and with the mouse's fourth button held, the wheel open under the
+## pointer and the button let go over a slice, that slice is sent (the wheel passes the release on).
+func _team_release_cases() -> void:
+	var tw := hud.team_wheel
+	var team := world.human_team
+	hud._close_others(null)
+	await _frames(3)
+	# The tap: no order waits for the Admiral, so a Look here ping is sent at the press point.
+	await _flood_wait()
+	await _mouse_to(Vector2(640.0, 330.0))
+	var id0 := world.orders.next_id
+	var tap_snap := _diag_snap()
+	hud.router.handle(_key(KEY_T, true))
+	hud.router.handle(_key(KEY_T, false))
+	var got := _orders_since(id0)
+	_diag_line("tap", id0, tap_snap)
+	_check("(t) a tap of T with no order waiting sends one Look here ping (no kind, no pilot)", got.size() == 1 and str(got[0]["kind"]) == OrderKinds.PING and not (got[0]["settings"] as Dictionary).has("what") and not (got[0]["settings"] as Dictionary).has("to"), _kinds(got))
+	await _ticks(3)
+	# The fourth button: down, the wheel opens, up over Danger (slice 7): that slice is sent.
+	await _mouse_to(Vector2(640.0, 330.0))
+	var danger_id0 := world.orders.next_id
+	var danger_snap := _diag_snap()
+	_mouse4(Vector2(640.0, 330.0), true)
+	await _real_wait(250)
+	_check("(t) Mouse4 held past 130 ms opens the team wheel and holds the aim", tw.is_open and world.wheel_hold)
+	await _mouse_to(_team_slice_point(7))
+	_mouse4(_team_slice_point(7), false)
+	await _frames(3)
+	# The record the wheel submitted (the order queue keeps the last one it was given; a tick may have carried it out already).
+	var last: Dictionary = world.orders.last_submitted
+	_diag_line("danger", danger_id0, danger_snap)
+	_check("(t) Mouse4 let go over Danger: the wheel passed the release on and one danger ping was sent", not tw.is_open and not world.wheel_hold and world.orders.next_id == danger_id0 + 1 and str(last.get("kind", "")) == OrderKinds.PING and str((last.get("settings", {}) as Dictionary).get("what", "")) == PingData.KIND_DANGER and int(last.get("id", 0)) > 0, "%s/%d open %s delta %d" % [str(last.get("kind", "none")), int(last.get("id", 0)), tw.is_open, world.orders.next_id - danger_id0])
+	await _ticks(3)
+	_check("(t) the team's book holds the Look here ping and the danger ping of the Admiral's seat", (world.pings[team] as PingBook).live(world.tick_count).size() >= 2)
+
+
+## Case (n): the Admiral's offer over a named pilot (U10). The run has no computer pilots (--no-pilots), so the case makes
+## its own: a pilot profile of slot 2 on the Admiral's team and one on the other team (each with a Fighter that sits still),
+## and a crew of the Admiral's team. The case also makes a crew record that sits in pilot seat 3. It runs last in the Admiral's run because the pilots stay in the world.
+func _named_pilot_cases() -> void:
+	var tw := hud.team_wheel
+	var team := world.human_team
+	var ms := world.mothership(team)
+	var at_own := ms.global_position + Vector2(1500.0, 1500.0)
+	var at_foe := ms.global_position + Vector2(-1500.0, 1500.0)
+	var at_crew := ms.global_position + Vector2(1500.0, -1500.0)
+	_own_pilot = _make_pilot(team, 2, at_own)
+	_foe_pilot = _make_pilot(1 - team, 2, at_foe)
+	_squad(team, 1, at_crew)
+	await _ticks(5)
+	var plain := ["Attack here", "Defend here", "On my way", "Can't (refuse)", "Retreat or regroup", "Need repair", "Need support", "Danger"]
+	# (n1) a press point within 700 of the own pilot picks them: reworded Attack and Defend, the other six unchanged, eight slices,
+	# and Attack here sends a PING to that pilot's seat (2).
+	var press := at_own + Vector2(300.0, 0.0)
+	await _flood_wait()
+	var opened := await _press_team_at(press)
+	var labels := tw.slice_labels()
+	_check("(n1) the press picks the own pilot (slot 2)", opened and tw.press_pilot == _own_pilot, str(tw.press_pilot))
+	_check("(n1) the Attack and Defend labels read exactly Order pilot 3: attack here and defend here", labels[0] == "Order pilot 3: attack here" and labels[1] == "Order pilot 3: defend here", str(labels))
+	var rest_same := true
+	for i in range(2, 8):
+		rest_same = rest_same and labels[i] == plain[i]
+	_check("(n1) the other six labels are unchanged and the wheel still has eight slices", rest_same and labels.size() == 8, str(labels))
+	await _mouse_to(_team_slice_point(0))
+	var id0 := world.orders.next_id
+	hud.router.handle(_key(KEY_T, false))
+	var got := _orders_since(id0)
+	var to_ok := got.size() == 1 and str(got[0]["kind"]) == OrderKinds.PING and int((got[0]["settings"] as Dictionary).get("to", -1)) == 2 and str((got[0]["settings"] as Dictionary).get("what", "")) == "attack"
+	_check("(n1) letting go over Attack here submits a PING whose `to` is that pilot's seat (2)", to_ok, _kinds(got) + " " + (str(got[0]["settings"]) if got.size() == 1 else ""))
+	await _ticks(3)
+	# (n2) three presses that pick nobody: more than 700 from every pilot of the Admiral's team, within 700 of the other team's pilot only,
+	# and within 700 of a crew of the Admiral's team. The labels are the plain ones and the PING has no `to`.
+	var cases := {"far from every pilot": at_own + Vector2(900.0, 0.0), "near only the other team's pilot": at_foe + Vector2(300.0, 0.0), "near a crew of ours": at_crew + Vector2(300.0, 0.0)}
+	for desc: String in cases:
+		await _flood_wait()
+		opened = await _press_team_at(cases[desc])
+		labels = tw.slice_labels()
+		_check("(n2) %s: nobody is picked and the eight labels are the plain ones" % desc, opened and tw.press_pilot == null and labels == plain, str(labels))
+		await _mouse_to(_team_slice_point(0))
+		id0 = world.orders.next_id
+		hud.router.handle(_key(KEY_T, false))
+		got = _orders_since(id0)
+		_check("(n2) %s: the PING Attack here sends has no `to` (-1)" % desc, got.size() == 1 and str(got[0]["kind"]) == OrderKinds.PING and int((got[0]["settings"] as Dictionary).get("to", -1)) == -1, _kinds(got))
+		await _ticks(3)
+	# (n3) a crew record that sits in a pilot seat (3): the press near it picks nobody. Its seat is below Rules.PILOTS_PER_TEAM, so only the crew flag keeps it out
+	# (a bought ship's crew seat is 100 or more and the seat test alone would skip it).
+	var at_seat_crew := ms.global_position + Vector2(-1500.0, -1500.0)
+	_squad(team, 1, at_seat_crew, 3)
+	var seat_crew := world.profiles.back() as PilotProfile
+	await _ticks(5)
+	_check("(n3) setup: the crew record is flagged as a crew, sits in pilot seat 3 and its ship is alive", seat_crew.is_crew and seat_crew.slot == 3 and seat_crew.slot < Rules.PILOTS_PER_TEAM and seat_crew.ship != null and is_instance_valid(seat_crew.ship) and seat_crew.ship.alive, "%s %d" % [seat_crew.is_crew, seat_crew.slot])
+	await _flood_wait()
+	opened = await _press_team_at(at_seat_crew + Vector2(300.0, 0.0))
+	labels = tw.slice_labels()
+	_check("(n3) a press near a crew in a pilot seat: nobody is picked and the eight labels are the plain ones", opened and tw.press_pilot == null and labels == plain, str(tw.press_pilot) + " " + str(labels))
+	await _mouse_to(_team_slice_point(0))
+	id0 = world.orders.next_id
+	hud.router.handle(_key(KEY_T, false))
+	got = _orders_since(id0)
+	_check("(n3) a press near a crew in a pilot seat: the PING Attack here sends has no pilot (to is -1)", got.size() == 1 and str(got[0]["kind"]) == OrderKinds.PING and int((got[0]["settings"] as Dictionary).get("to", -1)) == -1, _kinds(got))
+	await _ticks(3)
+	print("field_wheel_check: ticks stepped to clear the 4-live ping limit of the Admiral's seat: %d" % _live_wait)
+
+
+## Make a pilot profile of `team` and seat `slot` (is_crew stays false) with a Fighter that sits still at `at`, in the world.
+func _make_pilot(team: int, slot: int, at: Vector2) -> PilotProfile:
+	var p := PilotProfile.new("Test %d" % slot, team, slot, false)
+	p.hull_id = "fighter"
+	world.profiles.append(p)
+	var sh := world.spawner.spawn_pilot_ship(p, at, 0.0)
+	sh.controller = null
+	sh.velocity = Vector2.ZERO
+	p.ship = sh
+	p.state = "flying"
+	return p
+
+
+## Hold T with the reticle's world point `aim` set first, until the team wheel is open (real milliseconds). True when it opened.
+func _press_team_at(aim: Vector2) -> bool:
+	hud._close_others(null)
+	await _mouse_to(Vector2(640.0, 330.0))
+	ship.controls.aim_point = aim
+	hud.router.handle(_key(KEY_T, true))
+	await _real_wait(250)
+	return hud.team_wheel.is_open

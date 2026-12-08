@@ -6,7 +6,7 @@ extends RefCounted
 ## scans for that). It is the only file of scripts/ai that may read a world unit list.
 ##
 ## HOW IT WORKS: there are two ways to answer, chosen by the team's profile switch "team_view" (a key of
-## AdmiralProfileData; 0 = off, the default, and the Admiral plays as it always did).
+## AdmiralProfileData; 0 = off in the table; on for the computer seats of a match).
 ##   - OFF: every helper returns exactly what the old live read returned (the same loop over the same list, the same
 ##     floats). Nothing is recorded, nothing costs time.
 ##   - ON: the enemy side is a set of RECORDS, brought up to date at the start of each Admiral think (think()) from

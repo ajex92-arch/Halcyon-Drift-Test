@@ -12,7 +12,8 @@ extends Node
 ## layer: none without research, the class's counts with everything researched, none on enemy ships, none past the icon line or
 ## where a ship is drawn too small, every hull the same size afterwards, and the frame cost with both fleets full. Part D feeds the
 ## U key to the HUD's key router: docked and flying in mode 3 it opens the board on Research and a second press closes it, and
-## flying with the board and the view closed it is not taken. Each check prints
+## flying with the board and the view closed it is not taken; it then presses the card's keys in mode 3 (the Research cell's key,
+## a hull digit, and the mothership-move cell's key, which stays off while flying). Each check prints
 ## "PASS rts_tour_research: <check>" or "FAIL rts_tour_research: <check>"; the run ends with "rts_tour_research: done" and
 ## "rts_tour_research: N failures (M checks)" (0 failures is a pass). A run longer than --secs (default 120 real seconds) prints
 ## "rts_tour_research: timeout" and quits.
@@ -717,3 +718,79 @@ func _part_d() -> void:
 	check("flying with the board and the view closed the key is not taken", not taken and shut)
 	check("flying with the view open (mode 3) the key opens the board on Research", opened)
 	check("flying with the board open the next press closes it", closed)
+	await _part_d_card_keys()
+
+
+## The card's keys while the Admiral flies with the command view open (mode 3), with no selection and the base page: the Research
+## cell's key opens the board on Research, a hull digit queues a squadron, and the mothership-move cell's key is not taken (the Admiral
+## cannot move the mothership while flying). Every key goes to the HUD's key router as a key event, the way the keyboard sends it.
+func _part_d_card_keys() -> void:
+	var ts := _ts()
+	var view := hud.command_view
+	var r_rows := KeyMap.effective_keys("home", "base_research")
+	var n_rows := KeyMap.effective_keys("home", "base_move")
+	var d_rows := KeyMap.effective_keys("home", "hull_1")
+	check("the home rows base_research, base_move and hull_1 have keys (%s | %s | %s)" % [", ".join(r_rows), ", ".join(n_rows), ", ".join(d_rows)], not r_rows.is_empty() and not n_rows.is_empty() and not d_rows.is_empty())
+	if r_rows.is_empty() or n_rows.is_empty() or d_rows.is_empty():
+		return
+	var r_key: String = r_rows[0]
+	var n_key: String = n_rows[0]
+	var d_key: String = d_rows[0]
+	# The control: docked, the digit queues a squadron (so the mode 3 assertion below can only fail for the right reason).
+	hud._close_others(null)
+	ts.admiral_docked = true
+	world.view_open = false
+	view._process(0.0)
+	view.overlay.clear_selection()
+	view.overlay.disarm()
+	view.card.refresh()
+	var items_docked := ts.production.ship_items()
+	hud.router.handle(_press(d_key))
+	await _frames(2)
+	check("docked: the digit %s queues a squadron (control)" % d_key, ts.production.ship_items() == items_docked + 1, "ship items %d -> %d" % [items_docked, ts.production.ship_items()])
+	# Mode 3: flying, the view open, no selection, the base page.
+	hud._close_others(null)
+	ts.admiral_docked = false
+	world.view_open = true
+	view._process(0.0)
+	view.overlay.clear_selection()
+	view.overlay.disarm()
+	view.card.refresh()
+	view.card.page = "base"
+	view.card.refresh()
+	check("mode 3 setup: flying, the view shows, the base page, no selection, the board closed", world.mode3() and view.is_showing() and view.card.page == "base" and not hud.board.visible and view.overlay.sel_squads.is_empty() and not view.overlay.sel_base, "mode3 %s, showing %s, page %s, board %s" % [world.mode3(), view.is_showing(), view.card.page, hud.board.visible])
+	hud.router.handle(_press(r_key))
+	await _frames(2)
+	check("flying, mode 3, base page, nothing selected: %s (the Research cell) opens the board on Research" % r_key, hud.board.visible and hud.board.tab == "Research", "visible %s, tab %s" % [hud.board.visible, hud.board.tab])
+	hud._close_others(null)
+	world.view_open = true
+	view._process(0.0)
+	view.card.page = "base"
+	view.card.refresh()
+	var items_before := ts.production.ship_items()
+	hud.router.handle(_press(d_key))
+	await _frames(2)
+	check("flying, mode 3: the digit %s queues a squadron" % d_key, ts.production.ship_items() == items_before + 1, "ship items %d -> %d" % [items_before, ts.production.ship_items()])
+	view.overlay.disarm()
+	hud.router.handle(_press(n_key))
+	await _frames(2)
+	check("flying, mode 3, base page: %s (the mothership-move cell) is not taken: the move mode does not open" % n_key, view.overlay.tool == "", "tool '%s'" % view.overlay.tool)
+	# Shift with a digit builds to the cap, as it does docked (the card takes the key with its modifiers).
+	view.overlay.disarm()
+	hud._close_others(null)
+	world.view_open = true
+	view._process(0.0)
+	view.card.page = "base"
+	view.card.refresh()
+	var items_shift := ts.production.ship_items()
+	var sev := _press(d_key)
+	sev.shift_pressed = true
+	hud.router.handle(sev)
+	await _frames(2)
+	var shift_gain := ts.production.ship_items() - items_shift
+	check("flying, mode 3: Shift with the digit %s builds to the cap, more than one squadron (%d queued)" % [d_key, shift_gain], shift_gain >= 2, "ship items %d -> %d" % [items_shift, ts.production.ship_items()])
+	view.overlay.disarm()
+	hud._close_others(null)
+	world.view_open = false
+	ts.admiral_docked = true
+	await _frames(2)

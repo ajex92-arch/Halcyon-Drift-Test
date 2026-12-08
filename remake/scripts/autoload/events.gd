@@ -33,7 +33,7 @@ signal feed(text: String, tone: String, team: int)
 signal toast(text: String)
 ## A unit (a Unit) died. `info` is the DamageInfo of the killing blow
 ## (who hit it, from which team, with what). Sent by combat.gd; the HUD
-## (kill lines) and several tests listen.
+## (kill lines), Sfx (the ping for a unit your own shot killed) and several tests listen.
 signal unit_killed(unit: Node, info: RefCounted)
 ## A turret (a Turret) was destroyed. `by_team` is the other team, which
 ## gets the reward. Sent by economy.gd; the HUD and tests/match_probe.gd
@@ -110,7 +110,7 @@ signal damage_applied(target: Node, info: RefCounted, amount: float, hull_dmg: f
 ## S7A: a hit was applied to `target` (a Unit): `info` is the hit's DamageInfo, `hull_dmg` what the hull took (0 when the shields
 ## soaked it all) and `zone_broke` is true when the hit emptied a shield zone of the target (the zone's flash had just started). Sent
 ## by Combat.apply_damage() for every applied hit, whatever emit_damage_events says, but never in --sim-only runs (nothing is drawn
-## there). Only the HUD's hit markers (HitMarkers) listen; the simulation never does, and the emit writes no field.
+## there). Only the HUD's hit markers (HitMarkers) and the sound player (Sfx, its hit route) listen; the simulation never does, and the emit writes no field.
 signal hit_landed(target: Node, info: RefCounted, hull_dmg: float, zone_broke: bool)
 ## Something happened that a team may want to hear about: `ev` is one record of
 ## the World's event stream (RtsEvents): {tick, kind, team, pos, uid, data}, for

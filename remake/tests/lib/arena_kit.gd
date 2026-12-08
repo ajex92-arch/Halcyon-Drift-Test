@@ -28,7 +28,7 @@ extends RefCounted
 ## ships flew back and docked there within seconds (counted as out), and
 ## Cinder ships that drifted west met Aurelian's mothership guns, so two
 ## identical squads finished 11-2 for Cinder.
-const CENTER := Vector2(MapLayout.CX, MapLayout.CY - 1400.0)
+static var CENTER := Vector2(MapLayout.CX, MapLayout.CY - 1400.0)
 ## How far from CENTER each squad starts (world units).
 const START_GAP := 1000.0
 ## How far from CENTER each pilot holds its spot (world units).

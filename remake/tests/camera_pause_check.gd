@@ -41,7 +41,7 @@ extends Node
 ## Where the camera is parked before the first pause: far from everything.
 const FAR_A := Vector2(30000, 4200)
 ## Where the ship hovers when it is launched.
-const SPOT_A := Vector2(9000, MapLayout.CY)
+static var SPOT_A := Vector2(9000, MapLayout.CY)
 ## Frames the camera is given to settle in a spot.
 const SETTLE_FRAMES := 90
 ## Frames the input is held while paused.

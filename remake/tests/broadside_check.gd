@@ -7,7 +7,7 @@ extends Node
 ## HOW IT WORKS: setup() freezes the match, launches real ships (a Destroyer, a Battlecruiser,
 ## a Flak Frigate and targets, each with its own controller off, the aim point and the trigger set
 ## by the check) and steps them by hand with Ship.sim_update(). One group of cases per part of
-## the build (_cases_item1 to _cases_item4). Each case prints "broadside_check: PASS <name>" or
+## the build (_cases_item1 to _cases_item4, then _case_ion_off_side). Each case prints "broadside_check: PASS <name>" or
 ## "broadside_check: FAIL <name>: <what>". The last lines are "broadside_check: <n> checks, <k>
 ## failures" and, only when k is 0, "broadside_check: 0 failures".
 ## The check names a class or a member of the build only through load(), get(), set() and
@@ -55,6 +55,7 @@ func _run() -> void:
 	_cases_item1()
 	_cases_item2()
 	_cases_item3()
+	_case_ion_off_side()
 	_cases_item4()
 	await _draw_probe()
 	print("broadside_check: %d checks, %d failures" % [checks, fails])
@@ -590,6 +591,19 @@ func _cases_item3() -> void:
 	var off_shots := _shots_of(ds, counts, port_heavy)
 	var port_ids_ok := port_heavy.size() == 2 and (port_heavy[0] as WeaponMount).arc < 0.7
 	_case("an off-side heavy cannon fires at an enemy in its arc with the trigger up", off_shots > 0 and port_ids_ok, "%d shots from %d port heavy cannons" % [off_shots, port_heavy.size()])
+	# The same off-side heavy cannons skip that enemy once their team cannot see it.
+	var foe: Ship = sc[1]
+	foe.visible_mask &= ~(1 << Rules.HALCYON)
+	for g: WeaponMount in port_heavy:
+		g.target = null
+	counts = _count_shots(ds, 300)
+	var hidden_shots := _shots_of(ds, counts, port_heavy)
+	var holding := 0
+	for g: WeaponMount in port_heavy:
+		if g.target == foe:
+			holding += 1
+	_case("an off-side heavy cannon skips an enemy its team cannot see", hidden_shots == 0 and holding == 0 and off_shots > 0 and port_ids_ok, "%d shots and %d guns holding it with the enemy hidden, %d shots with it seen" % [hidden_shots, holding, off_shots])
+	foe.visible_mask |= 1 << Rules.HALCYON
 	# The first heavy cannon of the hull (one that exists on the base build too) follows the reticle
 	# when it is inside its arc (a control: a turret follows the aim point). The reticle goes to the port beam.
 	var heavies := _guns(ds, "heavy_cannon")
@@ -859,6 +873,36 @@ func _captain_cases() -> void:
 	_clear(sc2)
 
 
+## The Battlecruiser's port ion turrets are battery guns too, and they are beam guns: with the
+## reticle on the starboard beam and no trigger they fire at an enemy on the port beam only while their
+## team can see it. The heavy cannon case in _cases_item3 does not exercise a beam gun, so a rule
+## change that spared only the beam battery guns from the sight check would pass it.
+func _case_ion_off_side() -> void:
+	var ion_sc := _scene("battlecruiser", [Vector2(0.0, -800.0)])
+	var ion_bc: Ship = ion_sc[0]
+	var ion_foe: Ship = ion_sc[1]
+	ion_bc.controls.aim_point = _home + Vector2(0.0, 2000.0)
+	ion_bc.controls.fire = false
+	var ion_guns := _guns(ion_bc, "ion_turret", -1)
+	var ion_counts := _count_shots(ion_bc, 300)
+	var ion_seen := _shots_of(ion_bc, ion_counts, ion_guns)
+	# The same port ion turrets skip that enemy once their team cannot see it. An enemy that died
+	# while it was seen would give no shots for the wrong reason, so the case also needs it alive.
+	var ion_alive_before := ion_foe.alive
+	ion_foe.visible_mask &= ~(1 << Rules.HALCYON)
+	for g: WeaponMount in ion_guns:
+		g.target = null
+	ion_counts = _count_shots(ion_bc, 300)
+	var ion_hidden := _shots_of(ion_bc, ion_counts, ion_guns)
+	var ion_holding := 0
+	for g: WeaponMount in ion_guns:
+		if g.target == ion_foe:
+			ion_holding += 1
+	_case("an off-side ion turret skips an enemy its team cannot see", ion_hidden == 0 and ion_holding == 0 and ion_seen > 0 and ion_alive_before and ion_foe.alive and not ion_guns.is_empty(), "%d shots and %d guns holding it with the enemy hidden, %d shots with it seen, %d ion guns, enemy alive %s" % [ion_hidden, ion_holding, ion_seen, ion_guns.size(), str(ion_foe.alive)])
+	ion_foe.visible_mask |= 1 << Rules.HALCYON
+	_clear(ion_sc)
+
+
 # --- item 4: the arcs view, the reticle mark, the range bands ---------------------------------------
 
 ## A small node that paints through ArcView.draw() inside its own _draw(), so the drawing code
@@ -967,7 +1011,7 @@ func _cases_item4() -> void:
 	# The range bands on the hangar card.
 	var dtext := HangarShips.card_text("destroyer")
 	var btext := HangarShips.card_text("battlecruiser")
-	_case("card: the Destroyer's card lists its reach with 1,353 and the Battlecruiser's with 1,600", dtext.contains("Reach:") and dtext.contains("1,353") and btext.contains("Reach:") and btext.contains("1,600"), "%s | %s" % [dtext.replace("\n", " / "), btext.replace("\n", " / ")])
+	_case("card: the Destroyer's card lists its reach with 1,500 and the Battlecruiser's with 1,600", dtext.contains("Reach:") and dtext.contains("1,500") and btext.contains("Reach:") and btext.contains("1,600"), "%s | %s" % [dtext.replace("\n", " / "), btext.replace("\n", " / ")])
 	var card_bad: Array[String] = []
 	for hid: String in Ships.ORDER:
 		if hid == "destroyer" or hid == "battlecruiser":

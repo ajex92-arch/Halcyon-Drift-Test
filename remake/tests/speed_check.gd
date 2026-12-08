@@ -23,6 +23,9 @@ extends Node
 ## --bot=input and a slowed start such as --slow=0.5) launches the human's ship,
 ## taps the repair-kit key on frames the World skips and checks the kit was used (and,
 ## as a control, that the same tap is lost when WorldSpeed's note of it is wiped).
+## Last it checks the pilot's own keys in mode 3 (the command view open, where the
+## repair-kit key and the energy digits belong to the command card): a tap of those
+## keys on a frame without a tick must leave the kit count and the energy routing alone.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
@@ -100,6 +103,14 @@ var _taps_done := 0
 var _control := false
 ## True once the control tap is done.
 var _control_done := false
+## The stage of --speed-taps that runs after the control tap: the pilot's keys in mode 3 on a frame
+## without a tick. 0 = the energy control (outside mode 3 the energy key must set the routing),
+## 1 = the press in mode 3 (nothing may move), 2 = both judged.
+var _m3_phase := 0
+## True once the mode 3 stage is done (the run ends only after it).
+var _m3_done := false
+## The energy routing (Rules.ENERGY_*) the ship had before the press of the mode 3 stage.
+var _energy_before := 0
 ## True for --rate (ticks per real second and WorldSpeed.limited()).
 var _rate := false
 ## The real time (milliseconds) when --rate began,
@@ -397,9 +408,12 @@ func _process(_dt: float) -> void:
 	if not _taps or world == null or _step != 0 or _step_frames < 90:
 		return
 	var ws := world.speed
-	if _taps_done >= 3 and _control_done:
+	if _taps_done >= 3 and _control_done and _m3_done:
 		return
 	if ws._acc + ws.factor >= 1.0:
+		return
+	if _taps_done >= 3 and _control_done:
+		_press_m3()
 		return
 	var h := world.human
 	if _taps_done >= 3 and not _control:
@@ -412,18 +426,91 @@ func _process(_dt: float) -> void:
 	_step_frames = 0
 
 
+## The mode 3 stage's press, from _process() like the taps above (a frame the World will skip comes next). Phase 0 is the control:
+## outside mode 3 the energy-shields key alone is pressed, and it must set the routing (proof that the routing can move). Phase 1 is
+## the test: the command view is open (World.view_open, mode 3), the ship is hurt and holds a kit, and the repair-kit key and the
+## energy-shields key are pressed together; the pilot's keys yield in mode 3, so neither the kit count nor the routing may move.
+## The stage has its own step (2, judged by _judge_m3), so the control's release and wipe in step 1 never touch it.
+func _press_m3() -> void:
+	if _m3_phase >= 2:
+		return
+	var h := world.human
+	_ship.energy.mode = Rules.ENERGY_BALANCED
+	_ship.energy_cd = 0.0
+	_energy_before = _ship.energy.mode
+	if _m3_phase == 0:
+		world.view_open = false
+		Input.action_press("energy_shields")
+	else:
+		world.view_open = true
+		_ship.hull = _ship.hull_max * 0.4
+		if h.kit_count() < 1:
+			h.buy_kit()
+		_kits_before = h.kit_count()
+		_m3_check("mode 3 held at the press (no tick)", true, "kits %d, routing %d" % [_kits_before, _ship.energy.mode])
+		Input.action_press("use_kit")
+		Input.action_press("energy_shields")
+	_step = 2
+	_step_frames = 0
+
+
+## One check of the mode 3 test: it passes only when `ok` and mode 3 still holds (world.mode3()); a dead mode 3 is a FAIL named
+## "mode 3 did not hold", never a pass that proves nothing. The detail starts with what world.mode3() read.
+func _m3_check(what: String, ok: bool, detail: String) -> void:
+	var held := world.mode3()
+	_check(what if held else "mode 3 did not hold: " + what, ok and held, "world.mode3() %s, %s" % [str(held), detail])
+
+
+## Step 2 of --speed-taps, the mode 3 stage: the keys are let go on the first frame without a tick (the frame after the press), and
+## mode 3 is read again on that frame and on the next one, the World's tick (the frame that reads the yield; this runs before the
+## World on every frame). Four frames after the press the stage is judged: phase 0 (the energy control, see _press_m3) and phase 1
+## (the kit count and the routing in mode 3). The note of the tap is never wiped here.
+func _judge_m3() -> void:
+	var h := world.human
+	if _step_frames == 1:
+		Input.action_release("energy_shields")
+		if _m3_phase == 1:
+			Input.action_release("use_kit")
+			_m3_check("mode 3 held on the next frame (no tick)", true, "kits %d, routing %d" % [h.kit_count(), _ship.energy.mode])
+		return
+	if _step_frames == 2 and _m3_phase == 1:
+		_m3_check("mode 3 held on the World's tick after the press (no tick before it)", true, "kits %d, routing %d" % [h.kit_count(), _ship.energy.mode])
+		return
+	if _step_frames < 4:
+		return
+	if _m3_phase == 0:
+		var set_ok := _ship.energy.mode == Rules.ENERGY_SHIELDS and not world.mode3()
+		_check("mode 3 stage control, no tick: outside mode 3 the energy-shields key tapped on a frame without a tick sets the routing", set_ok, "world.mode3() %s, routing %d -> %d (shields is %d)" % [str(world.mode3()), _energy_before, _ship.energy.mode, Rules.ENERGY_SHIELDS])
+		_ship.energy.mode = Rules.ENERGY_BALANCED
+		_ship.energy_cd = 0.0
+		_check("mode 3 stage control, no tick: the routing is put back (not shields) before the press in mode 3", _ship.energy.mode != Rules.ENERGY_SHIELDS, "routing %d" % _ship.energy.mode)
+		_m3_phase = 1
+	else:
+		_m3_check("mode 3, no tick: the repair-kit key tapped in mode 3 leaves the kit count alone", h.kit_count() == _kits_before, "kits %d -> %d" % [_kits_before, h.kit_count()])
+		_m3_check("mode 3, no tick: the energy-shields key tapped in mode 3 leaves the routing alone", _ship.energy.mode == _energy_before and _energy_before != Rules.ENERGY_SHIELDS, "routing %d -> %d (shields is %d)" % [_energy_before, _ship.energy.mode, Rules.ENERGY_SHIELDS])
+		_m3_phase = 2
+	_step = 0
+	_step_frames = 80
+
+
 ## The --speed-taps steps; true when they are all done. _process() presses the
 ## repair-kit key on a frame the World will skip; here the key is let go on the next
 ## frame (the World's tick), and a few frames later the kit must have been used (or,
-## for the control tap, not).
+## for the control tap, not). Step 2 is the mode 3 stage (_judge_m3), which runs after the control.
 func _step_taps() -> bool:
 	_step_frames += 1
 	var h := world.human
 	match _step:
 		# Waiting for _process() to press the key (after the ship has settled).
 		0:
-			if _taps_done >= 3 and _control_done:
+			if _m3_phase == 2 and not _m3_done:
+				# The mode 3 stage is judged: the command view closes again.
+				world.view_open = false
+				_m3_done = true
+			if _taps_done >= 3 and _control_done and _m3_done:
 				return true
+		2:
+			_judge_m3()
 		1:
 			Input.action_release("use_kit")
 			if _control:

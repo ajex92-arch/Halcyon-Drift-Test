@@ -10,9 +10,12 @@ extends RefCounted
 ##     (Rules.FOCUS_WEIGHTS): Balanced gives each zone 25%; focusing Front
 ##     gives the front 50%, the rear 10% and each side 20% (and so on for
 ##     Rear, Left and Right). A zone's share is its "cap" (its maximum). The two
-##     capitals carry their own table (`table`, set by use_table() from the hull row's
-##     `shield_weights`): Balanced 15% front, 15% rear and 35% on each side, Front 30, 10, 30,
-##     30, Rear 10, 30, 30, 30, Left 10, 10, 55, 25 and Right 10, 10, 25, 55: thin ends.
+##     capitals and the Scout, Fighter and Lance carry their own table (`table`, set by
+##     use_table() from the hull row's `shield_weights`). The capitals: Balanced 15% front, 15%
+##     rear and 35% on each side, Front 30, 10, 30, 30, Rear 10, 30, 30, 30, Left 10, 10, 55, 25
+##     and Right 10, 10, 25, 55: thin ends. The three small craft: Balanced 28, 16, 28, 28,
+##     Front 50, 10, 20, 20, Rear 20, 30, 25, 25, Left 25, 10, 50, 15 and Right 25, 10, 15, 50:
+##     a thin rear.
 ##   - A hit drains the zone facing the attacker (absorb()). A hit that breaks
 ##     the zone loses its spill-over (it does not reach the hull) and the zone is
 ##     immune for a gate (gate_seconds(): 0.33 s on the smallest shields up to 2.25 s

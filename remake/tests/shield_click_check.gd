@@ -195,7 +195,7 @@ func _part_window_pos(part: String) -> Vector2:
 		local = ShipStatus.DIAMOND_C
 	elif part.begins_with("shield_"):
 		var z := int(part.substr(7))
-		local = ShipStatus.DIAMOND_C + Vector2.from_angle(float(ShipStatus.ZONE_ANGLE[z])) * 44.0
+		local = ShipStatus.DIAMOND_C + Vector2.from_angle(float(ShipStatus.ZONE_ANGLE[z])) * (ShipStatus.ZONE_INNER + ShipStatus.ZONE_OUTER) * 0.5
 	else:
 		var i := int(part.substr(7))
 		var w := ShipStatus.W - ShipStatus.ROUTE_X - 10.0

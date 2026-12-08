@@ -14,10 +14,12 @@ extends RefCounted
 ## <team> is 0, 1, aurelian, vhorr or both; <name> is a profile name; <key> is a row of AdmiralProfileData
 ## and <value> a whole number in thousandths ("1500" is 1.5, "90000" is 90 seconds, a switch is 0 or 1) or
 ## a decimal with at most three places ("1.5"). A repeated option adds its pairs (Game joins them with ";").
+## A team with the standard profile also gets the seven switches of AdmiralProfileData.MATCH_DEFAULTS (fleet play, the team view, the merge step and
+## the four reactions) on before its --admiral-set pairs (T-144); the Deputy's own make(<preset>) record does not.
 ## option_error() checks all of it and gives the first error as one line, "" when the options are fine:
 ## Game keeps it in admiral_profile_error and FeatureRegistry.install() refuses the match (exit code 3),
 ## so a typo never plays a night of matches with the standard Admiral. switch_line() gives the one line a match
-## prints at its start when a team's record is not the plain standard one.
+## prints at its start when a team's record is not its profile's own table column.
 ## The record draws no random number and reads no world state.
 ##
 ## WHO USES IT: AdmiralAI (one record for its team, handed to every part), the parts that can be made on
@@ -137,6 +139,7 @@ static func switch_line(p: AdmiralProfile) -> String:
 # --- the launch options ------------------------------------------------------------------------------------
 
 ## The record the match gives team `p_team`, from the launch options `options` (Game.options): see the top.
+## The standard profile starts from AdmiralProfileData.MATCH_DEFAULTS (T-144); v0, weak and the presets get none.
 ## A part of the options that cannot be used is skipped here (option_error() names it).
 static func for_team(p_team: int, options: Dictionary) -> AdmiralProfile:
 	var base := "standard"
@@ -148,6 +151,9 @@ static func for_team(p_team: int, options: Dictionary) -> AdmiralProfile:
 		if kv.size() == 2 and _teams_of(kv[0]).has(p_team) and (AdmiralProfileData.PROFILES.has(kv[1]) or AdmiralProfileData.is_preset(kv[1])):
 			base = kv[1]
 	var p := make(base, p_team)
+	if base == "standard":
+		for key: String in AdmiralProfileData.MATCH_DEFAULTS:
+			p.set_value(key, int(AdmiralProfileData.MATCH_DEFAULTS[key]))
 	for part in str(options.get("admiral-set", "")).split(";", false):
 		var parsed := _parse_set(str(part))
 		if parsed.is_empty() or not (parsed["teams"] as Array).has(p_team):

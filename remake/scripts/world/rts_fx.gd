@@ -1,7 +1,7 @@
 class_name RtsFx
 extends RefCounted
-## WHAT THIS IS: the two drawings of a bought ship's arrival: the slide of a small ship out of the
-## mothership and the warp streak of a capital ship across the map. They are pictures only. The
+## WHAT THIS IS: the drawings of a bought ship's arrival and its docking: the slide of a small ship out of the
+## mothership, the warp streak of a capital ship across the map and the slide of a docking ship into the mothership. They are pictures only. The
 ## ship is in the game from its first tick (Arrivals); nothing here is read by the rules, and
 ## with --sim-only (Effects draws nothing) none of it runs.
 ##
@@ -16,6 +16,8 @@ extends RefCounted
 ##     bright head with a fading trail, and a faint ring grows at the spot. The ship is not in the
 ##     game yet and cannot be shot.
 ##   - "warp_land" (SLIDE_TICKS): a ring opens round the ship on the tick it appears.
+##   - "dock" (DOCK_TICKS, 1.5 seconds): a ship that docked is drawn as a small hull outline sliding from where it docked into
+##     the middle of the mothership, shrinking to 40 percent and fading. The ship left the game on the first tick.
 ## Every picture only grows, moves or fades once: nothing blinks (the flash table lists the slide
 ## and the streak at 0 flashes a second). No random numbers are used, no node is made and no
 ## timer or tween runs: the shapes are lines, arcs and circles drawn in the team's colour and the
@@ -47,6 +49,24 @@ static func draw(fx: Effects, world: World, px: float) -> void:
 					_streak(fx, e, k, px, Palette.team(t))
 				"warp_land":
 					_landing(fx, e, k, px, Palette.team(t))
+				"dock":
+					_dock(fx, e, k, px, Palette.team(t))
+
+
+## The ship that docked, drawn as a small hull outline that slides from where it docked into the middle of the mothership,
+## shrinking to 40 percent and fading out (k goes 0 to 1). The ship itself left the game on the first tick (DockRefit.dock_ship).
+static func _dock(fx: Effects, e: Dictionary, k: float, px: float, color: Color) -> void:
+	var a := Vector2(e["from"])
+	var b := Vector2(e["to"])
+	if not fx._seen(a) and not fx._seen(b):
+		return
+	var eased := k * k * (3.0 - 2.0 * k)
+	var at := a.lerp(b, eased)
+	var half := float(Ships.get_def(str(e["hull"]))["length"]) * 0.5 * (1.0 - 0.6 * eased)
+	var dir := (b - a).normalized() if a.distance_squared_to(b) > 1.0 else Vector2.RIGHT
+	var side := dir.orthogonal() * half * 0.5
+	var tint := Palette.with_alpha(color, 1.0 - eased)
+	fx.draw_polyline(PackedVector2Array([at + dir * half, at - dir * half + side, at - dir * half * 0.6, at - dir * half - side, at + dir * half]), tint, 2.0 * px)
 
 
 ## Move the ship's drawing node back by the part of the slide that is left (k goes 0 to 1).

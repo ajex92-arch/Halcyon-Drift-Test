@@ -87,7 +87,9 @@ func add_line(text: String, col: Color) -> void:
 ## T-126a: add one line made of pieces, so each team name carries the team's mark (TeamMarks, 10 px, centred on the text's
 ## middle with a 4 px gap). `parts` is a list: a String is a piece of text (the line's words, in `col`, unchanged), an int
 ## (0 = Aurelian, 1 = Vhorr) puts that team's mark here, in the team colour. Anything else is skipped. The text of the line
-## is every String joined. Without a mark it is the plain add_line(). With marks the line is a row that wraps like the
+## is every String joined. A piece {"figure": credits} puts the running bounty the victim carried, "+300", at the row's end in the
+## ace colour (only a kill by a pilot of the other team that ended a streak carries one, see with_figure()); it adds " plus 300 credits" to the spoken words.
+## Without a mark it is the plain add_line(). With marks the line is a row that wraps like the
 ## plain one (a flow container 330 px wide, right-aligned) of one label per WORD and one mark per team, each label with the
 ## plain line's look; the danger triangle (bad news) stands at the column's left edge, as in the plain line. A Dictionary is
 ## a piece of T-126b: {"icon": glyph, "streak": bool} puts a kill icon (KillIcons.View) here, in the line's colour, framed
@@ -112,6 +114,8 @@ func add_parts(parts: Array, col: Color, own := false) -> void:
 			if (p as Dictionary).has("name"):
 				text += String((p as Dictionary)["name"])
 				spoken = _speak(spoken, String((p as Dictionary)["name"]))
+			elif (p as Dictionary).has("figure"):
+				spoken = _speak(spoken, " plus %d credits" % int((p as Dictionary)["figure"]))
 	if marks == 0 and extras == 0 and not own:
 		add_line(text, col)
 		return
@@ -154,6 +158,16 @@ func add_parts(parts: Array, col: Color, own := false) -> void:
 					nl.add_theme_color_override("font_outline_color", Palette.VOID)
 					nl.add_theme_constant_override("outline_size", 4)
 					row.add_child(nl)
+			elif piece.has("figure"):
+				# The running bounty the victim carried: "+300" in the ace colour, 4 px after the victim's words.
+				var fl := UiKit.label("+%d" % int(piece["figure"]), 13, Palette.ACE)
+				fl.add_theme_color_override("font_outline_color", Palette.VOID)
+				fl.add_theme_constant_override("outline_size", 4)
+				var gap := MarginContainer.new()
+				gap.add_theme_constant_override("margin_left", 4)
+				gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				gap.add_child(fl)
+				row.add_child(gap)
 	# The line is the row; news that is bad for us puts the danger triangle at the column's left edge, as add_line() does (a
 	# layer of its own over the row, so the flow does not move it).
 	var line: Control = row
@@ -316,7 +330,7 @@ func on_unit_killed(u: Node, info: RefCounted) -> void:
 			var tally := tally_kill(victim, killer, s.team)
 			# T-125: a line is about the human when they killed or died (never when there is no human pilot).
 			var mine := world.human != null and (killer == world.human or victim == world.human)
-			add_parts(_ship_line(s, d, killer, tally["streak"], tally["ace"]), _good_bad(1 - s.team) if _vt() >= 0 else Palette.team(1 - s.team), mine)
+			add_parts(with_figure(_ship_line(s, d, killer, tally["streak"], tally["ace"]), figure_for(victim) if tally["streak"] and killer != null and killer.team != s.team else 0), _good_bad(1 - s.team) if _vt() >= 0 else Palette.team(1 - s.team), mine)
 			if victim != null and victim == world.human:
 				last_cause = cause
 		Unit.K_BAY:
@@ -348,6 +362,27 @@ func tally_kill(victim: PilotProfile, killer: PilotProfile, victim_team: int) ->
 		_run[killer] = int(_run.get(killer, 0)) + 1
 		out["ace"] = int(_run[killer]) == Rules.ACE_KILLS
 	return out
+
+
+## The bounty (whole credits) that the killing side was paid for `victim`'s ship, after the halving and rounded up to a whole
+## credit, for the figure on a kill line that ended a streak: the bounties feature's bounty_at_death(), read after the economy has
+## paid the kill (a payment of 0.5 shows 1, 1.5 shows 2, exactly 3.0 shows 3). 0 when there is no victim, no
+## world, no bounties feature in the match (the rule switch is off), or a feature without that reader. It reads and writes nothing.
+func figure_for(victim: PilotProfile) -> int:
+	if victim == null or world == null:
+		return 0
+	var f: Object = world.features.get("bounties")
+	if f == null or not f.has_method("bounty_at_death"):
+		return 0
+	return int(f.call("bounty_at_death", victim))
+
+
+## The piece list `parts` of a kill line with the figure piece {"figure": figure} added at its end; `parts` itself when `figure` is
+## 0 or less (no figure, the line is as it was).
+func with_figure(parts: Array, figure: int) -> Array:
+	if figure <= 0:
+		return parts
+	return parts + [{"figure": figure}]
 
 
 ## The line of a ship kill, as the piece list add_parts() takes: "[mark] Ash [icon] [mark] Wren (Bomber)". The killer is a

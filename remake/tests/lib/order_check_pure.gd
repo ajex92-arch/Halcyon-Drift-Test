@@ -45,10 +45,14 @@ const TEXTS := [
 	["Too late", "late"], ["Against the computer only", "online"], ["Not yours to order", "seat"],
 	["Replaying a recorded match", "seat"], ["Comes with a later stage", "unbuilt"], ["Unknown order", "unknown"],
 	["Same order again", "duplicate"],
+	["Already docked", "time"], ["No mothership to dock at", "gone"], ["Not retreating", "value"], ["Not while docked", "time"],
+	["The order list is full", "room"], ["Nothing runs after that order", "value"], ["Not in an order list", "value"],
+	["No squadron can take that", "gone"],
 	["Only in the practice range", "seat"], ["Purse full", "room"], ["Treasury full", "room"],
 	["Too many minions on the lanes", "room"], ["Wait a second", "time"],
 	["No camp near the centre of the screen", "place"], ["No jungle camps in this match", "gone"],
 	["Nothing to reset", "gone"],
+	["Wait a moment before pinging again", "room"], ["Retreating: pilot 2", "time"], ["Too far: pilot 2", "place"],
 ]
 
 

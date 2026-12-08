@@ -130,7 +130,8 @@ static func _orders(tour: Node, world: World, ov: CommandOverlay, a: Squad, b: S
 	var kind := RtsSquadOrders.target_kind_at(ov, ms_pos)
 	var next_before: int = world.orders.next_id
 	why = RtsSquadOrders.smart_order_at(ov, ms_pos)
-	tour.check("orders: a right-click on our mothership says later stage and sends nothing", kind == "base" and ov.result_text == "Retreat: later stage" and world.orders.next_id == next_before, "%s / %s" % [kind, ov.result_text])
+	var queued_retreat: bool = world.orders.queue.any(func(o: Dictionary) -> bool: return str(o["kind"]) == OrderKinds.RETREAT)
+	tour.check("orders: a right-click on our mothership sends Retreat to the selected squadrons", kind == "base" and why == "" and ov.result_text.begins_with("Retreat:") and world.orders.next_id == next_before + 1 and queued_retreat, "%s / %s / %s / %s" % [kind, ov.result_text, str(world.orders.next_id - next_before), str(queued_retreat)])
 	ov.set_selection([a.id], false)
 	ov.arm("verb_move")
 	tour.check("orders: the Move verb arms the tool", ov.tool == "verb_move" and ov.verb_label() == "Move")
@@ -146,6 +147,98 @@ static func _orders(tour: Node, world: World, ov: CommandOverlay, a: Squad, b: S
 	tour.check("orders: Stop is accepted", why == "" and ov.result_text == "Stop: 1 squadron", ov.result_text)
 	_stopped = [b.id]
 	ov.clear_selection()
+	_modes(tour, world, ov, a, ground)
+
+
+## A right-button press event with Shift (`shift`) and Ctrl (`ctrl`).
+static func _rb(shift: bool, ctrl: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_RIGHT
+	e.pressed = true
+	e.shift_pressed = shift
+	e.ctrl_pressed = ctrl
+	return e
+
+
+## Take order `o` (the record the queue was last given) out of the queue again, so a check that only reads what a gesture sent leaves
+## the squadrons as the later checks expect them.
+static func _unqueue(world: World, o: Dictionary) -> void:
+	for i in world.orders.queue.size():
+		if is_same(world.orders.queue[i], o):
+			world.orders.queue.remove_at(i)
+			return
+
+
+## The order list gestures and the mass orders: Shift and Ctrl on the right-click, the dot's removal, the chip's x, the Then and First
+## cells, the first and second press of a mass cell, and Esc. Each order is read from the queue's last record and taken out of the
+## queue again, so the squadrons keep what the other checks gave them (a hand-made list is put back).
+static func _modes(tour: Node, world: World, ov: CommandOverlay, a: Squad, ground: Vector2) -> void:
+	var view: CommandView = tour.hud.command_view
+	var card := view.card
+	ov.set_selection([a.id], false)
+	# Shift and Ctrl on the right-click.
+	var modes: Array = []
+	for pair: Array in [[true, false], [false, true], [false, false]]:
+		ov._right_click_order(_rb(bool(pair[0]), bool(pair[1])), ground)
+		modes.append(str(world.orders.last_submitted.get("mode", "")))
+		_unqueue(world, world.orders.last_submitted)
+	tour.check("orders: Shift+right-click sends append, Ctrl+right-click sends front and a plain right-click sends replace", modes == ["append", "front", "replace"] and ov.next_mode == "replace", str(modes))
+	# A right-click on our mothership ignores the mode: Retreat, replace.
+	var ms_pos := world.mothership(world.human_team).global_position
+	ov._right_click_order(_rb(true, false), ms_pos)
+	var ms_order := world.orders.last_submitted
+	_unqueue(world, ms_order)
+	tour.check("orders: a Shift+right-click on our mothership is still a plain Retreat", str(ms_order.get("kind", "")) == OrderKinds.RETREAT and str(ms_order.get("mode", "")) == "replace", str(ms_order))
+	# A numbered dot: Shift+right-click on it sends Stop with that entry.
+	var kept_list: Array = a.order_list.duplicate(true)
+	var entry := {"kind": OrderKinds.MOVE, "target_kind": "point", "target": Order.point(ground), "tick": 0, "settings": {}}
+	a.order_list = [entry]
+	var dot := OrderLines.dot_at(ov, ground, RtsSquadOrders.view_px(world))
+	ov._right_click_order(_rb(true, false), ground)
+	var dot_order := world.orders.last_submitted
+	_unqueue(world, dot_order)
+	tour.check("orders: a Shift+right-click on a waiting order's numbered dot sends Stop with that entry", dot == [a.id, 1] and str(dot_order.get("kind", "")) == OrderKinds.STOP and (dot_order.get("settings", {}) as Dictionary) == {"entry": 1} and (dot_order.get("subjects", []) as Array) == [a.id], "%s %s" % [str(dot), str(dot_order)])
+	# The chip's x: with exactly one squadron selected the panel shows a chip for each waiting order; the x of the second sends Stop with entry 2.
+	a.order_list = [entry, entry.duplicate(true)]
+	view.sel.refresh()
+	var chip_sent := false
+	for i in view.sel._chips.size():
+		if view.sel._chip_n[i] == 2 and view.sel._chips[i].visible:
+			view.sel._chips[i].pressed.emit()
+			var chip_order := world.orders.last_submitted
+			chip_sent = str(chip_order.get("kind", "")) == OrderKinds.STOP and (chip_order.get("settings", {}) as Dictionary) == {"entry": 2} and (chip_order.get("subjects", []) as Array) == [a.id]
+			_unqueue(world, chip_order)
+	tour.check("orders: the x of a waiting order's chip sends Stop with that entry", chip_sent)
+	a.order_list = kept_list
+	view.sel.refresh()
+	# The Then and First cells set the mode of the next order for one order.
+	card.set_page("orders")
+	CardActions.run(card, "orders", "then")
+	var then_mode := ov.next_mode
+	RtsSquadOrders.send(ov, OrderKinds.MOVE, "point", Order.point(ground), ov.sel_squads, "Move")
+	var then_sent := str(world.orders.last_submitted.get("mode", ""))
+	_unqueue(world, world.orders.last_submitted)
+	CardActions.run(card, "orders", "first")
+	var first_mode := ov.next_mode
+	RtsSquadOrders.send(ov, OrderKinds.MOVE, "point", Order.point(ground), ov.sel_squads, "Move")
+	var first_sent := str(world.orders.last_submitted.get("mode", ""))
+	_unqueue(world, world.orders.last_submitted)
+	tour.check("orders: the Then and First cells set append and front for one order and then the plain order is back", then_mode == "append" and then_sent == "append" and first_mode == "front" and first_sent == "front" and ov.next_mode == "replace", "%s %s %s %s" % [then_mode, then_sent, first_mode, first_sent])
+	# The mass cells: with nothing selected the first press arms and sends nothing, Esc disarms, the second press sends one order.
+	ov.clear_selection()
+	card.refresh()
+	var next_before: int = world.orders.next_id
+	CardActions.run(card, "orders", "full_retreat")
+	var armed := RtsSquadOrders.mass_armed(ov) == "retreat" and world.orders.next_id == next_before and ov.result_text.contains("Press again")
+	var esc := view.cancel_key()
+	var disarmed := esc and RtsSquadOrders.mass_armed(ov) == ""
+	RtsSquadOrders.mass_press(ov, "retreat", 500000)
+	RtsSquadOrders.mass_press(ov, "retreat", 500400)
+	var mass_order := world.orders.last_submitted
+	_unqueue(world, mass_order)
+	var sent := str(mass_order.get("kind", "")) == OrderKinds.RETREAT and int((mass_order.get("settings", {}) as Dictionary).get("mass", 0)) == 1 and world.orders.next_id == next_before + 1
+	tour.check("orders: the first press of a mass cell arms and sends nothing, Esc disarms, the second press sends one order", armed and disarmed and sent, "armed %s, disarmed %s, sent %s (%s)" % [str(armed), str(disarmed), str(sent), str(mass_order)])
+	RtsSquadOrders.mass_disarm(ov)
 
 
 ## Does the armed Move verb refuse a point outside the map (the danger look)?

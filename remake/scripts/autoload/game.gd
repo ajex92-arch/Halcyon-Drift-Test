@@ -153,6 +153,10 @@ extends Node
 ##                                    the match at its start (FeatureRegistry,
 ##                                    exit code 3). Read into Game.human_team.
 ##                                    (Rules.team_from_name(), WorldSetup)
+##   --pilot-save-for=<hull>          test option: the computer pilots in the named seats save for one
+##                                    capital hull ("destroyer" or "battlecruiser") and buy nothing else
+##                                    but the free scout; --pilot-save-seats=<slots> (comma list, default
+##                                    1,5,9) names the seats. Off unless given. (PilotShopping)
 ##   --unlock-all                     test option: the human can buy anything at
 ##                                    once and for nothing (every ship class,
 ##                                    module, gear item and repair kit; for an
@@ -330,11 +334,31 @@ extends Node
 ##                                    strip systems out for tests: no AI
 ##                                    pilots, no jungle monster camps, no AI
 ##                                    admirals. (WorldSetup)
+##   --map=<id>                       play on the map file data/maps/<id>.json
+##                                    instead of the standard map; an unknown or
+##                                    unusable id prints a reason and the standard
+##                                    map is used. (WorldSetup)
 ##   --no-admiral-field               the computer admiral never takes the
 ##                                    field in its own ship (it keeps its
 ##                                    seat, so the economy is the same). For
 ##                                    tests that compare with and without
 ##                                    the trips. (AdmiralField)
+##   --net-role=host|client           with --test=net_lockstep_check: play one half
+##                                    of a lockstep pair on this PC (the host
+##                                    runs team 0's orders, the client team 1's,
+##                                    both over 127.0.0.1 only). (net_lockstep_check)
+##   --net-port=<n>                   the pair's port, 47000 to 47999. Without
+##                                    it: 47615. (net_lockstep_check)
+##   --net-delay=<ticks>              how many ticks ahead a copy sends its
+##                                    input. Without it: 4. (net_lockstep_check)
+##   --net-ticks=<ticks>              the tick a pair plays to. Without it: 3600.
+##                                    (net_lockstep_check)
+##   --net-wait-ms=<ms>               the longest a copy waits for the connection,
+##                                    a missing bundle or the other copy's end.
+##                                    Without it: 20000. (net_lockstep_check)
+##   --net-drop-order=<n>             each copy leaves out the nth order line it
+##                                    receives, so that a pair desyncs on purpose.
+##                                    (net_lockstep_check)
 ##   --order-log[=<file>]             write the match log: the header, every
 ##                                    order that was carried out or refused (who
 ##                                    sent it, which tick), and a fingerprint of
@@ -397,6 +421,13 @@ var restart_role := ""
 ## The command-line options: name (without the "--") -> value. "--seed=7"
 ## gives "seed" -> "7" (always text); a bare "--auto" gives "auto" -> true.
 var options := {}
+## The hull the saving pilots save for (--pilot-save-for), "" for none. Read from `options`
+## once, by pilot_save_target().
+var _save_hull := ""
+## The seats that save (--pilot-save-seats), as slot numbers.
+var _save_seats: Array = []
+## True once pilot_save_target() has read the two options.
+var _save_read := false
 ## The seed the running match was built with: the --seed option, or a number picked at the match's start
 ## when none was given (main.gd picks it so that the match recording can name it and a replay can play
 ## the same match). -1 until main.gd's start() sets it.
@@ -1203,6 +1234,33 @@ func _load_main_scene_again() -> void:
 ## callers turn them into numbers with int() or float().
 func opt(key: String, default_value = null):
 	return options.get(key, default_value)
+
+
+## The hull the computer pilot in seat `slot` saves for (the option --pilot-save-for),
+## or "" when the option is absent or the seat is not named (--pilot-save-seats, default
+## 1, 5 and 9; the same numbers on both teams). The two options are read once. Any value
+## of --pilot-save-for other than "destroyer" or "battlecruiser" (a bare switch too)
+## prints one warning line and counts as absent.
+func pilot_save_target(slot: int) -> String:
+	if not _save_read:
+		_save_read = true
+		var raw = opt("pilot-save-for")
+		if raw != null:
+			if raw is String and (raw == "destroyer" or raw == "battlecruiser"):
+				_save_hull = str(raw)
+			else:
+				print("warning: --pilot-save-for needs destroyer or battlecruiser; ignored")
+		var seats = opt("pilot-save-seats")
+		if seats is String:
+			for part: String in (seats as String).split(","):
+				var s := part.strip_edges()
+				if s.is_valid_int():
+					_save_seats.append(int(s))
+		if _save_seats.is_empty():
+			_save_seats = [1, 5, 9]
+	if _save_hull != "" and _save_seats.has(slot):
+		return _save_hull
+	return ""
 
 
 ## The chosen value of rule variant `key` (such as "retreat"), or "" if
