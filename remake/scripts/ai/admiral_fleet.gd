@@ -35,7 +35,13 @@ extends RefCounted
 ## --admiral-replay, which runs no think, sets the goal lane from it (replay_goal), so the "lane" rally reads the same goal there.
 ## The unpark step (profile row fleet_unpark_s, 0 = off): a free squadron parked on its Move's target for that many seconds with an
 ## enemy ship or minion in reach (profile row fleet_unpark_reach) gets an Attack order on the nearest of either kind. Apart from that
-## this layer sends Moves only.
+## this layer sends Moves only, and the merge step's Merge.
+## The merge step (profile row fleet_merge, 0 = off): when two free squadrons of one ship type have both lost ships (one ship alive or
+## more, fewer than the squadron's maximum), stand in one group (fleet_group_join) and no enemy ship or minion the team sees now is within
+## fleet_unpark_reach of the group's centre, the one with fewer living ships is merged into the other (the lower id is the host on a tie):
+## one Merge order a think, the first pair in squadron-id order. A squadron in the helper group of the last think, on an unpark job or
+## ordered less than react_resend_gap_s ago is left alone; the pair gets no Move or Attack from this layer in the think that merged it.
+## Ships that do not fit stay in the donor's squadron. Called after the retreat branch of _play; no random number is used.
 ##
 ## WHO USES IT: AdmiralAI makes one when fleet_play is on (AdmiralAI.fleet) and calls think() after step 8;
 ## tests/admiral_fleet_check.gd checks it; tests/admiral_audit.gd prints stats().
@@ -272,10 +278,18 @@ func _play(now: float) -> void:
 		_help = {}
 		_retreat(free, now)
 		return
-	var helpers := _help_think(free, now)
+	var merged := _merge_short(free, now)
+	var left: Array[Squad] = []
+	for rec: Squad in free:
+		if not merged.has(rec.id):
+			left.append(rec)
+	if not merged.is_empty():
+		# The helper group is picked from the groups: the squadrons that were just merged leave them for this think.
+		groups = make_groups(left)
+	var helpers := _help_think(left, now)
 	var rest: Array[Squad] = []
 	for rec: Squad in free:
-		if not helpers.has(rec.id) and not _on_unpark_job(rec):
+		if not helpers.has(rec.id) and not _on_unpark_job(rec) and not merged.has(rec.id):
 			rest.append(rec)
 	_attack(rest, goal, now)
 	_unpark(rest, now)
@@ -374,6 +388,66 @@ func _unpark(rest: Array[Squad], now: float) -> void:
 ## point's Move leaves it alone until the target is gone and the stand-in turns the order into a Stop.
 func _on_unpark_job(rec: Squad) -> bool:
 	return prof.f("fleet_unpark_s") > 0.0 and str(rec.order.get("kind", "")) == OrderKinds.ATTACK
+
+
+## The merge step (profile row fleet_merge; 0 = off): of the free squadrons `free`, two of one ship type that have both lost ships
+## (a "squadron" record with one ship alive or more, fewer than its maximum, none aboard), stand in one group of make_groups, with no
+## enemy ship or minion the team sees now within fleet_unpark_reach of the group's centre (TeamView.nearest_seen_enemy_unit), and
+## neither ordered less than react_resend_gap_s ago, are merged: the one with fewer living ships (the lower id is the host on a tie)
+## is merged into the other by a Merge order from the Admiral's seat. At most one merge a think, the first pair in squadron-id
+## order. A squadron in the helper group of the last think or on an unpark job is left alone. Returns the ids it ordered (the
+## donor's and the host's), or an empty Array; _play leaves those squadrons out of this think's other orders.
+func _merge_short(free: Array[Squad], now: float) -> Array:
+	var ordered: Array = []
+	if not prof.on("fleet_merge"):
+		return ordered
+	var helping: Array = _help.get("ids", [])
+	var short: Array[Squad] = []
+	for rec: Squad in free:
+		var living := _ships_of(rec).size()
+		if rec.kind != "squadron" or rec.aboard > 0 or living < 1 or living >= rec.max_members:
+			continue
+		if helping.has(rec.id) or _on_unpark_job(rec):
+			continue
+		short.append(rec)
+	if short.size() < 2:
+		return ordered
+	var gap := prof.f("react_resend_gap_s")
+	var reach := prof.f("fleet_unpark_reach")
+	var no_foe := {}  # group index -> true when no enemy the team sees is within reach of the group's centre
+	for i in short.size():
+		var a: Squad = short[i]
+		if now - float(_sent.get(a.id, -1000000.0)) < gap:
+			continue
+		for j in range(i + 1, short.size()):
+			var b: Squad = short[j]
+			if b.hull_id != a.hull_id or now - float(_sent.get(b.id, -1000000.0)) < gap:
+				continue
+			var gi := -1
+			for k in groups.size():
+				var gids: Array = (groups[k] as Dictionary)["ids"]
+				if gids.has(a.id) and gids.has(b.id):
+					gi = k
+					break
+			if gi < 0:
+				continue
+			if not no_foe.has(gi):
+				no_foe[gi] = view.nearest_seen_enemy_unit((groups[gi] as Dictionary)["centre"] as Vector2, reach) == null
+			if not no_foe[gi]:
+				continue
+			# `a` has the lower id (free is in id order): it is the host unless `b` has more living ships.
+			var host: Squad = b if _ships_of(b).size() > _ships_of(a).size() else a
+			var donor: Squad = a if host == b else b
+			AdmiralLog.of(world).expect(team, "MERGE", "fleet.merge", "merges squadron %d into squadron %d" % [donor.id, host.id], "leaving both short",
+				"two squadrons of one ship type lost ships, stand together and no enemy is in reach")
+			outbox.send(AdmiralOutbox.PRI_MOVE, "merge", OrderKinds.MERGE, {}, [donor.id], "squadron", host.id)
+			_sent[donor.id] = now
+			_sent[host.id] = now
+			_bump("merge_orders")
+			ordered.append(donor.id)
+			ordered.append(host.id)
+			return ordered
+	return ordered
 
 
 # --- help before being asked ------------------------------------------------------------------------------------------

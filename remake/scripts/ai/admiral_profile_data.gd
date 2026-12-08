@@ -14,7 +14,7 @@ extends RefCounted
 ## 500000 is 500 credits), and a count is in thousandths too (6000 is 6). A switch is 0 or 1. The
 ## three profiles are the columns:
 ##   standard  the Admiral as played: today's numbers, and the new parts as their sign-off says
-##             (team_view and fitted_strength stay 0 until their switch-on commits);
+##             (team_view and fitted_strength stay 0 in the table; team_view is on for the computer seats of a match through MATCH_DEFAULTS);
 ##   v0        "before RT5": today's Admiral with every new switch off (it never changes after this build);
 ##   weak      the weak test Admiral (--admiral-ai=weak): a plan step only every 90 s, no repair bays,
 ##             wards, sieges, mothership moves or fleet buying, and the feature modules' AIs stay off.
@@ -143,7 +143,7 @@ const TABLE := {
 	"decision_log": [1, 0, 1, 0, 1, true, "switch: write the decision log when --admiral-log=<file> names a file (changes no play)"],
 	"log_feed": [0, 0, 0, 0, 1, true, "switch: the team's own Admiral's big lines also go to the team feed"],
 	# --- the team view (RT5 build 2) and the later builds (declared now, off or at today's value; wired false until their build) ---
-	"team_view": [0, 0, 0, 0, 1, true, "switch: the Admiral reads the enemy through the team view (what its team has seen), not the live world"],
+	"team_view": [0, 0, 0, 0, 1, true, "switch: the Admiral reads the enemy through the team view (what its team has seen), not the live world; off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 	"fitted_strength": [0, 0, 0, 0, 1, true, "switch: the fitted strength (AdmiralStrength, with the four strength_w_ weights) replaces the size count in the siege's edge and the mothership mover's edge (RT5 build 4b; off until the lead's switch-on commit)"],
 	"strength_w_squadron": [345, 345, 345, 0, 10000, true, "the fitted strength's weight of one strike squadron, in thousandths (read while fitted_strength is on; the night's fit over 600 fights, Thu 11-12)"],
 	"strength_w_corvette": [1037, 1037, 1037, 0, 10000, true, "...of one corvette"],
@@ -184,6 +184,7 @@ const TABLE := {
 	"fleet_talk_gap_s": [10000, 10000, 10000, 0, 600000, true, "seconds between two talk lines of the fleet on the team's feed (a line inside the gap is dropped)"],
 	"fleet_unpark_s": [0, 0, 0, 0, 600000, true, "seconds a free squadron may stand parked on its Move target while an enemy ship or minion the team sees is within fleet_unpark_reach before it is sent at the nearest one (an Attack order; 0 = off, in every profile until the lead's switch-on commit; never a turret)"],
 	"fleet_unpark_reach": [2600000, 2600000, 2600000, 0, 100000000, true, "world units from the centre of a parked squadron within which an enemy ship or minion the team sees now may be sent at by the unpark step (fleet_unpark_s); 0 means nothing is in reach"],
+	"fleet_merge": [0, 0, 0, 0, 1, true, "switch: the computer Admiral merges two short squadrons of one ship type that stand in one group with no seen enemy in reach; off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 }
 
 
@@ -210,7 +211,9 @@ const PRESETS := {
 ## The switches the computer Admirals of a match get when their profile is the standard one (T-144, the RT5 and RT8
 ## switch-on): AdmiralProfile.for_team puts them in; the TABLE column stays 0, so make("standard"), the presets and
 ## the Deputy are unchanged; an explicit --admiral-set pair still wins. A switch is stored as 1.
-const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1}
+## Since admiral-builds-1208 the team view is the sixth: the computer Admirals of a match read the enemy through TeamView.
+## The merge step (fleet_merge) is the seventh: the computer Admirals of a match merge short squadrons (the Deputy's never do).
+const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1, "team_view": 1, "fleet_merge": 1}
 
 ## The research order of each preset, as steps [kind, id] ("f" a facility of Tech.FACILITIES, "t" a tech of
 ## Tech.TECHS). AdmiralPlan reads them in front of its own list; Balanced has none, so it keeps the

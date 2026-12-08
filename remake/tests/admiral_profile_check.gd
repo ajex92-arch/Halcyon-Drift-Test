@@ -229,7 +229,7 @@ func _old_numbers() -> void:
 
 ## True when every key of the table is in OLD_NUMBERS or one of the later or log keys.
 func _every_key_known() -> bool:
-	var extra := LATER_OFF + REACT_SWITCHES + REACT_NUMBERS.keys() + ["team_view", "fitted_strength", "memory_fade_s", "memory_stale_s", "decision_log", "log_feed", FLEET_SWITCH] + STRENGTH_WEIGHTS.keys() + FLEET_NUMBERS.keys()
+	var extra := LATER_OFF + REACT_SWITCHES + REACT_NUMBERS.keys() + ["team_view", "fleet_merge", "fitted_strength", "memory_fade_s", "memory_stale_s", "decision_log", "log_feed", FLEET_SWITCH] + STRENGTH_WEIGHTS.keys() + FLEET_NUMBERS.keys()
 	for key: String in AdmiralProfileData.TABLE:
 		if not OLD_NUMBERS.has(key) and not extra.has(key):
 			print("  key not in the old-number list: ", key)
@@ -309,32 +309,34 @@ func _options() -> void:
 	_check("for_team: team 0 stays standard with its own sets", t0.profile_name == "standard" and t0.i("drone_base") == 7 and t0.f("siege_power_edge") == 1.5 and not t0.on("is_weak"))
 	_check("for_team: team 1 is weak with its own sets", t1.profile_name == "weak" and t1.i("drone_base") == 7 and t1.f("plan_gap_s") == 60.0 and t1.f("siege_power_edge") == 1.2 and t1.on("is_weak"))
 	var plain := AdmiralProfile.for_team(0, {})
-	_check("for_team: no options gives the standard record with the five T-144 switches on", _is_match_standard(plain))
+	_check("for_team: no options gives the standard record with the seven match switches on", _is_match_standard(plain))
 	# --admiral-ai=weak is exactly the weak profile.
 	var weak_ref := AdmiralProfile.make("weak", 1).values()
-	_check("legacy: --admiral-ai=weak is the weak profile for team 1 and the match standard (five switches on) for team 0", AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values() == weak_ref and _is_match_standard(AdmiralProfile.for_team(0, {"admiral-ai": "weak"})))
+	_check("legacy: --admiral-ai=weak is the weak profile for team 1 and the match standard (seven switches on) for team 0", AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values() == weak_ref and _is_match_standard(AdmiralProfile.for_team(0, {"admiral-ai": "weak"})))
 	_check("legacy: weak1 is weak for team 1, weak0 for team 0, weakboth for both", AdmiralProfile.for_team(1, {"admiral-ai": "weak1"}).on("is_weak") and AdmiralProfile.for_team(0, {"admiral-ai": "weak0"}).on("is_weak") and not AdmiralProfile.for_team(1, {"admiral-ai": "weak0"}).on("is_weak")
 		and AdmiralProfile.for_team(0, {"admiral-ai": "weakboth"}).on("is_weak") and AdmiralProfile.for_team(1, {"admiral-ai": "weakboth"}).on("is_weak"))
 	_check("legacy: --admiral-profile=1:weak equals --admiral-ai=weak", AdmiralProfile.for_team(1, {"admiral-profile": "1:weak"}).values() == AdmiralProfile.for_team(1, {"admiral-ai": "weak"}).values())
 	_check("legacy: the weak profile is v0-like in everything but the weak keys", _diff(AdmiralProfile.make("weak", 1), AdmiralProfile.make("v0", 1)).size() == WEAK_DIFFERS.size() + 1)
 
 
-## The five T-144 switches, sorted.
+## The seven match switches (the five of T-144, the team view and the merge step), sorted. The names _five_sorted and _five_on keep their T-144 form.
 func _five_sorted() -> Array:
 	var five: Array = REACT_SWITCHES.duplicate()
 	five.append(FLEET_SWITCH)
+	five.append("team_view")
+	five.append("fleet_merge")
 	five.sort()
 	return five
 
 
-## Is `p` the standard table column plus exactly the five T-144 switches on?
+## Is `p` the standard table column plus exactly the seven match switches on?
 func _is_match_standard(p: AdmiralProfile) -> bool:
 	var d := _diff(p, AdmiralProfile.make("standard", p.team))
 	d.sort()
 	return p.profile_name == "standard" and d == _five_sorted()
 
 
-## How many of the five T-144 switches are on in `p`.
+## How many of the seven match switches are on in `p`.
 func _five_on(p: AdmiralProfile) -> int:
 	var n := 0
 	for key: String in _five_sorted():
@@ -343,7 +345,7 @@ func _five_on(p: AdmiralProfile) -> int:
 	return n
 
 
-## T-144: the computer Admirals of a match start with the five switches on (AdmiralProfileData.MATCH_DEFAULTS); make(), the table and the named profiles do not.
+## T-144 and admiral-builds-1208: the computer Admirals of a match start with the seven switches on (AdmiralProfileData.MATCH_DEFAULTS); make(), the table and the named profiles do not.
 func _match_defaults() -> void:
 	var keys: Array = AdmiralProfileData.MATCH_DEFAULTS.keys()
 	keys.sort()
@@ -351,15 +353,15 @@ func _match_defaults() -> void:
 	for key: String in AdmiralProfileData.MATCH_DEFAULTS:
 		if int(AdmiralProfileData.MATCH_DEFAULTS[key]) != 1:
 			ones = false
-	_check("match defaults: MATCH_DEFAULTS names exactly the five switches, each 1", keys == _five_sorted() and ones, str(keys))
-	_check("match defaults: for_team(0, {}) and for_team(1, {}) have the five switches on", _five_on(AdmiralProfile.for_team(0, {})) == 5 and _five_on(AdmiralProfile.for_team(1, {})) == 5)
-	_check("match defaults: an explicit standard profile has them on too", _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:standard"})) == 5)
+	_check("match defaults: MATCH_DEFAULTS names exactly the seven switches, each 1", keys == _five_sorted() and ones, str(keys))
+	_check("match defaults: for_team(0, {}) and for_team(1, {}) have the seven switches on", _five_on(AdmiralProfile.for_team(0, {})) == 7 and _five_on(AdmiralProfile.for_team(1, {})) == 7)
+	_check("match defaults: an explicit standard profile has them on too", _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:standard"})) == 7)
 	_check("match defaults: v0, weak and balanced named for team 0 have them off", _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:v0"})) == 0 and _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:weak"})) == 0 and _five_on(AdmiralProfile.for_team(0, {"admiral-profile": "0:balanced"})) == 0)
 	_check("match defaults: make(standard) has them off for both teams", _five_on(AdmiralProfile.make("standard", 0)) == 0 and _five_on(AdmiralProfile.make("standard", 1)) == 0)
 	var no_fleet := {"admiral-set": "0:fleet_play=0"}
 	var p0 := AdmiralProfile.for_team(0, no_fleet)
-	_check("match defaults: an --admiral-set pair still wins (fleet_play=0 leaves the four reactions on)", not p0.on("fleet_play") and _five_on(p0) == 4)
-	_check("match defaults: that pair for team 0 leaves team 1 with all five on", _five_on(AdmiralProfile.for_team(1, no_fleet)) == 5)
+	_check("match defaults: an --admiral-set pair still wins (fleet_play=0 leaves the four reactions, the team view and the merge step on)", not p0.on("fleet_play") and _five_on(p0) == 6)
+	_check("match defaults: that pair for team 0 leaves team 1 with all seven on", _five_on(AdmiralProfile.for_team(1, no_fleet)) == 7)
 	print("match defaults: 7 checks")
 
 

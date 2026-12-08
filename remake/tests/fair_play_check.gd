@@ -32,7 +32,7 @@ extends Node
 ## default form such a violation prints a KNOWN line and does not fail, a violation of any other kind fails, and a KNOWN
 ## entry that its hide case and its recorder both show clean fails as stale (remove it). The strict form fails every
 ## violation, known or not: it is the audit, and it is red until the list is empty. The Admiral's own team view switch is
-## read too: off in the standard profile, so the computer Admiral reads the live world (KNOWN ADM_LIVE).
+## read too: a computer Admiral whose view is off fails the check.
 ##
 ## THE CANDIDATE PRINT: at the end the check scans a list of AI files for lines that read a world unit list or a spatial
 ## hash with no sight check near them and prints each as "fair_play: candidate <file>:<line>" (never a failure): the
@@ -96,12 +96,11 @@ const PD_OFFSET := 300.0
 const MAX_X := 12
 ## How many enemy ships are tried at most as the hidden unit.
 const MAX_Y := 3
-## The violations written down at the time of writing: kind -> [the reason, where it is]. In the default form a violation of
+## No violation is known today (the list is empty): kind -> [the reason, where it is]. In the default form a violation of
 ## one of these kinds prints a KNOWN line and does not fail; a violation of any other kind fails; the strict form fails them
 ## all. Nobody adds a kind here to make a failure go away: the day the code is fixed the entry is removed (a kind that has
 ## both a hide case and a recorder kind, and shows nothing in either, fails as stale).
 const KNOWN := {
-	"ADM_LIVE": ["team view off, the Admiral reads the live world", "scripts/ai/admiral_profile_data.gd, line 130"],
 }
 ## The kinds with both a hide case and a recorder kind (a KNOWN entry of one of them can be stale).
 const STALE_CHECKED := ["TURRET", "MOUNT", "MINION_MS"]
@@ -344,9 +343,7 @@ func _known_list() -> void:
 	if tv_form:
 		_check("the team view form switched the Admiral's view on", not off)
 	elif off:
-		_note_known("ADM_LIVE")
-	elif not STRICT:
-		_fail("stale known entry ADM_LIVE: remove it")
+		_fail("the computer Admiral reads the live world (team_view is off)")
 
 
 ## Print the KNOWN line of kind `k` (default form), or fail it (strict form).
@@ -354,8 +351,6 @@ func _note_known(k: String) -> void:
 	var entry: Array = KNOWN[k]
 	if STRICT:
 		_fail("strict: %s: %s (%s)" % [k, str(entry[0]), str(entry[1])])
-	elif k == "ADM_LIVE":
-		print("fair_play: KNOWN ADM_LIVE: team view off, the Admiral reads the live world (team_view on: false)")
 	else:
 		print("fair_play: KNOWN %s: %s (%s)" % [k, str(entry[0]), str(entry[1])])
 

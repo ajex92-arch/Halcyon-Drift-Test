@@ -14,7 +14,7 @@ extends RefCounted
 ## <team> is 0, 1, aurelian, vhorr or both; <name> is a profile name; <key> is a row of AdmiralProfileData
 ## and <value> a whole number in thousandths ("1500" is 1.5, "90000" is 90 seconds, a switch is 0 or 1) or
 ## a decimal with at most three places ("1.5"). A repeated option adds its pairs (Game joins them with ";").
-## A team with the standard profile also gets the five switches of AdmiralProfileData.MATCH_DEFAULTS (fleet play and
+## A team with the standard profile also gets the seven switches of AdmiralProfileData.MATCH_DEFAULTS (fleet play, the team view, the merge step and
 ## the four reactions) on before its --admiral-set pairs (T-144); the Deputy's own make(<preset>) record does not.
 ## option_error() checks all of it and gives the first error as one line, "" when the options are fine:
 ## Game keeps it in admiral_profile_error and FeatureRegistry.install() refuses the match (exit code 3),
