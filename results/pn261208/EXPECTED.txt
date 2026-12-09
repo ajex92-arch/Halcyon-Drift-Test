@@ -1,0 +1,54 @@
+# cloud results of batch pn261208: the files this batch leaves in this folder
+# runs: 4
+# jobs: 6
+# files: 50
+det_n900w_seed7.txt
+det_n900w_seed7_err.txt
+runner_det_n900w_0.txt
+det_l300w_seed7.txt
+det_l300w_seed7_err.txt
+runner_det_l300w_1.txt
+soak_n_seed26120801.txt
+soak_n_seed26120801_err.txt
+soak_n_seed26120802.txt
+soak_n_seed26120802_err.txt
+soak_n_seed26120803.txt
+soak_n_seed26120803_err.txt
+soak_n_seed26120804.txt
+soak_n_seed26120804_err.txt
+soak_n_seed26120805.txt
+soak_n_seed26120805_err.txt
+runner_soak_n_2.txt
+soak_n_seed26120806.txt
+soak_n_seed26120806_err.txt
+soak_n_seed26120807.txt
+soak_n_seed26120807_err.txt
+soak_n_seed26120808.txt
+soak_n_seed26120808_err.txt
+soak_n_seed26120809.txt
+soak_n_seed26120809_err.txt
+soak_n_seed26120810.txt
+soak_n_seed26120810_err.txt
+runner_soak_n_3.txt
+soak_l_seed26120811.txt
+soak_l_seed26120811_err.txt
+soak_l_seed26120812.txt
+soak_l_seed26120812_err.txt
+soak_l_seed26120813.txt
+soak_l_seed26120813_err.txt
+soak_l_seed26120814.txt
+soak_l_seed26120814_err.txt
+soak_l_seed26120815.txt
+soak_l_seed26120815_err.txt
+runner_soak_l_4.txt
+soak_l_seed26120816.txt
+soak_l_seed26120816_err.txt
+soak_l_seed26120817.txt
+soak_l_seed26120817_err.txt
+soak_l_seed26120818.txt
+soak_l_seed26120818_err.txt
+soak_l_seed26120819.txt
+soak_l_seed26120819_err.txt
+soak_l_seed26120820.txt
+soak_l_seed26120820_err.txt
+runner_soak_l_5.txt
