@@ -1,0 +1,12 @@
+batch: pn261208
+run: 48222012300
+finished: 2026-12-09T04:05:26Z
+runs: 4
+jobs: 6
+expected: 50
+present: 50
+missing: 0
+failed_jobs: 0
+filled_by_collect: 0
+matches_nonzero_exit: 0
+run_jobs_result: success
