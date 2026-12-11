@@ -64,6 +64,7 @@ const ALLOW := [
 	{"file": "scripts/ui/rts/card_pages.gd", "code": "\"cols\": 4, \"grid\": [\"scout\"", "reason": "the button layout of the third card page"},
 	{"file": "scripts/ui/rts/card_pages.gd", "code": "\"pop\": [\"destroyer\", \"battlecruiser\"]", "reason": "the capitals popup of the second and third card page layouts"},
 	{"file": "scripts/ui/rts/card_pages.gd", "code": "\"row\": \"build_", "reason": "the ten card page rows; the key-map names live in the key map data"},
+	{"file": "scripts/autoload/game.gd", "code": "raw == \"destroyer\" or raw == \"battlecruiser\"", "reason": "the two hull words the --pilot-save-for option accepts: an option value, not a hull lookup"},
 ]
 
 ## How many checks failed.

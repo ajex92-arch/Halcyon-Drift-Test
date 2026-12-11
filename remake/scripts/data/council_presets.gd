@@ -20,7 +20,7 @@ extends RefCounted
 ##           followed by 3 minutes without one). Within the requirements,
 ##           except those two switches.
 ##   within  "Within requirements": minions stop out-scaling pilots
-##           (minion_cap), the Lance hunts lone big ships (lance_role), two
+##           (minion_cap), two
 ##           Bomber seats fly Fighters and pilot torpedoes hurt small craft
 ##           more (bomber_role:both), the AI admiral spends a big treasury
 ##           on wards (admiral_sinks:fleet),
@@ -39,13 +39,12 @@ extends RefCounted
 ## and the bigger hulls) and surrender:vote (the rule that only destroying the
 ## mothership ends a match gets a second way: a passed surrender vote). Every
 ## other one stays a single --variant switch, off by default.
-## Three of the keys carry a damage modifier: minion_cap (the cap on a
-## minion's strength), lance_role (the Lance's x1.35 on a big ship's rear
-## shield zone) and bomber_role (the x0.6 torpedo number). They do their
+## Two of the keys carry a damage modifier: minion_cap (the cap on a
+## minion's strength) and bomber_role (the x0.6 torpedo number). They do their
 ## damage part only while the damage modifiers are kept
 ## (Rules.damage_modifiers_removed() is false); with the damage modifiers
-## removed, minion_cap does nothing, the Lance only hunts and goes round to
-## the tail, and the Bomber keeps its seats and its targeting rule.
+## removed, minion_cap does nothing and the Bomber keeps its seats and its
+## targeting rule.
 ##
 ## HOW IT WORKS: each preset is one --variant string (VARIANTS). Game builds
 ## a match's variants in this order: the defaults, then the pairs of the
@@ -81,8 +80,8 @@ const ORDER := [OLD_RULES, "within", STANDARD]
 ## pairs, so it plays every variant at its default.
 const VARIANTS := {
 	"none": "",
-	"within": "minion_cap:on,lance_role:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on",
-	"pick": "minion_cap:on,lance_role:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote",
+	"within": "minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on",
+	"pick": "minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote",
 }
 
 ## Each preset's name in the notes (NoteWriter), where a match records which
@@ -94,12 +93,12 @@ const LABELS := {
 }
 
 ## The pairs a preset also gets while the damage modifiers are kept: the
-## variants whose rules have a damage part (minion_cap, lance_role and
+## variants whose rules have a damage part (minion_cap and
 ## bomber_role:both, as the presets listed them). variant_string() adds them
 ## after the preset's own pairs, so that rules which apply the damage modifiers
 ## do not depend on VARIANTS still listing them. --variant is applied after
 ## them and can still change one.
-const DAMAGE_MODIFIER_VARIANTS := "minion_cap:on,lance_role:on,bomber_role:both"
+const DAMAGE_MODIFIER_VARIANTS := "minion_cap:on,bomber_role:both"
 
 
 ## Is `preset_name` one of the presets (a key of VARIANTS)?

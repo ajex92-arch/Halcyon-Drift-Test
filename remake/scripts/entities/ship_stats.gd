@@ -72,8 +72,8 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	stats.clear()
 	if ship.profile != null:
 		stats.add_dict(ship.profile.gear_stats().v)
-	for mid: String in ship.modules:
-		stats.add_dict(Modules.MODULES[mid]["stats"])
+	var build := ship.fit_build()
+	Fit.add_stats(stats, build)
 
 	# Step 2: the team's tech levels for our size ("small", "medium",
 	# "large" or "capital"), and whether we sit in the team's waypoint.
@@ -147,7 +147,7 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	# other hull can boost only with a Boost Cell module, which gives
 	# 1.4x push (more with boost gear) and up to 12% over top speed.
 	var has_boost := bool(h["has_boost"])
-	var boost_cell := ship.modules.has("boost_cell")
+	var boost_cell := Fit.grants_boost(build)
 	ship.can_boost = (has_boost or boost_cell) and ship.emp_t <= 0.0
 	var boost_pct := stats.g("boost_pct")
 	ship.f_boost_mul = float(h["boost_mul"]) * (1.0 + 0.5 * boost_pct) if has_boost else 1.0 + 0.4 * (1.0 + boost_pct)
@@ -174,7 +174,7 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 			ship.f_brake_lag = ShipLineFlight.toe_target(ship) / ship.f_swivel_rate
 
 	# Step 5: guns. Buffs, then the specials that boost them while active:
-	# Overload (Lance) +60% damage, Overcharge (Destroyer) double fire
+	# Overcharge (Destroyer) double fire
 	# rate (it runs after the 1 s warning). The Broadside's +50% fire rate is not
 	# here: it is for the charged side only, so Ship._weapons() hands it to those guns.
 	ship.fire_mult = energy.m("fire") * stats.mul("fire_rate_pct")
@@ -184,8 +184,6 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	if ship.support_t > 0.0:
 		ship.dmg_mult *= 1.06
 	ship.range_mult = 1.0 + (t.team_range if t != null else 0.0) + (0.08 if ship.support_t > 0.0 else 0.0)
-	if ship.special_t > 0.0 and String(ship.def.get("special", "")) == "overload":
-		ship.dmg_mult *= 1.6
 	if (ship.special_t > 0.0 and String(ship.def.get("special", "")) == "overcharge"):
 		ship.fire_mult *= 2.0
 

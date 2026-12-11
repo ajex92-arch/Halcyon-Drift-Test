@@ -454,7 +454,7 @@ func _draw_word(text: String, r: float) -> void:
 ## Godot calls this to draw the node (after queue_redraw()). Positions here
 ## are relative to the node's centre.
 func _draw() -> void:
-	# Step 1: the state ring and word. A site whose state is BUILDING or CONTESTED
+	# Step 1: the state ring and word. A site whose state is BUILDING, CONTESTED or LOCKED
 	# draws its state ring; any site whose state is not PLAIN writes its state as a
 	# word under the node, 120 outside the node's radius; a plain site draws neither.
 	# `r` is that distance (it also places the tint and the figure), and `col` the
@@ -464,7 +464,7 @@ func _draw() -> void:
 	var r := MapLayout.NODE_RADIUS + 120.0
 	var v := SiteMarks.view(world, self, world.viewer_team)
 	if String(v["state"]) != SiteMarks.PLAIN:
-		if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED:
+		if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED or String(v["state"]) == TurretSite.LOCKED:
 			SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)
 		_draw_word(SiteMarks.word_world(v), r)
 	# The tint: as the camera pulls out the figure fades and the whole node takes a faint tint in its

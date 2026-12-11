@@ -42,7 +42,7 @@ static func status_text(h: Hangar, m: String) -> String:
 		if not p.modules.is_empty():
 			var names: Array = []
 			for mid: String in p.modules:
-				names.append(Modules.MODULES[mid]["label"])
+				names.append(Parts.ROWS[mid]["label"])
 			loadout += " with " + ", ".join(names)
 	# Step 2: where the pilot is (respawn and spool times in whole seconds,
 	# rounded up).
@@ -53,9 +53,9 @@ static func status_text(h: Hangar, m: String) -> String:
 		"dead":
 			where = "Respawning in %ds; you can shop while you wait." % int(ceil(p.respawn_t))
 		"bay":
-			where = "Inside a repair bay's range: you can swap modules here."
+			where = "Inside a repair bay's range: you can swap parts here."
 		"flying":
-			where = "In flight: dock at the mothership (F) to shop. Modules can also be swapped inside a repair bay's range."
+			where = "In flight: dock at the mothership (F) to shop. Parts can also be swapped inside a repair bay's range."
 		"offline":
 			where = "The mothership is offline: no shopping or launches there right now."
 		"bay_launch":

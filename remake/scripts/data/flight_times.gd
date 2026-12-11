@@ -29,7 +29,7 @@ extends RefCounted
 const TIMES := {
 	"scout": {"turn180": 0.9, "stop": 1.9},
 	"fighter": {"turn180": 1.0, "stop": 1.8},
-	"lance": {"turn180": 1.1, "stop": 1.8},
+	"lance": {"turn180": 1.2, "stop": 1.8},
 	"bomber": {"turn180": 2.7, "stop": 2.6},
 	"logistics": {"turn180": 2.3, "stop": 1.9},
 	"support": {"turn180": 2.0, "stop": 2.0},

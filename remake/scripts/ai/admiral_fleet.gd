@@ -35,13 +35,14 @@ extends RefCounted
 ## --admiral-replay, which runs no think, sets the goal lane from it (replay_goal), so the "lane" rally reads the same goal there.
 ## The unpark step (profile row fleet_unpark_s, 0 = off): a free squadron parked on its Move's target for that many seconds with an
 ## enemy ship or minion in reach (profile row fleet_unpark_reach) gets an Attack order on the nearest of either kind. Apart from that
-## this layer sends Moves only, and the merge step's Merge.
+## this layer sends Moves only, the merge step's Merge and the send-home step's Retreat.
 ## The merge step (profile row fleet_merge, 0 = off): when two free squadrons of one ship type have both lost ships (one ship alive or
 ## more, fewer than the squadron's maximum), stand in one group (fleet_group_join) and no enemy ship or minion the team sees now is within
 ## fleet_unpark_reach of the group's centre, the one with fewer living ships is merged into the other (the lower id is the host on a tie):
 ## one Merge order a think, the first pair in squadron-id order. A squadron in the helper group of the last think, on an unpark job or
 ## ordered less than react_resend_gap_s ago is left alone; the pair gets no Move or Attack from this layer in the think that merged it.
 ## Ships that do not fit stay in the donor's squadron. Called after the retreat branch of _play; no random number is used.
+## The send-home step (profile row fleet_sendhome, 0 = off; it needs fleet_merge): when a merge this layer sent has landed (the host has more living ships than when the MERGE was sent) and both squadrons were below half strength before it (living ships x 2 below the maximum), the host is ordered home with one Retreat order (PRI_RETREAT, which "sendhome"), at most once in react_resend_gap_s, so it docks and refills (DockRefit). A squadron on its way home under that Retreat is left out of free_squads for HOME_LIMIT_S seconds from the think that saw the merge land; then it is free again. Never for a human Admiral's team. No random number is used.
 ##
 ## WHO USES IT: AdmiralAI makes one when fleet_play is on (AdmiralAI.fleet) and calls think() after step 8;
 ## tests/admiral_fleet_check.gd checks it; tests/admiral_audit.gd prints stats().
@@ -50,6 +51,8 @@ extends RefCounted
 const LANE_BAND := 3000.0
 ## The share of fleet_help_edge below which a helper group is let go (so help does not flap at the edge).
 const HELP_KEEP := 0.5
+## Seconds a merged squadron may stay on its way home, counted from the think that saw its merge land; then this layer treats it as free again (a stand-in, the AI week tunes it).
+const HOME_LIMIT_S := 240.0
 
 ## The game world.
 var world: World
@@ -81,6 +84,10 @@ var _lines: Array = []
 var _said_at := -1000000.0  # the match second the last line was spoken
 ## Squad id -> the match second this layer first saw the squadron parked on its Move's target (the unpark step; empty while the row is 0).
 var _parked_since := {}
+## Host squad id -> [the host's living ships when the MERGE was sent, the match second it was sent], for a merge of two squadrons that were each below half strength (the send-home step; empty while the row fleet_sendhome is 0).
+var _merge_marks := {}
+## Squad id -> [the match second its merge was seen to land, the match second its Retreat was last sent (-1000000.0 for none yet)] (the send-home step).
+var _home := {}
 ## The helper group: {"lane": String, "ids": Array, "point": Vector2}; empty for none.
 var _help := {}
 ## The last groups, Array of {"ids": Array, "centre": Vector2}.
@@ -203,6 +210,8 @@ func free_squads() -> Array[Squad]:
 			continue
 		if react != null and (react._called.has(rec.id) or react._filler_id == rec.id):
 			continue
+		if _going_home(rec):
+			continue
 		out.append(rec)
 	return out
 
@@ -278,7 +287,9 @@ func _play(now: float) -> void:
 		_help = {}
 		_retreat(free, now)
 		return
+	var homed := _send_home(free, now)
 	var merged := _merge_short(free, now)
+	merged.append_array(homed)
 	var left: Array[Squad] = []
 	for rec: Squad in free:
 		if not merged.has(rec.id):
@@ -443,11 +454,74 @@ func _merge_short(free: Array[Squad], now: float) -> Array:
 			outbox.send(AdmiralOutbox.PRI_MOVE, "merge", OrderKinds.MERGE, {}, [donor.id], "squadron", host.id)
 			_sent[donor.id] = now
 			_sent[host.id] = now
+			if prof.on("fleet_sendhome") and _ships_of(host).size() * 2 < host.max_members and _ships_of(donor).size() * 2 < donor.max_members:
+				_merge_marks[host.id] = [_ships_of(host).size(), now]
 			_bump("merge_orders")
 			ordered.append(donor.id)
 			ordered.append(host.id)
 			return ordered
 	return ordered
+
+
+## The send-home step (profile row fleet_sendhome; 0 = off): of the merges this layer sent between two squadrons that were each below
+## half strength (_merge_marks), the ones that have landed (the host has more living ships than when the MERGE was sent) put the host
+## on the way-home list (_home); a squadron on that list that is short, free, not aboard, not on a job of this layer and not already
+## under a Retreat is sent home with one Retreat order (PRI_RETREAT), at most once in react_resend_gap_s, so a dropped or refused one is
+## sent again. An entry ends when its squadron is gone, full, docked, or HOME_LIMIT_S seconds old. A human Admiral's team is left alone
+## (the marks and the list are emptied). Returns the ids it ordered, sorted; _play leaves them out of this think's other orders.
+func _send_home(free: Array[Squad], now: float) -> Array:
+	var ordered: Array = []
+	if not prof.on("fleet_sendhome"):
+		return ordered
+	if Deputy.computer_seat(world, team) != Rules.ADMIRAL_SEAT:
+		_merge_marks.clear()
+		_home.clear()
+		return ordered
+	var host_ids: Array = _merge_marks.keys()
+	host_ids.sort()
+	for hid: int in host_ids:
+		var mark: Array = _merge_marks[hid]
+		if float(mark[1]) >= now:
+			continue
+		_merge_marks.erase(hid)
+		var host: Squad = world.squads.get(hid) as Squad
+		if host != null and _ships_of(host).size() > int(mark[0]):
+			_home[hid] = [now, -1000000.0]
+	var free_ids := {}
+	for rec: Squad in free:
+		free_ids[rec.id] = true
+	var helping: Array = _help.get("ids", [])
+	var gap := prof.f("react_resend_gap_s")
+	var home_ids: Array = _home.keys()
+	home_ids.sort()
+	for id: int in home_ids:
+		var entry: Array = _home[id]
+		var rec: Squad = world.squads.get(id) as Squad
+		var living := 0 if rec == null else _ships_of(rec).size()
+		if rec == null or now - float(entry[0]) >= HOME_LIMIT_S or living < 1 or (free_ids.has(id) and living >= rec.max_members):
+			_home.erase(id)
+			continue
+		if not free_ids.has(id) or rec.kind != "squadron" or rec.aboard > 0 or helping.has(id) or _on_unpark_job(rec):
+			continue
+		if str(rec.order.get("kind", "")) == OrderKinds.RETREAT or now - float(entry[1]) < gap:
+			continue
+		ordered.append(id)
+	if ordered.is_empty():
+		return ordered
+	AdmiralLog.of(world).expect(team, "RETREAT", "fleet.sendhome", "sends %d merged squadrons home to refill" % ordered.size(), "leaving them out short of full strength",
+		"the squadron this layer merged from two under-half squadrons is still short")
+	outbox.send(AdmiralOutbox.PRI_RETREAT, "sendhome", OrderKinds.RETREAT, {}, ordered, "none", 0)
+	for id: int in ordered:
+		_sent[id] = now
+		(_home[id] as Array)[1] = now
+	_bump("sendhome_orders")
+	return ordered
+
+
+## Is squadron `rec` on its way home under this layer's Retreat (profile row fleet_sendhome on, `rec` on the way-home list, a Retreat
+## standing, and less than HOME_LIMIT_S seconds since its merge was seen to land)? free_squads leaves such a squadron out.
+func _going_home(rec: Squad) -> bool:
+	return prof.on("fleet_sendhome") and _home.has(rec.id) and str(rec.order.get("kind", "")) == OrderKinds.RETREAT and world.time - float((_home[rec.id] as Array)[0]) < HOME_LIMIT_S
 
 
 # --- help before being asked ------------------------------------------------------------------------------------------

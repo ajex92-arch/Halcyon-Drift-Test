@@ -65,7 +65,7 @@ func _deg_from_nose(from: Vector2, p: Vector2, rot: float) -> float:
 
 ## Part 1: the spacing of every hull.
 func _spacing() -> void:
-	var want := {"scout": 110.0, "fighter": 112.0, "lance": 113.0, "bomber": 117.0, "logistics": 144.0, "support": 144.0,
+	var want := {"scout": 110.0, "fighter": 112.0, "lance": 115.0, "bomber": 117.0, "logistics": 144.0, "support": 144.0,
 		"flak": 187.5, "ion": 185.0, "destroyer": 280.0, "battlecruiser": 300.0}
 	for id: String in Ships.ORDER:
 		var r := float(Ships.get_def(id)["radius"])

@@ -49,7 +49,7 @@ extends Node
 const BOARD_TABS := ["Research", "Build", "Mothership", "Pilots"]
 ## The hangar's tab names, as its tab buttons show them. _run() visits each
 ## tab in turn and checks the hangar panel on it.
-const HANGAR_TABS := ["Ships", "Modules", "Gear", "Kits"]
+const HANGAR_TABS := ["Ships", "Parts", "Gear", "Kits"]
 ## Wheel turns each way at each point.
 const TURNS := 30
 

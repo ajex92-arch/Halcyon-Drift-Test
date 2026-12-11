@@ -186,6 +186,8 @@ func _fired(s: Ship, st: Dictionary) -> bool:
 			cds[i] = m.cd
 			continue
 		if m.is_beam:
+			# A bolt gun (the Lance) has beam_firing on only the tick its bolt leaves, so each
+			# bolt counts as a shot.
 			beam_now = beam_now or m.beam_firing
 		elif m.cd > cds[i] + 0.0001:
 			fired = true

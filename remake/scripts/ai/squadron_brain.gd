@@ -206,6 +206,11 @@ func _retreat_steer(ship: Ship, t: Unit, slot: Vector2) -> void:
 		if to_t.length() < PilotTargeting.main_reach(ship) and arc_ok:
 			c.aim_point = t.global_position
 			c.fire = true
+			# A ship whose main gun is a bolt gun takes the shot only when a bolt pressed now would
+			# hit (the pilots' own press test), so a retreat is not a held trigger.
+			var bolt := PilotCombat.bolt_main(ship)
+			if bolt != null:
+				c.fire = combat.bolt_press_ok(ship, bolt, t, c.face_point)
 	if ship.run_mount != null:
 		run.settle(ship)
 

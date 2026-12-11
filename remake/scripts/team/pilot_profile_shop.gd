@@ -194,13 +194,17 @@ func buy_hull(id: String, ts: TeamState) -> String:
 
 ## Why module `id` can't be fitted now, or "" if it can. Also "" when it
 ## is fitted already (toggle_module would then take it off). Checked in
-## this order: a hull, a module that fits it (Modules.fit_blocker), a free
+## this order: a hull, a module that is for sale (Parts.for_sale: one of the
+## seven dimmed parts gets Parts.RETURNING_REFUSAL), a module that fits it (Modules.fit_blocker), a free
 ## module space (Modules.MAX_PER_SHIP, 2), enough credits.
 func module_blocker(id: String) -> String:
 	if profile.hull_id == "":
 		return "Pick a ship first"
 	if profile.modules.has(id):
 		return ""
+	# One of the seven dimmed parts, not fitted: not for sale to anyone.
+	if not Parts.for_sale(id):
+		return Parts.RETURNING_REFUSAL
 	var fit := Modules.fit_blocker(id, profile.hull_id)
 	if fit != "":
 		return fit

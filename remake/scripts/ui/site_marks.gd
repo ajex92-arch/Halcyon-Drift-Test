@@ -1,7 +1,7 @@
 class_name SiteMarks
 extends RefCounted
 ## WHAT THIS IS: how a turret site's state is shown to the player: on the minimap
-## a ring style plus a word; in the world view a site being built or contested shows its
+## a ring style plus a word; in the world view a site being built, contested or locked shows its
 ## ring style, every site whose state is not PLAIN shows its word, and PLAIN shows neither
 ## (the faint build circle of a shared jungle node is drawn as before). It only draws: it changes
 ## nothing in the match, uses no random numbers and makes no particles.

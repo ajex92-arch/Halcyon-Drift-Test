@@ -7,13 +7,13 @@ extends RefCounted
 ## HOW IT WORKS: this is a "static library": it keeps no memory of its own
 ## (except one reusable list). Each function is handed the ship and changes
 ## the ship's own variables.
-##   - use_special(): every hull has one special (Ships.HULLS "special").
-##     Using it costs energy and starts a cooldown, then:
+##   - use_special(): every hull but the Lance has one special (Ships.HULLS "special";
+##     the Lance's is "" and use_special does nothing for it: no energy, no cooldown, no
+##     sound). Using it costs energy and starts a cooldown, then:
 ##       ping       (Scout) reveal everything within 4500 for 3 s; with the
 ##                  team's Scout EMP upgrade, also EMP enemy ships within
 ##                  900 for 3 s (engines at 35%, no boost).
 ##       snap       (Fighter) turn 1.9x faster for 1.5 s.
-##       overload   (Lance) +60% damage for 2.5 s.
 ##       focus      (Bomber) the next shot of each FIXED gun does 1.45x.
 ##       capdump    (Ion) the next shot or burst of each FIXED gun does 1.8x
 ##                  ("Capacitor Dump").
@@ -58,8 +58,11 @@ const OVERCHARGE_WINDOW := 5.0
 
 
 ## Use `ship`'s special ability now (the caller has checked that it is
-## ready). See the list at the top of this file.
+## ready). See the list at the top of this file. A hull with no ability
+## (its "special" is "") does nothing here: no energy spent, no cooldown, no sound.
 static func use_special(ship: Ship) -> void:
+	if String(ship.def.get("special", "")) == "":
+		return
 	var world := ship.world
 	# Step 1: pay the energy and start the cooldown (gear can shorten the
 	# cooldown, but never below 30%).
@@ -78,8 +81,8 @@ static func use_special(ship: Ship) -> void:
 						(u as Ship).emp_t = 3.0
 						(u as Ship).stats_dirty = true
 				world.effects.pulse(ship.global_position, 900.0, 0.5, Palette.ICE)
-		"snap", "overload":
-			ship.special_t = 1.5 if sp == "snap" else 2.5
+		"snap":
+			ship.special_t = 1.5
 			ship.stats_dirty = true
 		"focus", "capdump":
 			for m in ship.mounts:

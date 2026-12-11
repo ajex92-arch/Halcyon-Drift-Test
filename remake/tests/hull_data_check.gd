@@ -26,9 +26,9 @@ const EXPECTED_ROLES := {
 	"beam": ["lance"],
 	"fixed_beam": ["ion"],
 }
-## The special ability id of each hull.
+## The special ability id of each hull ("" for the Lance: it has no ability).
 const EXPECTED_SPECIAL := {
-	"scout": "ping", "fighter": "snap", "lance": "overload", "bomber": "focus", "logistics": "emergency_repair",
+	"scout": "ping", "fighter": "snap", "lance": "", "bomber": "focus", "logistics": "emergency_repair",
 	"support": "jam", "flak": "brace", "ion": "capdump", "destroyer": "overcharge", "battlecruiser": "broadside",
 }
 ## The hull wish lists as they were before they moved into Ships.

@@ -445,6 +445,7 @@ func _fire(target: Unit, wid: String, fast: bool) -> Dictionary:
 	var at_break := -1.0
 	var aim_at := _shooter.global_position + aim_dir * 1000.0
 	var cap := CAP_MOTHERSHIP_S if target is Mothership else CAP_S
+	var pressed_last := false
 	while t < cap:
 		# A gun with a wind-up makes runs: the trigger is held until the bar is full
 		# and let go to launch, and a new run starts as soon as the reload is over.
@@ -452,6 +453,10 @@ func _fire(target: Unit, wid: String, fast: bool) -> Dictionary:
 		if mount.run != null:
 			trigger = not (mount.run.is_full() or mount.run.reload > 0)
 			mount.run.pre(mount, trigger, false, null)
+		# A bolt gun (the Lance) fires once a fresh press: press when it is ready and the trigger was up on the last tick.
+		if mount.is_bolt:
+			trigger = mount.ready() and not pressed_last
+		pressed_last = trigger
 		var shield_before := target.shield_total()
 		var hull_before := target.hull
 		mount.update(DT, aim_at, trigger, 1.0, 1.0, 1.0, null)
@@ -631,11 +636,16 @@ func _fire_parts(target: Ship, wid: String, dir: Vector2, aim_local: Vector2, di
 	var first := -1.0
 	var last_progress := 0.0
 	var hull_lost := 0.0
+	var pressed_last := false
 	while t < CAP_S:
 		var trigger := true
 		if mount.run != null:
 			trigger = not (mount.run.is_full() or mount.run.reload > 0)
 			mount.run.pre(mount, trigger, false, null)
+		# A bolt gun (the Lance) fires once a fresh press: press when it is ready and the trigger was up on the last tick.
+		if mount.is_bolt:
+			trigger = mount.ready() and not pressed_last
+		pressed_last = trigger
 		var shield_before := target.shield_total()
 		var hull_before := target.hull
 		var hp_before := 0

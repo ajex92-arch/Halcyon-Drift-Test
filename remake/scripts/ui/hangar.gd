@@ -2,7 +2,7 @@ class_name Hangar
 extends PanelContainer
 ## WHAT THIS IS: the pilot's shop, the big panel that opens with B. Here a
 ## pilot spends their own credits (their personal money) on a hull (the
-## ship itself), up to 2 modules for it, pilot gear (6 slots, one item per
+## ship itself), up to 2 parts for it, pilot gear (6 slots, one item per
 ## category) and repair kits, and then launches into space (F).
 ## DESIGN.md A6, A15.
 ##
@@ -13,17 +13,17 @@ extends PanelContainer
 ##     credits and the status line under it, then the big Launch
 ##     button (210 x 44 pixels) and Close (44 pixels tall);
 ##   BayRow: the hyperspace launch row, empty until HangarLaunch fills it;
-##   Tabs (Ships, Modules, Gear, Kits): one button per tab, 110 pixels
+##   Tabs (Ships, Parts, Gear, Kits): one button per tab, 110 pixels
 ##     wide; each button's node name is its tab's key (the name the code
 ##     uses) and its text is the name the pilot reads: "Ships",
-##     "Ship Module", "Pilot Gear" and "Kits";
+##     "Parts", "Pilot Gear" and "Kits";
 ##   Scroll > Content: the scroll area (at least 240 pixels tall) and the
 ##     column inside it that holds the current tab's cards;
 ##   SlotsHeading, then Slots: the heading and the row for the pilot's 6
 ##     gear slot cards.
 ## Everything made from game data is added in code: _ready() adds the 6
 ## gear slot cards (click one to sell it; HangarGear), and each tab's cards
-## come from its own static library (HangarShips, HangarModules,
+## come from its own static library (HangarShips, HangarParts,
 ## HangarGear, HangarKits), which builds them and keeps them up to date.
 ## Picking a tab (_set_tab) throws the old cards away and builds the new
 ## tab's cards once. Then, 4 times a second, _refresh() rewrites their
@@ -57,7 +57,7 @@ var world: World
 ## launch, gear slots, state (docked, flying, ...). Set by setup().
 var profile: PilotProfile
 ## The tab being shown (the key of one tab button, its node name: "Ships",
-## "Modules", "Gear" or "Kits"). The HUD reads it to rebuild the same tab
+## "Parts", "Gear" or "Kits"). The HUD reads it to rebuild the same tab
 ## after a resize.
 var tab := "Ships"
 ## The title line: "Hangar · N credits".
@@ -73,14 +73,14 @@ var tab := "Ships"
 ## The tab buttons in the Tabs row, in the order they appear. Each one's
 ## node name is its tab's key; _set_tab() colours the selected one in the
 ## highlight colour.
-@onready var _tab_buttons: Array[Button] = [$Col/Tabs/Ships, $Col/Tabs/Modules, $Col/Tabs/Gear, $Col/Tabs/Kits]
+@onready var _tab_buttons: Array[Button] = [$Col/Tabs/Ships, $Col/Tabs/Parts, $Col/Tabs/Gear, $Col/Tabs/Kits]
 ## The column inside the scroll area that holds the current tab's cards.
 @onready var _content: VBoxContainer = $Col/Scroll/Content
 ## The 6 gear slot cards along the bottom (index = slot number).
 var _slots: Array[CardButton] = []
 ## key -> card of the current tab, refreshed at 4 Hz (4 times a second).
-## Keys: "ship:<hull id>", "mod:<module id>", "gear:<item id>", "kit", and
-## "note" (a Label on the Modules tab, not a card).
+## Keys: "ship:<hull id>", "part:<part id>", "gear:<item id>", "kit", and
+## "note" (a Label on the Parts tab, not a card).
 var _cards := {}
 ## Seconds left until the next refresh (counts down from 0.25).
 var _t := 0.0
@@ -192,8 +192,8 @@ func _set_tab(t: String) -> void:
 	match t:
 		"Ships":
 			HangarShips.build(self)
-		"Modules":
-			HangarModules.build(self)
+		"Parts":
+			HangarParts.build(self)
 		"Gear":
 			HangarGear.build(self)
 		"Kits":
@@ -251,7 +251,7 @@ func _process(dt: float) -> void:
 
 
 ## Rewrite everything that changes: the title (credits), the status line,
-## the Launch button and hyperspace row, every card's footer, the Modules
+## the Launch button and hyperspace row, every card's footer, the Parts
 ## tab's note and the gear slots.
 func _refresh() -> void:
 	if profile == null:
@@ -275,15 +275,15 @@ func _refresh() -> void:
 		var c: CardButton = node
 		if key.begins_with("ship:"):
 			HangarShips.refresh_card(self, c, key.substr(5), shop, ts)
-		elif key.begins_with("mod:"):
-			HangarModules.refresh_card(self, c, key.substr(4), m)
+		elif key.begins_with("part:"):
+			HangarParts.refresh_card(self, c, key.substr(5), m)
 		elif key.begins_with("gear:"):
 			HangarGear.refresh_card(self, c, key.substr(5), goods)
 		elif key == "kit":
 			HangarKits.refresh_card(self, c, goods)
-	# Step 3: the Modules tab's note, then the gear slots.
+	# Step 3: the Parts tab's note, then the gear slots.
 	if _cards.has("note"):
-		HangarModules.refresh_note(self, _cards["note"], m)
+		HangarParts.refresh_note(self, _cards["note"], m)
 	HangarGear.refresh_slots(self, shop)
 
 

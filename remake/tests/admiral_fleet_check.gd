@@ -1440,6 +1440,7 @@ func _merge_cases() -> void:
 	_mg_m9a_b()
 	_mg_m9c()
 	_mg_m10()
+	_sendhome_cases()
 	_ai().lanes.view.prof.set_value("team_view", tv_saved)
 	_ai().lanes.view.reset()
 	_reset(0.0, 0.0)
@@ -1686,6 +1687,209 @@ func _mg_m10() -> void:
 	if bool(sc["ok"]):
 		_mg_think(sc, 500.0)
 		_check("merge: M10 ... and M1's scene with that profile (the fleet layer on) sends no MERGE", _mg_none(sc) and (sc["fleet"] as AdmiralFleet).thinks == 1, str((sc["fleet"] as AdmiralFleet).counters))
+	_mg_end(sc)
+
+
+# --- the send-home step through the whole layer -------------------------------------------------------------------------
+
+## The send-home step's cases (the computer Admiral's Retreat after a merge of two under-half squadrons), driven through fleet.think:
+## H1 the host goes home one think after the merge landed, H2 the Retreat is kept (the layer does not Move it out), H3 a merge of
+## 2+2 sends nobody home, H4 a merge of 2+1 sends nobody home, H5 a lone short squadron stays out, H6 no order before the merge has
+## landed, H7 a human Admiral's team is untouched, H8 the switch off, H9 a dropped Retreat is sent again, H10 the time limit.
+## The team view's switch is put back by _merge_cases, which calls this; every scene's ships die.
+func _sendhome_cases() -> void:
+	_sh_h1_h2()
+	_sh_h3_h4_h5()
+	_sh_h6_h7_h8()
+	_sh_h9()
+	_sh_h10()
+	_reset(0.0, 0.0)
+
+
+## A fresh send-home scene: a copy of _mg_scene with `na` Fighters in "a" (the lower id, the host of a merge) and `nb` Fighters in
+## "b", 500 units apart at P, a fleet made afresh on the Admiral's view with `prof` (null: fleet_play, fleet_merge and fleet_sendhome
+## on, no order delay), and a goal on the bot lane so that a free squadron has an attack to be sent on. The Dictionary holds "ok",
+## "label", "a", "b", "react", "fleet", "prof" and "recs"; no think has run.
+func _sh_scene(label: String, na: int, nb: int, prof: AdmiralProfile = null) -> Dictionary:
+	var gap := 500.0
+	var ai := _ai()
+	var sc := {"ok": false, "label": label, "recs": []}
+	_reset(9000.0, 500.0)
+	ai.lanes.view.prof.set_value("team_view", 1)
+	ai.lanes.view.reset()
+	var p: AdmiralProfile = prof if prof != null else _prof(["fleet_merge", "fleet_sendhome"])
+	var a := _squad("fighter", na)
+	var b := _squad("fighter", nb)
+	if a != null:
+		(sc["recs"] as Array).append(a)
+	if b != null:
+		(sc["recs"] as Array).append(b)
+	if a == null or b == null:
+		_check("sendhome: set-up the two squadrons were made", false, label)
+		return sc
+	_place(a, P)
+	_place(b, P + Vector2(gap, 0.0))
+	var react := AdmiralReactions.new(world, 0, ai.lanes, ai.field, _prof())
+	sc["a"] = a
+	sc["b"] = b
+	sc["react"] = react
+	sc["prof"] = p
+	sc["fleet"] = AdmiralFleet.new(world, 0, ai.lanes, react, p)
+	(sc["fleet"] as AdmiralFleet).replay_goal("bot")
+	sc["ok"] = true
+	return sc
+
+
+## How many Retreat orders of the send-home step the scene's outbox has carried out.
+func _sh_ok(sc: Dictionary) -> int:
+	return int((sc["fleet"] as AdmiralFleet).outbox.stats().get("sendhome_ok", 0))
+
+
+## True when the scene's fleet sent no send-home Retreat and counted none.
+func _sh_none(sc: Dictionary) -> bool:
+	return _sh_ok(sc) == 0 and not (sc["fleet"] as AdmiralFleet).counters.has("sendhome_orders")
+
+
+## True when a Retreat stands on `rec`.
+func _sh_retreat(rec: Squad) -> bool:
+	return _mg_kind(rec) == OrderKinds.RETREAT
+
+
+## True when the scene fleet's free_squads holds a record with `rec`'s id.
+func _sh_free_has(sc: Dictionary, rec: Squad) -> bool:
+	for r: Squad in (sc["fleet"] as AdmiralFleet).free_squads():
+		if r.id == rec.id:
+			return true
+	return false
+
+
+## The scene fleet's merge marks (null when the fleet has no such member).
+func _sh_marks(sc: Dictionary) -> Variant:
+	return (sc["fleet"] as Object).get("_merge_marks")
+
+
+## H1: two one-ship squadrons merge (a host of 2): the think that sends the merge sends nobody home, the next think sends the host
+## home with one Retreat and not the donor. H2: the Retreat is kept over two more thinks and the host is not a free squadron.
+func _sh_h1_h2() -> void:
+	var sc := _sh_scene("H1", 1, 1)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		var fleet: AdmiralFleet = sc["fleet"]
+		_mg_think(sc, 500.0)
+		_check("sendhome: H1 the think that sends the merge sends nobody home (host has 2 ships)", _mg_sent(sc) == 1 and a.member_uids.size() == 2 and not _sh_retreat(a) and not _sh_retreat(b) and _sh_none(sc), str(fleet.outbox.stats()))
+		_mg_think(sc, 501.0)
+		_check("sendhome: H1 the next think sends the host home with one Retreat, not the donor", _sh_retreat(a) and not _sh_retreat(b) and _sh_ok(sc) == 1 and int(fleet.counters.get("sendhome_orders", 0)) == 1, "%s %s" % [_mg_kind(a), str(fleet.outbox.stats())])
+		_mg_think(sc, 507.0)
+		_mg_think(sc, 520.0)
+		_check("sendhome: H2 the Retreat still stands on the host after two more thinks", _sh_retreat(a), _mg_kind(a))
+		_check("sendhome: H2 the host is not among the free squadrons", not _sh_free_has(sc, a))
+		_check("sendhome: H2 no second Retreat was sent", _sh_ok(sc) == 1, str(fleet.outbox.stats()))
+	_mg_end(sc)
+
+
+## H3: a merge of 2+2 (a host of 3 and a donor of 1) leaves no mark and sends nobody home. H4: the same for 2+1. H5: a lone short
+## squadron (2 beside a full 3) is not merged and not sent home.
+func _sh_h3_h4_h5() -> void:
+	var sc := _sh_scene("H3", 2, 2)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		var marks: Variant = _sh_marks(sc)
+		_check("sendhome: H3 one merge sent, the host has 3 ships and the donor 1", _mg_sent(sc) == 1 and a.member_uids.size() == 3 and b.member_uids.size() == 1, "%d %d" % [a.member_uids.size(), b.member_uids.size()])
+		_check("sendhome: H3 no merge mark for two squadrons not both under half", marks == null or (marks as Dictionary).is_empty(), str(marks))
+		_mg_think(sc, 501.0)
+		_mg_think(sc, 507.0)
+		_check("sendhome: H3 nobody is sent home after a merge of 2+2", not _sh_retreat(a) and not _sh_retreat(b) and _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+	sc = _sh_scene("H4", 2, 1)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		var marks: Variant = _sh_marks(sc)
+		_check("sendhome: H4 one merge sent and the host has 3 ships", _mg_sent(sc) == 1 and a.member_uids.size() == 3, str(a.member_uids.size()))
+		_check("sendhome: H4 no merge mark for two squadrons not both under half", marks == null or (marks as Dictionary).is_empty(), str(marks))
+		_mg_think(sc, 501.0)
+		_mg_think(sc, 507.0)
+		_check("sendhome: H4 nobody is sent home after a merge of 2+1", not _sh_retreat(a) and not _sh_retreat(b) and _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+	sc = _sh_scene("H5", 2, 3)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		_mg_think(sc, 507.0)
+		_mg_think(sc, 514.0)
+		_check("sendhome: H5 a lone short squadron is not merged", _mg_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+		_check("sendhome: H5 no Retreat stands on either squadron", not _sh_retreat(a) and not _sh_retreat(b))
+		_check("sendhome: H5 nobody is sent home", _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+
+
+## H6: with an order delay of 18 ticks the merge waits in the queue (no tick is stepped), so no Retreat is sent. H7: a human
+## Admiral's team gets no Retreat. H8: with the switch off nobody is sent home.
+func _sh_h6_h7_h8() -> void:
+	var sc := _sh_scene("H6", 1, 1, _prof(["fleet_merge", "fleet_sendhome"], 18))
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		_check("sendhome: H6 one merge sent and still waiting (the host has 1 ship)", _mg_sent(sc) == 1 and a.member_uids.size() == 1, str(a.member_uids.size()))
+		_mg_think(sc, 501.0)
+		_check("sendhome: H6 no order before the merge has landed", a.member_uids.size() == 1 and not _sh_retreat(a) and not _sh_retreat(b) and _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+	sc = _sh_scene("H7", 1, 1)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		_mg_think(sc, 500.0)
+		_ts().admiral = "human"
+		_mg_think(sc, 501.0)
+		_ts().admiral = "ai"
+		_check("sendhome: H7 a human Admiral's team gets no Retreat", not _sh_retreat(a), _mg_kind(a))
+		_check("sendhome: H7 no send-home order was sent for it", _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+	sc = _sh_scene("H8", 1, 1, _prof(["fleet_merge"]))
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var b: Squad = sc["b"]
+		_mg_think(sc, 500.0)
+		_mg_think(sc, 501.0)
+		_mg_think(sc, 507.0)
+		_check("sendhome: H8 with the switch off one merge is sent", _mg_sent(sc) == 1, str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+		_check("sendhome: H8 with the switch off nobody is sent home", not _sh_retreat(a) and not _sh_retreat(b) and _sh_none(sc), str((sc["fleet"] as AdmiralFleet).outbox.stats()))
+	_mg_end(sc)
+
+
+## H9: a Retreat dropped at the order cap is sent again after one resend gap, once the cap has room.
+func _sh_h9() -> void:
+	var p9 := _prof(["fleet_merge", "fleet_sendhome"])
+	p9.set_value("fleet_cap_orders", 1000)
+	var sc := _sh_scene("H9", 1, 1, p9)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		var fleet: AdmiralFleet = sc["fleet"]
+		_mg_think(sc, 500.0)
+		_mg_think(sc, 501.0)
+		_check("sendhome: H9 the Retreat over the cap is dropped (no Retreat, dropped_retreat counted)", not _sh_retreat(a) and int(fleet.outbox.stats().get("dropped_retreat", 0)) >= 1, str(fleet.outbox.stats()))
+		p9.set_value("fleet_cap_orders", 20000)
+		_mg_think(sc, 507.0)
+		_check("sendhome: H9 the dropped Retreat is sent again and stands on the host", _sh_retreat(a) and _sh_ok(sc) == 1, "%s %s" % [_mg_kind(a), str(fleet.outbox.stats())])
+	_mg_end(sc)
+
+
+## H10: the squadron on its way home is left out of free_squads for 240 s from the think that saw the merge land, then it is free.
+func _sh_h10() -> void:
+	var sc := _sh_scene("H10", 1, 1)
+	if bool(sc["ok"]):
+		var a: Squad = sc["a"]
+		_mg_think(sc, 500.0)
+		_mg_think(sc, 501.0)
+		world.time = 501.0 + 240.0 - 1.0
+		_check("sendhome: H10 one second before the limit the host is not free", not _sh_free_has(sc, a))
+		world.time = 501.0 + 240.0
+		_check("sendhome: H10 at the limit the host is free again", _sh_free_has(sc, a))
 	_mg_end(sc)
 
 

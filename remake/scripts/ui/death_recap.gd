@@ -155,11 +155,11 @@ static func family_colour(f: int) -> Color:
 	return Palette.ICE
 
 
-## The words for the weapon of the killing blow of weapon kind `kind` ("lance beam", "torpedo", "guns").
+## The words for the weapon of the killing blow of weapon kind `kind` ("lance bolt", "torpedo", "guns").
 static func weapon_words(kind: int) -> String:
 	match kind:
 		Rules.W_LANCE:
-			return "lance beam"
+			return "lance bolt"
 		Rules.W_TORP:
 			return "torpedo"
 		Rules.W_FLAK:

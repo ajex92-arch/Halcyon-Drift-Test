@@ -66,12 +66,12 @@ focus_mode = 0
 mouse_filter = 0
 text = "Ships"
 
-[node name="Modules" type="Button" parent="Col/Tabs"]
+[node name="Parts" type="Button" parent="Col/Tabs"]
 custom_minimum_size = Vector2(110, 32)
 layout_mode = 2
 focus_mode = 0
 mouse_filter = 0
-text = "Ship Module"
+text = "Parts"
 
 [node name="Gear" type="Button" parent="Col/Tabs"]
 custom_minimum_size = Vector2(110, 32)

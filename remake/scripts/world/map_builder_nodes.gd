@@ -14,7 +14,8 @@ extends RefCounted
 ##      numbers). A turret site has none. An ore node in the jungle keeps a
 ##      straight lane free of ore rocks from its centre toward the gate its
 ##      road starts from, so the drones' road to the middle of the node is
-##      clear.
+##      clear. A node whose plan has "ore_moves" then has the listed rocks moved
+##      to their new points (see _apply_ore_moves); the copy follows by partner().
 ##   3. Write the node into the map. A node that belongs to one team (a lane
 ##      turret site of kind "outer", "inner" or "inhibitor", or "jungle_team" in
 ##      the jungle) is authored for Aurelian only, so it is written twice: once
@@ -58,6 +59,8 @@ func run() -> void:
 		var slots: int = int(nd["slots"])
 		var slot_pos := _slot_positions(p, lane, slots, nd.get("slot_dir", Vector2.ZERO), bool(nd.get("slot_on_centre", false)))
 		var ores := _ore_rocks(p, MapLayout.ore_rocks_of(nd), not mirrored, _free_lanes(nd, p, mirrored))
+		if nd.has("ore_moves"):
+			_apply_ore_moves(ores, nd)
 		# Step 3: a node near one team is written for both teams (t = 0 Aurelian
 		# as authored, t = 1 Vhorr's copy by the plan's symmetry), with its slots
 		# and ore copied too (a lane site's copy stands on the partner lane).
@@ -88,6 +91,44 @@ func run() -> void:
 		# node's rocks already cover both halves.
 		for o: Dictionary in ores:
 			mb.rocks.append({"p": o["pos"], "r": o["r"], "node": true, "mirror": mirrored})
+
+
+## Move the ore rocks the plan's node `nd` lists in its "ore_moves" ([[old, new]],
+## from MapPlan) to their new points, after `ores` ([{pos, r}], drawn by
+## _ore_rocks) was made. Each move takes the ore rock that stands within 1.0 of its
+## old point; the rock keeps its radius and its place in the list (a mining drone
+## picks a rock by that place). Only the authored side is listed: a team node's
+## copy follows by MapLayout.partner() when the node is written. A move that
+## matches no rock, a second move that matches a rock already moved, and a new
+## point that puts the rock outside the node's area (MapLayout.NODE_RADIUS) are
+## reported by push_error, naming the node, and that move is not applied.
+func _apply_ore_moves(ores: Array, nd: Dictionary) -> void:
+	var pid := str(nd["id"])
+	var centre: Vector2 = nd["pos"]
+	var moves: Array = nd["ore_moves"]
+	if moves.size() > ores.size():
+		push_error("MapBuilderNodes: node %s lists %d ore moves for %d ore rocks" % [pid, moves.size(), ores.size()])
+	var moved := {}
+	for k in moves.size():
+		var pair: Array = moves[k]
+		var old_p: Vector2 = pair[0]
+		var new_p: Vector2 = pair[1]
+		var at := -1
+		var best := 1.0
+		for i in ores.size():
+			var d := ((ores[i] as Dictionary)["pos"] as Vector2).distance_to(old_p)
+			if d <= best:
+				best = d
+				at = i
+		if at < 0:
+			push_error("MapBuilderNodes: node %s ore move %d from %s matches no ore rock" % [pid, k, str(old_p)])
+		elif moved.has(at):
+			push_error("MapBuilderNodes: node %s ore move %d from %s matches ore rock %d, which another move already took" % [pid, k, str(old_p), at])
+		elif new_p.distance_to(centre) + float((ores[at] as Dictionary)["r"]) > MapLayout.NODE_RADIUS:
+			push_error("MapBuilderNodes: node %s ore move %d to %s puts ore rock %d outside the node" % [pid, k, str(new_p), at])
+		else:
+			(ores[at] as Dictionary)["pos"] = new_p
+			moved[at] = true
 
 
 ## Add one node to the map's node list (MapInfo.nodes). `side` is the

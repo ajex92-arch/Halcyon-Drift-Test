@@ -26,8 +26,9 @@ extends Node
 ##     before;
 ##   - (i) fill() ends a running gate; set_focus() and set_max() keep it, and set_max() changes
 ##     only the next gate;
-##   - (j) the Lance beam and the Fighter cannon on a Fighter: the rounds and beam ticks lost
-##     to the gate (reported), and the hits that pass whole afterwards;
+##   - (j) the Fighter cannon on a Fighter: the rounds lost to the gate (reported), and the hits
+##     that pass whole afterwards (the Lance's bolt is one hit, not a stream of ticks, so it has no
+##     half here);
 ##   - (k) a hit through Combat.apply_damage on a shielded Destroyer behaves as take_hit does;
 ##   - (l) the glow: ShipVisual's gate state for a zone is on while the gate runs and off after,
 ##     and the shield picture's key differs in the gate bits (and only when a gate starts or ends).
@@ -482,8 +483,8 @@ func _case_keep() -> void:
 	_put(s)
 
 
-## (j) The Fighter cannon and the Lance beam on a Fighter's front zone: the rounds or ticks the gate
-## swallows, and what passes whole afterwards.
+## (j) The Fighter cannon on a Fighter's front zone: the rounds the gate swallows, and what passes
+## whole afterwards.
 func _case_weapons() -> void:
 	# The Fighter cannon: 6.5 rounds a second of 5.5.
 	var cd: Dictionary = Weapons.WEAPONS["fighter_cannon"]
@@ -523,38 +524,6 @@ func _case_weapons() -> void:
 	_expect(passed_after >= 1, "(j) no cannon round passed whole after the gate")
 	print("shield_gate_check: (j) the Fighter cannon: the zone broke on round %d, the gate swallowed %d rounds, %d passed whole after it" % [broke_at, swallowed, passed_after])
 	_put(s)
-	# The Lance beam: 34 a second in ticks of 1/60, strength 17.
-	var ld: Dictionary = Weapons.WEAPONS["lance_beam"]
-	var dps := float(ld["dps"])
-	var b := _ship("fighter")
-	var lost_ticks := 0
-	var broke_tick := -1
-	var pass_ticks := 0
-	var n := 0
-	while n < 600:
-		var info := _note(_front(), Rules.W_LANCE)
-		info.strength = dps * 0.5
-		var gated := b.shields.gate_left[Rules.ZONE_FRONT] > 0.0
-		var h0 := b.hull
-		b.take_hit(info, dps * DT)
-		if broke_tick >= 0 and gated:
-			lost_ticks += 1
-			_expect(b.hull == h0, "(j) a beam tick during the gate hurt the hull")
-		elif broke_tick >= 0 and not gated and b.hull < h0:
-			pass_ticks += 1
-		if broke_tick < 0 and b.shields.gate_left[Rules.ZONE_FRONT] > 0.0:
-			broke_tick = n
-			_expect(b.hull == h0, "(j) the beam tick that broke the zone hurt the hull")
-		b.shields.tick(DT, 1.0)
-		n += 1
-		if pass_ticks >= 5:
-			break
-	var want_lost := ceili(_gate_for(200.0) / DT)
-	_expect(broke_tick > 0, "(j) the beam never broke the zone")
-	_expect(absi(lost_ticks - want_lost) <= 2, "(j) the gate swallowed %d beam ticks, about %d were wanted" % [lost_ticks, want_lost])
-	_expect(pass_ticks >= 5, "(j) the beam did not pass whole after the gate (%d ticks)" % pass_ticks)
-	print("shield_gate_check: (j) the Lance beam: the zone broke on tick %d, the gate swallowed %d ticks (%.2f s), then %d ticks passed whole" % [broke_tick, lost_ticks, float(lost_ticks) * DT, pass_ticks])
-	_put(b)
 
 
 ## (k) A hit through Combat.apply_damage on a shielded Destroyer behaves as take_hit does.

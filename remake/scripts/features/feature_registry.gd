@@ -157,15 +157,13 @@ const FEATURES := [
 	["ms", preload("res://scripts/features/ms_nosmall.gd")],
 	# combat_roles fork (docs: FORK_MANIFEST.md). minion_cap: minions stop
 	# out-scaling pilots (MinionCapFeature). escort_pd: escorts make big ships
-	# deadly (EscortPdFeature). lance_role: the Lance hunts isolated big
-	# ships (LanceRoleFeature). routing_payoff: holding an energy routing
+	# deadly (EscortPdFeature). routing_payoff: holding an energy routing
 	# pays off (RoutingPayoffFeature). jungle_big: big ships in the jungle,
 	# REQ-CHANGE (JungleBigFeature). zoom_max: wider maximum zoom,
 	# REQ-CHANGE (ZoomMaxFeature). bomber_role: the Bomber carry-overs
 	# (BomberRoleFeature).
 	["minion_cap", preload("res://scripts/features/minion_cap.gd")],
 	["escort_pd", preload("res://scripts/features/escort_pd.gd")],
-	["lance_role", preload("res://scripts/features/lance_role.gd")],
 	["routing_payoff", preload("res://scripts/features/routing_payoff.gd")],
 	["jungle_big", preload("res://scripts/features/jungle_big.gd")],
 	["zoom_max", preload("res://scripts/features/zoom_max.gd")],

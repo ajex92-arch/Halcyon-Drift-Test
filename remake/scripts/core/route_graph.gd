@@ -22,6 +22,15 @@ extends RefCounted
 ## Steering around nearby asteroids on the way is the mover's job; the
 ## graph only makes sure a route exists.
 ##
+## Size levels: every dot and every link has a level, 0 for strike craft, 1
+## corvettes, 2 frigates, 3 capital ships and 4 for the lanes and bases. A ship
+## that asks at level L may use a dot or link whose level is L or higher, so a
+## level 0 ship may use everything and a level 4 ship only the lanes and bases.
+## The "small or not" calls (nearest(), node_path(), costs_to(), entry() and
+## path()) are wrappers: small asks at level 0, not small at level 4. The
+## matching *_level() calls take the level itself. The map builder still calls
+## add_node() and connect_nodes() with a flag, which gives level 0 or level 4.
+##
 ## A pilot's ship asks with its radius (path(from, to, small, radius)). The
 ## way onto the road map is then not the nearest dot but the cheapest one the
 ## ship can really fly to (entry()): of the dots within ENTRY_RANGE, the one
@@ -59,14 +68,31 @@ const ENTRY_MARGIN := 6.0
 ## rock's margin, and its first few units would call every line blocked by
 ## the very rock it is leaving.
 const ENTRY_START := 12.0
+## Size level 0: strike craft may use every dot and link.
+const LEVEL_STRIKE := 0
+## Size level 1: corvettes.
+const LEVEL_CORVETTE := 1
+## Size level 2: frigates.
+const LEVEL_FRIGATE := 2
+## Size level 3: capital ships.
+const LEVEL_CAPITAL := 3
+## Size level 4: the lanes and the bases, which every ship may use.
+const LEVEL_LANES := 4
 
 ## Where every dot is (index = dot number).
 var pos: PackedVector2Array = PackedVector2Array()
-## 1 = node lies inside the jungle (small ships only).
+## 1 = node lies inside the jungle (small ships only). Kept in step with
+## `level`: 1 exactly when the dot's level is below LEVEL_LANES.
 var jungle: PackedByteArray = PackedByteArray()
-## adj[i] = Array of [neighbor:int, small_only:bool, cost:float]
+## The size level of every dot (index = dot number): a ship that asks at level
+## L may use the dot when this is L or higher. A map builder may raise a dot's
+## level after linking by writing level[i] directly (the new map's builder
+## does), but then it must also write jungle[i] the same way.
+var level: PackedByteArray = PackedByteArray()
+## adj[i] = Array of [neighbor:int, small_only:bool, cost:float, level:int]
 ## (every link from dot i: the dot at the other end, whether it is
-## small-ships-only, and its length in world units).
+## small-ships-only, its length in world units, and its size level; the bool
+## is true exactly when the level is below LEVEL_LANES).
 var adj: Array = []
 ## Optional func(a: Vector2, b: Vector2) -> bool: true if a ship can fly
 ## straight from a to b (World sets it to an asteroid segment test). Used
@@ -82,16 +108,25 @@ var clear_pad_fn: Callable = Callable()
 ## for want of any way between the dots. PilotFlight reads it right after
 ## asking.
 var no_entry := false
-## Remembered node_path() answers: key (from, to, small) -> the dot list.
+## Remembered node_path() answers: key (from, to, level) -> the dot list.
 var _cache := {}
-## Remembered costs_to() answers: key (to, small) -> the cost table.
+## Remembered costs_to() answers: key (to, level) -> the cost table.
 var _cost_cache := {}
 
 
 ## Add a dot at `p` (`in_jungle` = small ships only) and return its number.
+## A wrapper: a jungle dot gets level 0, any other dot level 4.
 func add_node(p: Vector2, in_jungle: bool) -> int:
+	return add_node_level(p, LEVEL_STRIKE if in_jungle else LEVEL_LANES)
+
+
+## Add a dot at `p` with size level `lv` and return its number. The level is
+## clamped into 0 to 4 (silently). A dot below level 4 is a jungle dot.
+func add_node_level(p: Vector2, lv: int) -> int:
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
 	pos.append(p)
-	jungle.append(1 if in_jungle else 0)
+	jungle.append(1 if lv < LEVEL_LANES else 0)
+	level.append(lv)
 	adj.append([])
 	return pos.size() - 1
 
@@ -99,13 +134,24 @@ func add_node(p: Vector2, in_jungle: bool) -> int:
 ## Link dots `a` and `b` both ways, costing the distance between them.
 ## `small_only` = only small ships may use this link. Linking a dot to
 ## itself does nothing. Forgets every remembered route (they may be
-## shorter now).
+## shorter now). A wrapper: a small-only link gets level 0, any other level 4.
 func connect_nodes(a: int, b: int, small_only: bool) -> void:
+	connect_nodes_level(a, b, LEVEL_STRIKE if small_only else LEVEL_LANES)
+
+
+## Link dots `a` and `b` both ways with size level `lv` (clamped into 0 to 4,
+## silently), costing the distance between them. Linking a dot to itself does
+## nothing. Forgets every remembered route. A second link on the same pair adds
+## a second pair of entries, as connect_nodes() always did; for the routes it
+## acts like the higher of the two levels, because a ship uses any entry whose
+## level is high enough.
+func connect_nodes_level(a: int, b: int, lv: int) -> void:
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
 	if a == b:
 		return
 	var cost := pos[a].distance_to(pos[b])
-	(adj[a] as Array).append([b, small_only, cost])
-	(adj[b] as Array).append([a, small_only, cost])
+	(adj[a] as Array).append([b, lv < LEVEL_LANES, cost, lv])
+	(adj[b] as Array).append([a, lv < LEVEL_LANES, cost, lv])
 	_cache.clear()
 	_cost_cache.clear()
 
@@ -121,12 +167,19 @@ func node_count() -> int:
 ## nearest usable dots, nearest first, return the first one clear_fn says
 ## we can fly straight to; if none (or there is no clear_fn), the nearest.
 ## -1 if there are no usable dots. Big ships (`small` false) skip jungle
-## dots.
+## dots. A wrapper: small asks at level 0, not small at level 4.
 func nearest(p: Vector2, small: bool) -> int:
+	return nearest_level(p, LEVEL_STRIKE if small else LEVEL_LANES)
+
+
+## The same as nearest() for a ship that asks at size level `lv` (clamped into
+## 0 to 4, silently): it may use the dots whose level is `lv` or higher.
+func nearest_level(p: Vector2, lv: int) -> int:
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
 	# Every usable dot with its (squared) distance, nearest first.
 	var cands: Array = []
 	for i in pos.size():
-		if not small and jungle[i] == 1:
+		if level[i] < lv:
 			continue
 		cands.append([p.distance_squared_to(pos[i]), i])
 	if cands.is_empty():
@@ -145,12 +198,21 @@ func nearest(p: Vector2, small: bool) -> int:
 ## The A* search described at the top. Big ships (`small` false) may not
 ## use small-only links or jungle dots. Answers are remembered, except when
 ## some dots are `banned`: the route then goes round them (a ban never applies
-## to the dots `a` and `b`) and is not remembered.
+## to the dots `a` and `b`) and is not remembered. A wrapper: small asks at
+## level 0, not small at level 4.
 func node_path(a: int, b: int, small: bool, banned := PackedInt32Array()) -> PackedInt32Array:
+	return node_path_level(a, b, LEVEL_STRIKE if small else LEVEL_LANES, banned)
+
+
+## The same as node_path() for a ship that asks at size level `lv` (clamped into
+## 0 to 4, silently): it may not use a link or a dot (other than `a`) whose
+## level is below `lv`.
+func node_path_level(a: int, b: int, lv: int, banned := PackedInt32Array()) -> PackedInt32Array:
 	if a < 0 or b < 0:
 		return PackedInt32Array()
-	# Asked before? (The key packs a, b and small into one number.)
-	var key := (a * 65536 + b) * 2 + (1 if small else 0)
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
+	# Asked before? (The key packs a, b and the level into one number.)
+	var key := (a * 65536 + b) * 8 + lv
 	var use_cache := banned.is_empty()
 	if use_cache and _cache.has(key):
 		return _cache[key]
@@ -185,9 +247,9 @@ func node_path(a: int, b: int, small: bool, banned := PackedInt32Array()) -> Pac
 			var nb: int = e[0]
 			if closed[nb] == 1:
 				continue
-			if e[1] and not small:
+			if int(e[3]) < lv:
 				continue
-			if not small and jungle[nb] == 1:
+			if level[nb] < lv:
 				continue
 			if nb != b and banned.has(nb):
 				continue
@@ -222,10 +284,18 @@ func node_path(a: int, b: int, small: bool, banned := PackedInt32Array()) -> Pac
 ## node_path() (big ships may not use small-only links or jungle dots). It is
 ## what lets entry() weigh every possible first dot at once. Answers are
 ## remembered until a link is added. An empty table for no dot (`b` below 0).
+## A wrapper: small asks at level 0, not small at level 4.
 func costs_to(b: int, small: bool) -> PackedFloat32Array:
+	return costs_to_level(b, LEVEL_STRIKE if small else LEVEL_LANES)
+
+
+## The same as costs_to() for a ship that asks at size level `lv` (clamped into
+## 0 to 4, silently): it may not use a link or a dot whose level is below `lv`.
+func costs_to_level(b: int, lv: int) -> PackedFloat32Array:
 	if b < 0:
 		return PackedFloat32Array()
-	var key := b * 2 + (1 if small else 0)
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
+	var key := b * 8 + lv
 	if _cost_cache.has(key):
 		return _cost_cache[key]
 	# g = cheapest known cost to b (INF = not reached yet); closed = 1 once final.
@@ -247,9 +317,9 @@ func costs_to(b: int, small: bool) -> PackedFloat32Array:
 			var nb: int = e[0]
 			if closed[nb] == 1:
 				continue
-			if e[1] and not small:
+			if int(e[3]) < lv:
 				continue
-			if not small and jungle[nb] == 1:
+			if level[nb] < lv:
 				continue
 			var ng: float = g[cur] + float(e[2])
 			if ng < g[nb]:
@@ -267,17 +337,26 @@ func costs_to(b: int, small: bool) -> PackedFloat32Array:
 ## ENTRY_TRIES are tested). Big ships (`small` false) skip jungle dots, and no
 ## dot in `banned` is used (PilotFlight bans a dot it was flying to when the
 ## ship got stalled on the way). Without a clear_pad_fn it is just nearest().
+## A wrapper: small asks at level 0, not small at level 4.
 func entry(p: Vector2, b: int, small: bool, radius: float, banned := PackedInt32Array()) -> int:
+	return entry_level(p, b, LEVEL_STRIKE if small else LEVEL_LANES, radius, banned)
+
+
+## The same as entry() for a ship that asks at size level `lv` (clamped into 0
+## to 4, silently): it uses only the dots (and, through costs_to_level(), the
+## links) whose level is `lv` or higher.
+func entry_level(p: Vector2, b: int, lv: int, radius: float, banned := PackedInt32Array()) -> int:
 	if b < 0:
 		return -1
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
 	if not clear_pad_fn.is_valid():
-		return nearest(p, small)
+		return nearest_level(p, lv)
 	# Step 1: every usable dot in range that has a way on to b, with its total
 	# cost, cheapest first (equal costs: the lower dot number).
-	var costs := costs_to(b, small)
+	var costs := costs_to_level(b, lv)
 	var cands: Array = []
 	for i in pos.size():
-		if (not small and jungle[i] == 1) or costs[i] == INF or banned.has(i):
+		if level[i] < lv or costs[i] == INF or banned.has(i):
 			continue
 		var d := p.distance_to(pos[i])
 		if d <= ENTRY_RANGE:
@@ -309,16 +388,24 @@ func dot_at(p: Vector2) -> int:
 ## when there is none the route is empty and no_entry is true; with 0 it is the
 ## nearest dot, as for minions and drones. The dots in `banned` are not used: not as the way onto the map and not on the
 ## way (the route goes round them; with every route cut it is empty).
+## A wrapper: small asks at level 0, not small at level 4.
 func path(from: Vector2, to: Vector2, small: bool, radius: float = 0.0, banned := PackedInt32Array()) -> PackedVector2Array:
-	var b := nearest(to, small)
+	return path_level(from, to, LEVEL_STRIKE if small else LEVEL_LANES, radius, banned)
+
+
+## The same as path() for a ship that asks at size level `lv` (clamped into 0
+## to 4, silently).
+func path_level(from: Vector2, to: Vector2, lv: int, radius: float = 0.0, banned := PackedInt32Array()) -> PackedVector2Array:
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
+	var b := nearest_level(to, lv)
 	var a: int
 	no_entry = false
 	if radius > 0.0:
-		a = entry(from, b, small, radius, banned)
+		a = entry_level(from, b, lv, radius, banned)
 		no_entry = a < 0 and b >= 0
 	else:
-		a = nearest(from, small)
-	var ids := node_path(a, b, small, banned)
+		a = nearest_level(from, lv)
+	var ids := node_path_level(a, b, lv, banned)
 	var out := PackedVector2Array()
 	if ids.is_empty():
 		return out

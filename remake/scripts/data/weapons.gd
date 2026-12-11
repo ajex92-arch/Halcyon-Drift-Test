@@ -84,7 +84,7 @@ extends RefCounted
 ##             and faster one takes a share (see BlastScale). Missing = the
 ##             weapon is not a blast weapon and every target takes the whole
 ##             hit
-##   energy    energy per shot (beams: per second while firing)
+##   energy    energy per shot (beams: per second while firing; the Lance's bolt: once, when it leaves)
 ##             (taken from a pilot ship's battery; minions, turrets,
 ##             monsters and the mothership shoot for free)
 ##   turn      turret slew rate (rad/s) for turret/auto mounts
@@ -93,7 +93,10 @@ extends RefCounted
 ##   small_bonus  extra multiplier vs SMALL targets
 ##             (1.25 = +25% damage against size class 0; missing = 1.0;
 ##             applied only while the damage modifiers are kept)
-##   beam      true for continuous beams: dps, range, on (s), off (s), width
+##   beam      true for beams (an instant line that hurts the first thing on it): dps,
+##             range, on (s), off (s), width. The Lance's bolt is a beam too, but it is
+##             one committed hit and a recharge, not a stream: it has "recharge" and
+##             "delay" (below) and no dps, on or off
 ##             dps   damage per second while it hits, before the damage
 ##                   table (and before shields and resistances)
 ##             range how long the beam is (world units)
@@ -101,6 +104,13 @@ extends RefCounted
 ##                   as long as the trigger is held
 ##             off   the rest between bursts (seconds)
 ##             width how thick the beam is drawn (world units; only looks)
+##   recharge, delay, strength   the Lance's bolt (a beam with "recharge"): the bolt leaves
+##             "delay" seconds after a fresh press of the trigger (counted in whole ticks),
+##             along the nose at that moment, and does "dmg" once, before the damage
+##             table. Then the gun recharges for "recharge" seconds (fire-rate gear
+##             shortens it) and ignores the trigger until then. "energy" is taken once, when
+##             the bolt leaves. "strength" is its strength against armour (a beam without
+##             it counts half its dps). See WeaponMount, the bolt path
 ##   prefer    for auto mounts: "torp_small" (PD), "small" (flak), "large"
 ##             (what an automatic gun shoots first: "torp_small" = enemy
 ##             torpedoes and small craft, "small" = small craft, "large" =
@@ -153,7 +163,7 @@ const WEAPONS := {
 	# heavy_cannon: Destroyer and Battlecruiser. ion_turret: Battlecruiser.
 	"scout_gun": {"label": "Pulse gun", "kind": "bolt", "rate": 4.0, "dmg": 4.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1150.0, "life": 0.6, "spread": 0.05, "radius": 2.6, "pellets": 1, "energy": 2.5, "spray_tight": 2, "spray_open": 6, "spray_wait": 0.3, "spray_settle": 0.4},
 	"fighter_cannon": {"label": "Twin autocannon", "kind": "bolt", "rate": 6.5, "dmg": 5.5, "pierce": PIERCE_SLUG_LIGHT, "speed": 1200.0, "life": 0.65, "spread": 0.035, "radius": 3.2, "pellets": 1, "energy": 2.0, "small_bonus": 1.25, "spray_tight": 2, "spray_open": 8, "spray_wait": 0.3, "spray_settle": 0.4},
-	"lance_beam": {"label": "Lance beam", "kind": "lance", "beam": true, "dps": 34.0, "pierce": PIERCE_BEAM, "range": 640.0, "on": 0.0, "off": 0.0, "width": 3.0, "energy": 14.0},
+	"lance_beam": {"label": "Lance bolt", "kind": "lance", "beam": true, "dmg": 63.0, "delay": 0.1, "recharge": 1.5, "strength": 17.0, "pierce": PIERCE_BEAM, "range": 800.0, "width": 3.0, "energy": 22.0},
 	"torpedo": {"label": "Fusion torpedo", "kind": "torp", "rate": 1.0, "dmg": 100.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 520.0, "life": 2.3, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 15.0, "torp_hp": 20.0, "homing": 0.0, "windup": 1.5, "ready": 1.5, "reload": 1.0, "lanes": 3, "lane_gap": 12.0, "fan_wide": 18.0, "fan_tight": 3.0, "fan_points": 360, "arm": 200.0},
 	"tail_gun": {"label": "Tail gun", "kind": "bolt", "rate": 5.0, "dmg": 3.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1300.0, "life": 0.45, "spread": 0.07, "radius": 2.4, "pellets": 1, "energy": 0.0, "turn": 4.0, "prefer": "small"},
 	"light_turret": {"label": "Light turret", "kind": "bolt", "rate": 3.0, "dmg": 7.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1050.0, "life": 0.7, "spread": 0.04, "radius": 3.0, "pellets": 1, "energy": 3.0, "turn": 3.0},

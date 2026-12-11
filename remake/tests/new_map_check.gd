@@ -181,7 +181,7 @@ func _run_cases() -> void:
 	_case("N08 sizes: the turret and post radii are the base number times the plan's scale, and exactly the base number on the standard plan", _n08())
 	_case("N09 rocks: with rocks_breakable false damage() changes nothing and with true it still destroys a rock", _n09())
 	_case("N11 removals: the faint holder fill of every site, the lane and node names and the dashed lane line are no longer drawn", _n11())
-	_case("N11b state rings: the world view draws the state ring of a non-plain site, and no ring is drawn for a plain one", _n11b())
+	_case("N11b state rings: the world view draws the state ring of a building, contested or locked site, and no ring is drawn for any other state", _n11b())
 	_case("N12 the new map's numbers", _n12())
 	_case("N13 restore: the plan that was in play at the start is in play again after the check", _n13())
 
@@ -703,7 +703,7 @@ func _n11() -> Array:
 	return bad
 
 
-## N11b: the world view draws the state ring of a building or contested site, once and
+## N11b: the world view draws the state ring of a building, contested or locked site, once, after the state condition and
 ## inside the state branch only (read as text; the plain site gets no ring).
 func _n11b() -> Array:
 	var bad: Array = []
@@ -714,7 +714,7 @@ func _n11b() -> Array:
 	var branch := 'if String(v["state"]) != SiteMarks.PLAIN:'
 	var ring := 'SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)'
 	var word := '_draw_word(SiteMarks.word_world(v), r)'
-	var cond := 'if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED:'
+	var cond := 'if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED or String(v["state"]) == TurretSite.LOCKED:'
 	var bi := rn.find(branch)
 	if bi < 0:
 		bad.append("the world view's state branch is missing")
@@ -729,9 +729,12 @@ func _n11b() -> Array:
 		bad.append("the world view draws a ring outside the state branch (the ring call must occur exactly once)")
 	if bi >= 0:
 		var wi2 := rn.find(word, bi)
+		var ri2 := rn.find(ring, bi)
 		var ci := rn.find(cond, bi)
 		if ci < 0 or wi2 < 0 or ci > wi2:
-			bad.append("the state ring is not limited to the building and contested states")
+			bad.append("the state ring is not limited to the building, contested and locked states")
+		elif ri2 >= 0 and ri2 < ci:
+			bad.append("the ring call comes before the state condition")
 	return bad
 
 
@@ -772,12 +775,25 @@ func _n12() -> Array:
 	var want_ent := 2 * (_td["entrances"] as Array).size() - flagged
 	if m.entrances.size() != want_ent:
 		bad.append("%d entrances, want %d" % [m.entrances.size(), want_ent])
-	# The rocks: each rock of the file followed by its partner, then the unpaired ones.
+	# The rocks: first the gate walls' rocks (the plan step lays them before the
+	# file's rocks; each rock of a "mirror" wall followed by its partner), then each
+	# rock of the file followed by its partner, then the unpaired ones.
 	var plain: Array = []
 	for i in m.rock_pos.size():
 		if m.rock_node[i] == 0:
 			plain.append([m.rock_pos[i], float(m.rock_r[i])])
 	var want: Array = []
+	if MapLayout.SYMMETRY == "half_turn":
+		var corridors: Array = []
+		for id: String in MapLayout.LANE_ORDER:
+			var l: Dictionary = MapLayout.LANES[id]
+			corridors.append({"id": id, "pts": PackedVector2Array(l["points"]), "half": float(l["half"])})
+		for rec: Dictionary in MapLayout.GATE_WALLS:
+			for gr: Dictionary in MapBuilderPlan.lay_wall(rec, corridors):
+				var gp: Vector2 = gr["p"]
+				want.append([gp, float(gr["r"])])
+				if bool(rec["mirror"]) and gp.distance_to(MapLayout.partner(gp)) > 1.0:
+					want.append([MapLayout.partner(gp), float(gr["r"])])
 	for rk: Array in _td["rocks"]:
 		var p := Vector2(float(rk[0]), float(rk[1]))
 		want.append([p, float(rk[2])])
@@ -786,6 +802,13 @@ func _n12() -> Array:
 			want.append([q, float(rk[2])])
 	for rk: Array in _td["rocks_unpaired"]:
 		want.append([Vector2(float(rk[0]), float(rk[1])), float(rk[2])])
+	# The pebbles (the optional key) come last, each followed by its partner.
+	for pb: Array in _td.get("pebbles", []):
+		var pp := Vector2(float(pb[0]), float(pb[1]))
+		want.append([pp, float(pb[2])])
+		var pq := Vector2(w - pp.x, h - pp.y)
+		if pp.distance_to(pq) > 1.0:
+			want.append([pq, float(pb[2])])
 	if plain.size() != want.size():
 		bad.append("%d plain rocks, want %d" % [plain.size(), want.size()])
 	else:

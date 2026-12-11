@@ -117,6 +117,26 @@ extends RefCounted
 ##     repair_drones   repair drones it carries (Logistics Corvette)
 ##     aura            true = buffs nearby allies (Support Corvette;
 ##                     WorldSupport reads it)
+##   The slot frame (CS1; not read by any code yet, the parts functions in
+##   fit.gd and the check in tests/fit_check.gd read it):
+##     tonnage       how much the fitted parts may weigh in all [tonnage points];
+##                   999 on every hull for now, so nothing legal today is refused
+##     actives       the hull's special ability as a one-item list (the same id as
+##                   "special"; empty for a hull with no ability)
+##     slots         the places a part can go, in this order: one slot per entry
+##                   of mounts (the mount's own id, else "m" plus its place in
+##                   the list), then util1 and util2, engine, active and ancient.
+##                   Each slot is {id, kind: gun|ordnance|utility|engine|active|
+##                   ancient, size: 1 small .. 4 capital (a part of this size or
+##                   smaller fits), types: the mount types a gun slot takes (empty
+##                   for the other kinds), stock: the part id a slot holds when the
+##                   build names nothing ("" = empty)}. The ancient slot sits
+##                   outside the frame and the tonnage.
+##                   Gun and ordnance slot sizes are written by hand for each slot (CS3 stage A):
+##                   the Lance's gun is size 2, the Bomber's torpedo size 3, the frigates'
+##                   point-defence guns size 1, and the two capitals keep size 4 on every gun until
+##                   weapon parts exist. They are not worked out from the hull's size class; the check
+##                   in tests/fit_check.gd holds the table.
 ##
 ## WHO USES IT: Ship.setup() reads a hull and builds its guns; ShipStats
 ## reads the defence and battery numbers (the flight numbers are in Handling);
@@ -151,6 +171,14 @@ const HULLS := {
 		"energy": 100.0, "energy_regen": 30.0,
 		"vision": 3000.0, "radius": 9.0, "length": 20.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 1,
+		"tonnage": 999, "actives": ["ping"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 1, "types": ["fixed"], "stock": "scout_gun"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "ping"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "scout_gun", "type": "fixed", "off": Vector2(10, 0), "arc": 0.0}],
 		"special": "ping", "special_cd": 14.0, "special_energy": 35.0,
 		"special_label": "Ping", "special_info": "reveals every enemy within 4,500 for 3s, even behind asteroids",
@@ -169,25 +197,40 @@ const HULLS := {
 		"energy": 100.0, "energy_regen": 26.0,
 		"vision": 2400.0, "radius": 12.0, "length": 26.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 1,
+		"tonnage": 999, "actives": ["snap"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 1, "types": ["fixed"], "stock": "fighter_cannon"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "snap"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "fighter_cannon", "type": "fixed", "off": Vector2(12, 0), "arc": 0.0}],
 		"special": "snap", "special_cd": 8.0, "special_energy": 20.0,
 		"special_label": "Snap turn", "special_info": "turns twice as fast for 1.5s",
 	},
-	# Lance Fighter (small): a beam fighter, unlocked by Lance Beams research.
+	# Lance Fighter (small): a heavy fighter with one committed bolt and a recharge, unlocked by Lance Bolts research.
 	"lance": {
 		"label": "Lance Fighter", "size": 0, "price": 300.0, "unlock": "lanceBeams",
 		"roles": ["heavy_hitter", "beam"],
 		"blurb": "Heavy Strike Craft",
 		"blurb_removed": "Heavy Strike Craft",
-		"hull": 110.0, "shield": 220.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		"hull": 130.0, "shield": 240.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
 		# Thin rear (starting value, tuned with the user)
 		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 120.0, "energy_regen": 32.0,
-		"vision": 2400.0, "radius": 13.0, "length": 30.0,
+		"vision": 2400.0, "radius": 15.0, "length": 30.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 2,
+		"tonnage": 999, "actives": [], "slots": [
+			{"id": "m1", "kind": "gun", "size": 2, "types": ["fixed"], "stock": "lance_beam"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": ""},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "lance_beam", "type": "fixed", "off": Vector2(15, 0), "arc": 0.0}],
-		"special": "overload", "special_cd": 12.0, "special_energy": 30.0,
-		"special_label": "Overload", "special_info": "beam damage +60% for 2.5s",
+		"special": "", "special_cd": 0.0, "special_energy": 0.0,
 	},
 	# Bomber (small, but slow and without a booster): torpedoes against big
 	# targets, unlocked by Fusion Bombs research.
@@ -200,6 +243,15 @@ const HULLS := {
 		"energy": 120.0, "energy_regen": 22.0,
 		"vision": 2300.0, "radius": 17.0, "length": 46.0,
 		"sections": [1, 1, 1], "spine": 0.0, "armour": 3,
+		"tonnage": 999, "actives": ["focus"], "slots": [
+			{"id": "m1", "kind": "ordnance", "size": 3, "types": ["fixed"], "stock": "torpedo"},
+			{"id": "m2", "kind": "gun", "size": 1, "types": ["auto"], "stock": "tail_gun"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "focus"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "torpedo", "type": "fixed", "off": Vector2(24, 0), "arc": 0.0},
 				{"w": "tail_gun", "type": "auto", "off": Vector2(-10.9, 0), "arc": 60.0, "face": 180.0}],
 		"special": "focus", "special_cd": 7.0, "special_energy": 25.0,
@@ -215,6 +267,14 @@ const HULLS := {
 		"energy": 150.0, "energy_regen": 22.0,
 		"vision": 2600.0, "radius": 44.0, "length": 95.0,
 		"sections": [1, 1, 2], "spine": 0.0, "armour": 10,
+		"tonnage": 999, "actives": ["emergency_repair"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 2, "types": ["turret"], "stock": "light_turret"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "emergency_repair"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "light_turret", "type": "turret", "off": Vector2(20, 0), "arc": 100.0}],
 		"repair_drones": 2,
 		"special": "emergency_repair", "special_cd": 18.0, "special_energy": 50.0,
@@ -231,6 +291,14 @@ const HULLS := {
 		"energy": 180.0, "energy_regen": 30.0,
 		"vision": 4200.0, "radius": 44.0, "length": 90.0,
 		"sections": [1, 1, 2], "spine": 0.0, "armour": 5,
+		"tonnage": 999, "actives": ["jam"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 2, "types": ["turret"], "stock": "light_turret"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "jam"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [{"w": "light_turret", "type": "turret", "off": Vector2(16, 0), "arc": 130.0}],
 		"aura": true,
 		"special": "jam", "special_cd": 16.0, "special_energy": 60.0,
@@ -247,6 +315,16 @@ const HULLS := {
 		"energy": 200.0, "energy_regen": 25.0,
 		"vision": 2700.0, "radius": 87.5, "length": 262.5,
 		"sections": [1, 1, 3], "spine": 93.0, "hit_r": 73.0, "spine_off": -3.0, "armour": 25,
+		"tonnage": 999, "actives": ["brace"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 3, "types": ["turret"], "stock": "flak_battery"},
+			{"id": "m2", "kind": "gun", "size": 1, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "m3", "kind": "gun", "size": 1, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "brace"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [
 			{"w": "flak_battery", "type": "turret", "off": Vector2(50, 0), "arc": 160.0},
 			{"w": "pd_gun", "type": "auto", "off": Vector2(-62.5, -50), "arc": 180.0},
@@ -266,6 +344,15 @@ const HULLS := {
 		"energy": 220.0, "energy_regen": 30.0,
 		"vision": 2900.0, "radius": 85.0, "length": 275.0,
 		"sections": [1, 1, 3], "spine": 148.0, "hit_r": 56.0, "spine_off": 8.0, "armour": 22,
+		"tonnage": 999, "actives": ["capdump"], "slots": [
+			{"id": "m1", "kind": "gun", "size": 3, "types": ["fixed"], "stock": "ion_cannon"},
+			{"id": "m2", "kind": "gun", "size": 1, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "capdump"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"mounts": [
 			{"w": "ion_cannon", "type": "fixed", "off": Vector2(125, 0), "arc": 0.0},
 			{"w": "pd_gun", "type": "auto", "off": Vector2(-50, 0), "arc": 180.0},
@@ -283,6 +370,24 @@ const HULLS := {
 		"energy": 300.0, "energy_regen": 35.0,
 		"vision": 3100.0, "radius": 180.0, "length": 630.0,
 		"sections": [2, 2, 3], "spine": 382.0, "hit_r": 131.0, "spine_off": -7.0, "armour": 50,
+		"tonnage": 999, "actives": ["overcharge"], "slots": [
+			{"id": "heavy_fore_port", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_fore_stbd", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_aft_port", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_aft_stbd", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "chaser_fore", "kind": "gun", "size": 4, "types": ["turret"], "stock": "light_turret"},
+			{"id": "chaser_aft", "kind": "gun", "size": 4, "types": ["turret"], "stock": "light_turret"},
+			{"id": "pd_fore_port", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "pd_fore_stbd", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "pd_aft", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "flak_port", "kind": "gun", "size": 4, "types": ["auto"], "stock": "flak_auto"},
+			{"id": "flak_stbd", "kind": "gun", "size": 4, "types": ["auto"], "stock": "flak_auto"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "overcharge"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"section_weights": [3, 3, 3, 3, 5, 5, 5, 5, 5, 5],
 		"shield_weights": [[0.15, 0.15, 0.35, 0.35], [0.30, 0.10, 0.30, 0.30], [0.10, 0.30, 0.30, 0.30], [0.10, 0.10, 0.55, 0.25], [0.10, 0.10, 0.25, 0.55]],
 		"shield_swing": 3.0,
@@ -313,6 +418,27 @@ const HULLS := {
 		"energy": 400.0, "energy_regen": 40.0,
 		"vision": 3300.0, "radius": 240.0, "length": 840.0,
 		"sections": [2, 2, 4], "spine": 518.0, "hit_r": 170.0, "spine_off": -9.0, "armour": 75,
+		"tonnage": 999, "actives": ["broadside"], "slots": [
+			{"id": "ion_port", "kind": "gun", "size": 4, "types": ["turret"], "stock": "ion_turret"},
+			{"id": "ion_stbd", "kind": "gun", "size": 4, "types": ["turret"], "stock": "ion_turret"},
+			{"id": "heavy_fore_port", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_fore_stbd", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_aft_port", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "heavy_aft_stbd", "kind": "gun", "size": 4, "types": ["turret"], "stock": "heavy_cannon"},
+			{"id": "chaser_fore", "kind": "gun", "size": 4, "types": ["turret"], "stock": "light_turret"},
+			{"id": "chaser_aft", "kind": "gun", "size": 4, "types": ["turret"], "stock": "light_turret"},
+			{"id": "pd_fore_port", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "pd_fore_stbd", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "pd_aft_port", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "pd_aft_stbd", "kind": "gun", "size": 4, "types": ["auto"], "stock": "pd_gun"},
+			{"id": "flak_port", "kind": "gun", "size": 4, "types": ["auto"], "stock": "flak_auto"},
+			{"id": "flak_stbd", "kind": "gun", "size": 4, "types": ["auto"], "stock": "flak_auto"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "broadside"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
 		"section_weights": [3, 3, 3, 3, 5, 5, 5, 5, 5, 5, 5, 5],
 		"shield_weights": [[0.15, 0.15, 0.35, 0.35], [0.30, 0.10, 0.30, 0.30], [0.10, 0.30, 0.30, 0.30], [0.10, 0.10, 0.55, 0.25], [0.10, 0.10, 0.25, 0.55]],
 		"shield_swing": 3.0,

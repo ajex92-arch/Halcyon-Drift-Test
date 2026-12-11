@@ -300,6 +300,10 @@ func _ships() -> void:
 			world.profiles.append(p)
 			var s := world.launch(p)
 			s.controller = null
+			# A Cinder ship launches off the far Cinder mothership, where no painter is in
+			# the camera's view and none looks; move it in beside the first ship.
+			if team == Rules.CINDER:
+				s.global_position = ships[0].global_position + Vector2(70.0 * float(ships.size()), 0.0)
 			ships.append(s)
 	for _i in 5:
 		await get_tree().process_frame
@@ -318,8 +322,11 @@ func _ships() -> void:
 		var tname := "Aurelian" if s.team == Rules.HALCYON else "Cinder"
 		var label := "%s %s" % [tname, s.hull_id]
 		var seen := 0
+		var enough: bool = v._kicks.ages.size() >= s.mounts.size()
+		_check("%s: the painter has an age for each of its %d guns" % [label, s.mounts.size()], enough, "%d ages" % v._kicks.ages.size())
 		for i in s.mounts.size():
-			seen += 1 if v._kicks.ages[i] < 0.5 else 0
+			if i < v._kicks.ages.size():
+				seen += 1 if v._kicks.ages[i] < 0.5 else 0
 		_check("%s: the painter saw the shot of every one of its %d guns" % [label, s.mounts.size()], seen == s.mounts.size(), "%d seen" % seen)
 		_check("%s: looking left the cooldown alone" % label, (s.mounts[0] as WeaponMount).cd == cds[s])
 		if s.hull_id == "scout" or s.hull_id == "fighter":
@@ -333,5 +340,5 @@ func _ships() -> void:
 	var aged := 0
 	for s: Ship in ships:
 		var v := s.get_node("Visual") as ShipVisual
-		aged += 1 if absf(float(v._kicks.ages[0]) - 0.19) < 0.011 else 0
+		aged += 1 if v._kicks.ages.size() > 0 and absf(float(v._kicks.ages[0]) - 0.19) < 0.011 else 0
 	_check("a shot ages with the match clock, in every ship", aged == ships.size(), "%d of %d" % [aged, ships.size()])

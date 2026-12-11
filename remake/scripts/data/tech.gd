@@ -127,7 +127,7 @@ const COLUMN_LABEL := {"fighter": "Fighter", "research": "General", "corvette": 
 const TECHS := {
 	# Fighter column.
 	"fusionBombs": {"label": "Fusion Bombs", "column": "fighter", "req": [], "cost": 500.0, "time": 45.0, "effect": {"unlock_ship": "bomber"}, "blurb": "Unlocks the Bomber."},
-	"lanceBeams": {"label": "Lance Beams", "column": "fighter", "req": [], "cost": 550.0, "time": 45.0, "effect": {"unlock_ship": "lance"}, "blurb": "Unlocks the Lance Fighter."},
+	"lanceBeams": {"label": "Lance Bolts", "column": "fighter", "req": [], "cost": 550.0, "time": 45.0, "effect": {"unlock_ship": "lance"}, "blurb": "Unlocks the Lance Fighter."},
 	"scoutEmp": {"label": "Scout EMP", "column": "fighter", "req": [], "cost": 300.0, "time": 15.0, "effect": {"scout_emp": true}, "blurb": "Scout Ping also stalls enemy engines within 900 for 3s."},
 	"improvedBombs": {"label": "Steady Sights", "column": "fighter", "req": ["fusionBombs"], "cost": 500.0, "time": 25.0, "effect": {"fan_gain": 1}, "blurb": "The Bomber's fan closes faster: tight in 2 s instead of 3 s."},
 	"torpedoArmor": {"label": "Armoured Torpedoes", "column": "fighter", "req": ["improvedBombs"], "cost": 450.0, "time": 25.0, "effect": {"torp_hp": 0.5}, "blurb": "Bomber torpedoes take 50% more to shoot down."},

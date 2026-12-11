@@ -49,7 +49,7 @@ extends RefCounted
 ## who hits what (MOTHERSHIP_ATTACKER and the minion multipliers, the turret
 ## "backdoor" cut, the paint bonus, the asteroid multiplier), the flat half
 ## damage of a flak burst on a mothership, and the damage parts of the
-## lance_role, minion_cap and bomber_role variants. true: they are all
+## minion_cap and bomber_role variants. true: they are all
 ## removed, and every hit does its raw damage to every kind of target; the
 ## build starts like this. false: the game plays with all of them. This one
 ## constant is the default for every match; the option
@@ -230,7 +230,7 @@ const SMALL_CRAFT_PACE := 0.8
 ## Kind 0: "bolt", ordinary gun rounds (fighter guns, light turrets, minion
 ## guns, monster guns).
 const W_BOLT := 0
-## Kind 1: "lance", the Lance Fighter's beam.
+## Kind 1: "lance", the Lance Fighter's bolt.
 const W_LANCE := 1
 ## Kind 2: "torp", torpedoes: slow, hard-hitting, and they can be shot down.
 const W_TORP := 2
@@ -693,10 +693,6 @@ const VARIANT_DEFAULTS := {
 	## E2, EscortPdFeature: "on" = big ships' anti-strike-craft guns fire at
 	## x(0.6 + 0.2 x support), shields x0.7 when alone; ESCORTED / ISOLATED
 	"escort_pd": "off",
-	## E3, LanceRoleFeature: "on" = Lance beam x1.35 on a big ship's rear
-	## shield zone (not while the damage modifiers are removed); Lance pilots
-	## hunt isolated big ships and go round to their tail
-	"lance_role": "off",
 	## E4, RoutingPayoffFeature: "on" = holding Weapons / Shields / Thrusters
 	## long enough charges a one-shot bonus
 	"routing_payoff": "off",

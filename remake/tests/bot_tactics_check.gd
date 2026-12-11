@@ -23,7 +23,7 @@ extends Node
 ##   - (d) a second break waits out the cooldown;
 ##   - (e) after the cooldown a new break starts;
 ##   - (f) a Bomber never breaks (it takes the torpedo arm);
-##   - (g) the break never uses a special (no Snap turn, no ping, no Overload);
+##   - (g) the break never uses a special (no Snap turn, no ping);
 ##   - (h) the level table and the gate (team_break_turn(), BREAK_TURN and break_on());
 ##   - (i) the break uses no random draw (two seeds, same controls);
 ##   - (j) the break pays the turn cost (a Fighter keeps less speed with the cost than without);
@@ -511,7 +511,7 @@ func _case_f() -> void:
 ## the nose, the first break starts, and on every tick of it the special button is off and (Fighter) no Snap
 ## turn runs.
 func _case_g() -> void:
-	var label := "g the break never uses a special (no Snap, no ping, no Overload)"
+	var label := "g the break never uses a special (no Snap, no ping)"
 	var bad := ""
 	var ran_all := true
 	for hid: String in ["fighter", "scout", "lance"]:

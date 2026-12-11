@@ -305,9 +305,15 @@ static func links(w: World, rows: Array, nums: Dictionary) -> void:
 			if b < a:
 				continue
 			checked += 1
-			var pad: float = radii["strike"] if bool(e[1]) else radii["corvette"]
+			# The pad by the link's size level: level 0 the strike craft, level 1 the
+			# largest corvette, level 3 the largest capital ship, level 4 (a lane
+			# link) the corvette, as before.
+			var pad: float = radii["strike"] if int(e[3]) == 0 else (radii["corvette_max"] if int(e[3]) == 1 else (radii["capital"] if int(e[3]) == 3 else radii["corvette"]))
 			if not w.asteroids.segment_hit(route.pos[a], route.pos[b], pad).is_empty():
 				blocked += 1
+				# On the new map one line per blocked link, for comparing two builds.
+				if MapLayout.SYMMETRY == "half_turn":
+					print("BLOCKED LINK %d,%d-%d,%d level %d pad %d" % [roundi(route.pos[a].x), roundi(route.pos[a].y), roundi(route.pos[b].x), roundi(route.pos[b].y), int(e[3]), roundi(pad)])
 				if example == "":
 					example = "(%d,%d) to (%d,%d)" % [roundi(route.pos[a].x), roundi(route.pos[a].y), roundi(route.pos[b].x), roundi(route.pos[b].y)]
 	Layout.add(rows, "info", "route links with a rock in the way",

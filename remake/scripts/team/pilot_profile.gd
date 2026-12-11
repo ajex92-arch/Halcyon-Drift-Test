@@ -311,10 +311,7 @@ func sell_slot(i: int) -> void:
 func hull_value() -> float:
 	if hull_id == "":
 		return 0.0
-	var v := float(Ships.HULLS[hull_id]["price"])
-	for m: String in modules:
-		v += Modules.price_for(m, hull_id)
-	return v
+	return Fit.value(Fit.build_from_modules(hull_id, modules))
 
 
 ## Buy hull `id` (our team's state is `ts`); the old hull trades in for

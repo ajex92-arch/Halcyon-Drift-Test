@@ -163,21 +163,25 @@ func _check_pilot(on: bool) -> void:
 	var fighter_price := float(Ships.HULLS["fighter"]["price"])
 	_check("%s buys a fighter" % tag, err == "" and h.hull_id == "fighter", err)
 	_near("%s the fighter's price" % tag, h.credits, Rules.START_CREDITS - (0.0 if on else fighter_price))
-	# Two modules on the biggest class (on) or the fighter (off), and a third refused.
-	var hull := big if on else "fighter"
+	# The PD Module on the biggest class (on) or a corvette (off): it fits; a dimmed
+	# part is refused; a third part is refused.
+	var hull := big if on else "logistics"
 	_reset_pilot(h, Rules.START_CREDITS)
 	if on:
 		h.buy_hull(big, ts)
 	else:
-		h.hull_id = "fighter"
+		h.hull_id = "logistics"
 	var before := h.credits
-	var paid := 0.0
-	for mid: String in ["plating", "engines"]:
-		err = h.toggle_module(mid)
-		paid += Modules.price_for(mid, hull)
-		_check("%s fits module %s on a %s" % [tag, mid, hull], err == "" and h.modules.has(mid), err)
-	_near("%s the two modules cost" % tag, h.credits, before - (0.0 if on else paid))
-	err = h.toggle_module("weapons")
+	err = h.toggle_module("pd_module")
+	_check("%s fits module pd_module on a %s" % [tag, hull], err == "" and h.modules.has("pd_module"), err)
+	_near("%s the PD Module costs" % tag, h.credits, before - (0.0 if on else Parts.price_for("pd_module", hull)))
+	var after_pd := h.credits
+	err = h.toggle_module("plating")
+	_check("%s a dimmed part is refused and costs nothing" % tag, err != "" and not h.modules.has("plating") and absf(h.credits - after_pd) <= TOLERANCE, err)
+	h.modules.clear()
+	h.modules.append("plating")
+	h.modules.append("engines")
+	err = h.toggle_module("pd_module")
 	_check("%s a third module is refused (the 2-module rule stays)" % tag, err.contains("2 modules"), err)
 	# Gear and a repair kit.
 	_reset_pilot(h, Rules.START_CREDITS)
@@ -315,9 +319,9 @@ func _check_other_teams() -> void:
 		p.hull_id = ""
 		var err := p.buy_hull("battlecruiser", ts)
 		_check("%s %s (team %d) meets the lock on the battlecruiser" % [tag, p.callsign, team], err.begins_with("Locked: needs"), err)
-		p.hull_id = "fighter"
+		p.hull_id = "logistics"
 		p.credits = 50.0
-		err = p.toggle_module("plating")
+		err = p.toggle_module("pd_module")
 		_check("%s %s (team %d) meets the price of a module" % [tag, p.callsign, team], err.begins_with("Not enough credits") and absf(p.credits - 50.0) <= TOLERANCE, err)
 		if ts.admiral != "human":
 			var treasury := ts.treasury
@@ -371,10 +375,10 @@ func _check_hangar(launched: bool) -> void:
 			HangarShips.buy(hg, "battlecruiser")
 			_check("%s a click on the battlecruiser card buys nothing" % tag, h.hull_id == "" and absf(h.credits - Rules.START_CREDITS) <= TOLERANCE)
 		h.hull_id = "destroyer"
-		hg._set_tab("Modules")
-		var mod_foot := (hg._cards["mod:plating"] as CardButton).foot.text
-		var want_mod := "0 credits" if on else "%d credits" % int(Modules.price_for("plating", "destroyer"))
-		_check("%s the Plating card says %s" % [tag, want_mod], mod_foot.begins_with(want_mod), mod_foot)
+		hg._set_tab("Parts")
+		var mod_foot := (hg._cards["part:pd_module"] as CardButton).foot.text
+		var want_mod := "0 credits" if on else "%d credits" % int(Parts.price_for("pd_module", "destroyer"))
+		_check("%s the PD Module card says %s" % [tag, want_mod], mod_foot.begins_with(want_mod), mod_foot)
 		hg._set_tab("Gear")
 		var gid := ""
 		for id: String in Items.ITEMS:

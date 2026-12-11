@@ -84,7 +84,7 @@ const WORDS := [
 	"killed by the Scum",
 	"crashed into an asteroid",
 	"a pilot's guns (bolts, point defense)",
-	"a Lance beam",
+	"a Lance bolt",
 	"a torpedo",
 	"flak",
 	"a heavy shell",
