@@ -17,8 +17,7 @@ extends RefCounted
 ##     locked, and break off;
 ##   - other strike craft close in, then creep closer while sliding
 ##     sideways around the target, backing off when they get too close,
-##     and fire when the nose points at it (the lance also switches on its
-##     Overload while the beam is on the target); one on a tail, a small enemy
+##     and fire when the nose points at it; one on a tail, a small enemy
 ##     behind it with its nose on it, breaks for 1.2 s when break_on() says
 ##     so (the start-screen switch, or the level table at Hard, Very hard and
 ##     Extreme for the enemy team);
@@ -27,6 +26,12 @@ extends RefCounted
 ##     point, so a ship whose first gun is a beam aims every turret straight
 ##     at the target: the battlecruiser (first gun: an ion turret) fires its
 ##     heavy cannon without lead;
+##   - a bolt gun (the Lance's one committed bolt, which leaves a moment after
+##     the press) aims at where the target will be when the bolt leaves, and
+##     its pilot presses only when the gun is ready, the target is in reach and
+##     in the open, and a line predicted that moment ahead (the target's move,
+##     the own nose turning toward the aim point) would hit it with no rock in
+##     the way (bolt_press_ok());
 ##   - a strike craft holds fire while a rock is between it and the target
 ##     (the shot would hit the rock), flies the route to its goal instead of
 ##     straight at a target more than HIDDEN_CLOSE away, and gives the target
@@ -52,11 +57,13 @@ extends RefCounted
 ##   lead        aiming ahead of a moving target, where it will be when the
 ##               shot arrives (Util.lead_point).
 ##   special     each hull's special ability button (snap turn, focus
-##               shot, ping, Overload...), see Ships.HULLS.
+##               shot, ping...), see Ships.HULLS.
 ##   fixed gun   a gun bolted to the hull that fires straight ahead
 ##               (WeaponMount.FIXED): the whole ship turns to aim it.
 ##   beam        a gun whose shot hits instantly along a line (the lance,
 ##               the ion frigate), so it needs no lead.
+##   bolt gun    a beam gun with a recharge (the Lance): one committed hit a
+##               short delay after a fresh press, then the recharge.
 ##   angles      in radians: 0.1 is about 6 degrees, 1.0 about 57 degrees.
 
 ## A strike craft whose target is hidden behind a rock flies the route to its
@@ -158,6 +165,11 @@ func steer(ship: Ship) -> void:
 				var pd := brain.targeting.part_delta(ship, brain.target)
 				c.aim_point = brain.target.global_position + pd if pd != Vector2.ZERO else brain.target.global_position
 				c.fire = true
+				# A bolt gun takes the shot only when the line worked out for the moment the bolt
+				# leaves hits (the nose turns toward the face point meanwhile).
+				var bolt := bolt_main(ship)
+				if bolt != null:
+					c.fire = bolt_press_ok(ship, bolt, brain.target, c.face_point)
 	# Step 3: a Bomber's run that this tick's decisions did not carry on is
 	# cancelled, not launched (PilotRun.settle()).
 	if ship.run_mount != null:
@@ -179,6 +191,46 @@ func target_far(ship: Ship) -> bool:
 	else:
 		d = ship.global_position.distance_to(target.global_position) - target.radius
 	return d > maxf(3500.0, PilotTargeting.main_reach(ship) * 2.5)
+
+
+## The ship's first gun when it is a bolt gun that a beam-role strike craft carries (the Lance's one
+## committed bolt: a weapon with a recharge), else null. Such a ship leads its aim by the delay and
+## presses only when bolt_press_ok() says the bolt would hit.
+static func bolt_main(ship: Ship) -> WeaponMount:
+	if ship.mounts.is_empty() or not ship.mounts[0].is_bolt:
+		return null
+	if not Ships.has_role(ship.hull_id, "beam"):
+		return null
+	return ship.mounts[0]
+
+
+## Would a bolt pressed now hit `target`? Yes only when the gun is ready (neither its delay nor its
+## recharge runs) and a line worked out for the moment the bolt leaves (the gun's delay from now)
+## hits the target's hull with no rock in the way. That line starts at the gun, moved on by the
+## ship's own speed, and points along the nose as it will be then: the nose turns toward
+## `face_point` at the ship's own turn rate (as ShipFlight.fly() does it), no further than the delay
+## allows. The target's own move over the delay is taken off the line instead of added to the
+## target, so the hull's real hit shape (a circle, a capsule or a mothership's keel) answers. The hit
+## is asked with no padding, so a graze that the game's own beam would still count is not taken (a
+## small margin). The rock test is the field's own segment test from the gun to the predicted hit.
+## `target` is passed in: a squadron's one target is not always the brain's own.
+func bolt_press_ok(ship: Ship, main: WeaponMount, target: Unit, face_point: Vector2) -> bool:
+	if main == null or target == null or not main.is_bolt or not main.ready():
+		return false
+	var delay := float(main.def.get("delay", 0.0))
+	var speed_frac := minf(1.0, ship.velocity.length() / ship.f_max) if ship.f_max > 0.0 else 0.0
+	var max_turn := ship.f_turn * (1.0 - ship.f_bleed * speed_frac) * delay
+	var want := Util.ang_diff(ship.rotation, (face_point - ship.global_position).angle())
+	var rot := Util.wrap_angle(ship.rotation + clampf(want, -max_turn, max_turn))
+	var from := ship.global_position + ship.velocity * delay + main.offset.rotated(rot)
+	var length := main.reach * ship.range_mult
+	var dir := Vector2.from_angle(rot + main.angle)
+	var shift := target.velocity * delay
+	var t := target.hit_t(from - shift, from + dir * length - shift, 0.0)
+	if t < 0.0:
+		return false
+	# A rock on the line before the target takes the bolt, so no press.
+	return not ship.world.asteroids.segment_blocked(from, from + dir * length * maxf(t, 0.01))
 
 
 ## The point a big ship turns its hull toward to bring its guns to bear on `tp`: the point itself for
@@ -228,6 +280,11 @@ func fight(ship: Ship) -> void:
 	# cannon fires without lead; its two ion turrets are beams).
 	if main != null and main.is_beam:
 		lead = tp
+	# A bolt gun's bolt leaves a moment after the press, so the nose tracks where the target will
+	# be then: its own move over the delay.
+	var bolt := bolt_main(ship)
+	if bolt != null:
+		lead = tp + target.velocity * float(bolt.def.get("delay", 0.0))
 	var err := (1.0 - brain.skill) * 0.12 * sin(brain.world.time * 1.3 + float(brain.profile.slot))
 	var aim := ship.global_position + (lead - ship.global_position).rotated(err)
 	# A strike craft at a big ship with parts aims at the part it picked (PartAim), not at the middle.
@@ -322,8 +379,14 @@ func fight(ship: Ship) -> void:
 			else:
 				c.forward = 0.3
 				c.strafe = brain.orbit * 0.8
-			# The lance beam is cheap to hold (regen outpaces it), so sweep it on.
-			c.fire = d < reach + target.hit_radius() and ang_err < (0.2 if Ships.has_role(ship.hull_id, "beam") else 0.16)
+			if bolt != null:
+				# A bolt gun presses only for a hit: ready, in reach, not hidden, and the line
+				# worked out for the moment the bolt leaves hits with no rock on it. The press is
+				# fresh by itself: while the delay or the recharge runs the gun is not ready, so
+				# the trigger is let go on the next tick.
+				c.fire = d < reach + target.hit_radius() and not hidden and bolt_press_ok(ship, bolt, target, c.face_point)
+			else:
+				c.fire = d < reach + target.hit_radius() and ang_err < (0.2 if Ships.has_role(ship.hull_id, "beam") else 0.16)
 			# Fighters snap-turn when the target is far off the nose (more
 			# than 1.2 rad) and within 600; scouts ping (reveal enemies)
 			# when within 1,500.
@@ -331,10 +394,6 @@ func fight(ship: Ship) -> void:
 				c.special = ship.special_ready()
 			if String(ship.def.get("special", "")) == "ping":
 				c.special = ship.special_ready() and d < 1500.0
-			# The lance uses Overload (+60% beam damage for 2.5 s) while its
-			# beam is on a target.
-			if String(ship.def.get("special", "")) == "overload":
-				c.special = c.fire and ship.special_ready()
 			# The break turn (see break_on()). It sits last in the arm so it overrides the face point, the
 			# range rules, the fire line and the special rules above. A small craft that is behind us, within
 			# 1.2 times our reach, with its nose on us, starts a break when none is running and the cooldown is
@@ -359,10 +418,10 @@ func fight(ship: Ship) -> void:
 				c.fire = false
 				c.special = false
 	# No shots into the rock between us and a hidden target (and no focus
-	# shot or Overload spent on it).
+	# shot spent on it).
 	if hidden:
 		c.fire = false
-		if String(ship.def.get("special", "")) in ["focus", "overload"]:
+		if String(ship.def.get("special", "")) in ["focus"]:
 			c.special = false
 	# Step 4: don't fly into rocks while dogfighting (PilotFlight).
 	brain.flight.avoid_rocks(ship)

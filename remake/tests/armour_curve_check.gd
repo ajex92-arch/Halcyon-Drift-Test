@@ -189,12 +189,12 @@ func _case_glance() -> void:
 	_expect(_wear_of(io, 0, 3.5, 50.0) == 0, "W 3.5 wore a whole Ion Frigate section")
 	_expect(_wear_of(io, 1, 4.5, 50.0) > 0, "W 4.5 did not wear a whole Ion Frigate section")
 	# The weapons: the Fighter cannon, the Snub-Fighter gun and the battleship gun glance on a Battlecruiser;
-	# the Dreadnought gun and the Lance beam (strength 17) do not.
+	# the Dreadnought gun and the Lance bolt (strength 17) do not.
 	var line := ""
 	for wid: String in ["fighter_cannon", "scout_gun", "lance_beam"]:
 		if Weapons.WEAPONS.has(wid):
 			var def: Dictionary = Weapons.WEAPONS[wid]
-			var w := float(def["dps"]) * 0.5 if bool(def.get("beam", false)) else float(def["dmg"])
+			var w := float(def["strength"]) if def.has("strength") else (float(def["dps"]) * 0.5 if bool(def.get("beam", false)) else float(def["dmg"]))
 			line += "%s W %s %s; " % [wid, w, "glances" if _wear_of(_whole("battlecruiser"), 0, w, 50.0) == 0 else "wears"]
 	print("armour_curve_check: on a whole Battlecruiser section: %s" % line)
 	_expect(_wear_of(_whole("battlecruiser"), 0, 17.0, 50.0) > 0, "the Lance's strength 17 glanced off a whole Battlecruiser section")
@@ -295,8 +295,8 @@ func _case_black_weakest() -> void:
 		var def: Dictionary = Weapons.WEAPONS[wid]
 		var is_beam := bool(def.get("beam", false))
 		# The strength of one shot, and what one hit or one tick of it delivers.
-		var strength := float(def["dps"]) * 0.5 if is_beam else float(def["dmg"])
-		var amount := float(def["dps"]) / 60.0 if is_beam else float(def["dmg"])
+		var strength := float(def["strength"]) if def.has("strength") else (float(def["dps"]) * 0.5 if is_beam else float(def["dmg"]))
+		var amount := float(def["dps"]) / 60.0 if is_beam and not def.has("recharge") else float(def["dmg"])
 		if strength < weakest:
 			weakest = strength
 			weakest_id = wid

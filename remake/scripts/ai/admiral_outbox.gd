@@ -79,7 +79,7 @@ func begin_think() -> void:
 	_list.clear()
 
 
-## Put one order of the Admiral's seat on the waiting list: `kind` (Move, Hold, Stop, Attack or Merge) for the squadrons `subjects`
+## Put one order of the Admiral's seat on the waiting list: `kind` (Move, Hold, Stop, Attack, Merge or Retreat) for the squadrons `subjects`
 ## (a list of squadron ids) with `target_kind` and `target`, at `priority` (a PRI_ constant). `which` names the rule that sent
 ## it (for the counters). Nothing is carried out until end_think(), so this always returns "".
 func send(priority: int, which: String, kind: String, settings: Dictionary, subjects: Array, target_kind: String, target: Variant) -> String:

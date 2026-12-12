@@ -185,6 +185,10 @@ static var PLAN_COVER: Array = _plan.cover
 static var PLAN_ROCKS: Array = _plan.rocks
 ## The rocks the plan writes out that have no partner (empty on the standard map).
 static var PLAN_ROCKS_UNPAIRED: Array = _plan.rocks_unpaired
+## The pebbles the plan writes out, each [x, y, radius]; each gets a half-turn
+## partner copy after every other rock when the map is built (empty on the
+## standard map).
+static var PLAN_PEBBLES: Array = _plan.pebbles
 ## How big the plan's turrets are as a multiple of the usual size (1.0 on the standard
 ## map): Turret.setup() multiplies its radius by it, so the hit area grows with the
 ## turret. The plan's `scales` key gives it in thousandths.
@@ -198,6 +202,12 @@ static var ROCKS_BREAKABLE: bool = _plan.rocks_breakable
 ## The circles the plan keeps clear of rocks, each {"pos", "r"} (empty on the
 ## standard map). The plan step adds them to the map builder's keep-out list.
 static var KEEP_CLEAR: Array = _plan.keep_clear
+## The ids of the nodes whose roads are size level 3 (empty on the standard map).
+static var LEVEL3_ROADS: Array = _plan.level3_roads
+## The plan's gate wall records, each {"id", "points", "gaps" (as [entrance id,
+## copy 0 or 1, index in ENTRANCES]), "mirror", "square"} (empty on the standard
+## map): MapBuilderPlan lays them as rocks.
+static var GATE_WALLS: Array = _plan.gate_walls
 ## Jungle path half-width and choke opening (gap between rock edges).
 ## Half the width of the jungle paths kept clear of filler asteroids
 ## (world units).
@@ -291,7 +301,10 @@ static func use_plan(plan: MapPlan) -> void:
 	PLAN_COVER = plan.cover
 	PLAN_ROCKS = plan.rocks
 	PLAN_ROCKS_UNPAIRED = plan.rocks_unpaired
+	PLAN_PEBBLES = plan.pebbles
 	KEEP_CLEAR = plan.keep_clear
+	LEVEL3_ROADS = plan.level3_roads
+	GATE_WALLS = plan.gate_walls
 	TURRET_SCALE = float(plan.turret_scale_milli) / 1000.0
 	POST_SCALE = float(plan.post_scale_milli) / 1000.0
 	ROCKS_BREAKABLE = plan.rocks_breakable

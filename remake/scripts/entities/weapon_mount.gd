@@ -32,6 +32,8 @@ extends RefCounted
 ##   - Projectile guns spawn rounds through world.projectiles (_shoot).
 ##   - Beams deal a little damage every tick through world.combat.beam()
 ##     (_update_beam). "Burst" beams (the ion cannon) fire in fixed bursts.
+##   - The Lance's bolt (a beam with a "recharge") is one committed hit: a fresh press, a
+##     delay of a few ticks, one hit along the nose, then a recharge (_update_bolt).
 ## Minions, turrets and monsters reuse this class with a null EnergyPool,
 ## so their shots are free.
 ## Every shot and every tick of a beam also tells Vision (note_shot), because a
@@ -73,6 +75,13 @@ const SPREAD_MIN_DIST := 100.0
 ## side of the nose and the fraction of half the spread each open shot leaves at, before the
 ## spray's width is applied. The entries add up to 0, so the spray leans to neither side.
 const SPRAY := [0.9, -0.6, 0.3, -1.0, 0.7, -0.6, 1.0, -0.4, 0.5, -0.8]
+## The bolt (the Lance): is a press that comes during the delay or the recharge kept for the end
+## of it? false = no, it does nothing and is forgotten (the user's choice). The one place that
+## says so: _update_bolt() reads it once.
+const STORE_EARLY_PRESS := false
+## The bolt's recharge counts as done when this little is left, so a recharge that is a whole
+## number of ticks never waits one more tick over a rounding error.
+const BOLT_EPS := 0.0005
 
 ## The unit this gun is bolted to.
 var owner: Unit
@@ -128,6 +137,23 @@ var cd := 0.0
 var reach := 0.0
 ## True for beam weapons (continuous rays instead of rounds).
 var is_beam := false
+## True for the Lance's bolt: a beam whose weapon has a "recharge" (one committed hit, then a
+## recharge; see _update_bolt). Every other gun and beam is false.
+var is_bolt := false
+## The bolt's delay, in whole ticks, from the weapon's "delay" (seconds). Read once in _init().
+var _bolt_ticks := 0
+## The bolt's delay still to run, in ticks (0 = no delay is running). The bolt leaves on the tick
+## it counts down to 0.
+var _bolt_delay := 0
+## The bolt's recharge still to run, in seconds (0 or below = recharged).
+var _bolt_cd := 0.0
+## The length of the recharge that began at the last bolt, in seconds (for recharge_frac()).
+var _bolt_cd_full := 0.0
+## Was the trigger down on the last tick? A press is the tick it goes from up to down.
+var _bolt_prev := false
+## A press that came while the delay or the recharge ran and is kept for the end of it. Only used
+## when STORE_EARLY_PRESS is true.
+var _bolt_stored := false
 ## Burst beams: seconds left in the current burst.
 var beam_on := 0.0
 ## Burst beams: seconds left of the rest between bursts.
@@ -213,6 +239,9 @@ func _init(o: Unit, wid: String, type_name: String = "fixed", off: Vector2 = Vec
 	angle = face
 	reach = Weapons.reach(def)
 	is_beam = bool(def.get("beam", false))
+	is_bolt = is_beam and def.has("recharge")
+	if is_bolt:
+		_bolt_ticks = int(round(float(def.get("delay", 0.0)) * 60.0))
 	_turn_rate = float(def.get("turn", 3.0))
 	windup = int(round(float(def.get("windup", 0.0)) * 60.0))
 	if windup > 0:
@@ -314,6 +343,9 @@ func update(dt: float, aim_point: Vector2, trigger: bool, fire_mult: float, dmg_
 		engaged = true
 
 	# Step 3: beams work differently (damage every tick).
+	if is_bolt:
+		_update_bolt(dt, fire, fire_mult, dmg_mult, range_now, energy)
+		return
 	if is_beam:
 		_update_beam(dt, fire, dmg_mult * fire_mult, range_now, energy)
 		return
@@ -471,6 +503,102 @@ func _cue_name() -> String:
 		Rules.W_PD:
 			return "pd"
 	return "fire"
+
+
+## Is the gun ready for a new shot? A bolt gun: neither its delay nor its recharge runs. Every
+## other gun: its cooldown is over.
+func ready() -> bool:
+	if is_bolt:
+		return _bolt_delay <= 0 and _bolt_cd <= 0.0
+	return cd <= 0.0
+
+
+## How much of the bolt's recharge is still to run: 1.0 on the tick the bolt left, falling to 0.0
+## when the gun is recharged (and 0.0 for a gun that is not a bolt gun).
+func recharge_frac() -> float:
+	if not is_bolt or _bolt_cd_full <= 0.0:
+		return 0.0
+	return clampf(_bolt_cd / _bolt_cd_full, 0.0, 1.0)
+
+
+## Drop a bolt whose delay is running: no bolt, no energy spent, no recharge started. The ship
+## calls this for a gun that is switched off, because an off gun is not updated and its delay
+## would otherwise stand still.
+func cancel_bolt() -> void:
+	_bolt_delay = 0
+	_bolt_stored = false
+
+
+## The Lance's bolt, one tick of it. One committed hit, then a recharge, never a stream:
+##   - A press is a fresh press of the trigger (up on the last tick, down on this one); a held
+##     trigger fires once.
+##   - A press while the gun is ready starts the delay, counted in whole ticks. The bolt leaves
+##     along the nose on the tick the count reaches 0, even if the trigger has been let go or
+##     the target has died since.
+##   - A press during the delay or the recharge does nothing (STORE_EARLY_PRESS says whether it
+##     is kept).
+##   - When the bolt leaves (_bolt_discharge) the gun pays its energy once and starts the
+##     recharge. With the systems off, or too little energy, no bolt leaves and no recharge starts.
+## `fire_mult` shortens the recharge and `dmg_mult` scales the damage (the two never mix). It
+## draws no random number.
+func _update_bolt(dt: float, fire: bool, fire_mult: float, dmg_mult: float, length: float, energy: EnergyPool) -> void:
+	beam_firing = false
+	var pressed := fire and not _bolt_prev
+	_bolt_prev = fire
+	# Step 1: the recharge runs down.
+	if _bolt_cd > 0.0:
+		_bolt_cd -= dt
+		if _bolt_cd <= BOLT_EPS:
+			_bolt_cd = 0.0
+	# Step 2: a running delay counts down, and the bolt leaves on the tick it reaches 0.
+	if _bolt_delay > 0:
+		_bolt_delay -= 1
+		_bolt_stored = _bolt_stored or (pressed and STORE_EARLY_PRESS)
+		if _bolt_delay == 0:
+			_bolt_discharge(fire_mult, dmg_mult, length, energy)
+		return
+	# Step 3: a press during the recharge.
+	if _bolt_cd > 0.0:
+		_bolt_stored = _bolt_stored or (pressed and STORE_EARLY_PRESS)
+		return
+	# Step 4: ready. A fresh press starts the delay (a delay of 0 ticks sends the bolt at once).
+	if pressed or _bolt_stored:
+		_bolt_stored = false
+		if _bolt_ticks > 0:
+			_bolt_delay = _bolt_ticks
+		else:
+			_bolt_discharge(fire_mult, dmg_mult, length, energy)
+
+
+## The bolt leaves: along the nose now, one hit on the first thing on the line (rocks block it),
+## and the recharge starts. Nothing happens, and no recharge starts, when the owner's systems are
+## off (an overload lockout or a Vent) or the battery cannot pay (a gun with no battery pays
+## nothing).
+func _bolt_discharge(fire_mult: float, dmg_mult: float, length: float, energy: EnergyPool) -> void:
+	# A mount with no ship (or one that is not a Ship) counts as having its systems on.
+	var s := owner as Ship
+	if s != null and s.systems_off():
+		return
+	if owner == null or owner.world == null:
+		return
+	var per_shot: float = float(def.get("energy", 0.0))
+	if energy != null and per_shot > 0.0 and not energy.spend(per_shot):
+		return
+	var w := owner.world
+	# A bolt fired from inside a cover patch shows the shooter, like a shot.
+	w.vision.note_shot(owner)
+	var mp := world_pos()
+	var dir := Vector2.from_angle(world_angle())
+	var dmg: float = float(def["dmg"]) * dmg_mult
+	beam_end = w.combat.beam(owner, mp, dir, length, dmg, kind, bool(def.get("cuts", false)), float(def["strength"]))
+	w.projectiles.add_beam(mp, beam_end, owner.team, float(def.get("width", 3.0)), kind)
+	beam_firing = true
+	engaged = true
+	idle_t = 0.0
+	# The recharge is its own count: cd and beam_on never rise, so the gun-kick reader does not
+	# take the bolt for a shot of the drawn gun.
+	_bolt_cd_full = float(def["recharge"]) / maxf(0.01, fire_mult)
+	_bolt_cd = _bolt_cd_full
 
 
 ## Beams deal damage every tick while firing. `dmg_mult` already includes

@@ -42,8 +42,8 @@ extends Node
 ##      pick (see below), and that its highlight colour changes the moment a team
 ##      button is pressed.
 ##  11. With --force-hud and a pilot: the hangar's four tab buttons read "Ships",
-##      "Ship Module", "Pilot Gear" and "Kits", and pressing each one opens the tab
-##      with the key the code uses ("Ships", "Modules", "Gear", "Kits"), which the HUD
+##      "Parts", "Pilot Gear" and "Kits", and pressing each one opens the tab
+##      with the key the code uses ("Ships", "Parts", "Gear", "Kits"), which the HUD
 ##      reads from Hangar.tab.
 ## It prints "team_check: N failures" (0 = all good), then quits.
 ## With --settings-check=<text> it also builds the start screen, presses a team's
@@ -342,8 +342,8 @@ func _check_hangar_tabs() -> void:
 	if hud == null or hud.hangar == null:
 		_check("the hangar exists for the tab names (--force-hud, a pilot)", false)
 		return
-	var shown := ["Ships", "Ship Module", "Pilot Gear", "Kits"]
-	var keys := ["Ships", "Modules", "Gear", "Kits"]
+	var shown := ["Ships", "Parts", "Pilot Gear", "Kits"]
+	var keys := ["Ships", "Parts", "Gear", "Kits"]
 	var buttons: Array[Button] = hud.hangar._tab_buttons
 	_check("the hangar has four tab buttons", buttons.size() == 4, str(buttons.size()))
 	if buttons.size() != 4:

@@ -151,7 +151,7 @@ const PAGES := {
 	"board": {"seats": ["admiral"], "opens": "Hud._toggle_board() then AdmiralBoard._set_tab(variant)"},
 }
 ## The variants of page "hangar" (the hangar's four tabs).
-const HANGAR_TABS := ["Ships", "Gear", "Modules", "Kits"]
+const HANGAR_TABS := ["Ships", "Gear", "Parts", "Kits"]
 ## The variants of page "board": the tabs AdmiralBoard._set_tab() builds (its Build and Mothership buttons are hidden, the tabs are
 ## still reachable by name). The variants of page "help" are the keys of HelpPanel.PAGES and "Keys".
 const BOARD_TABS := ["Research", "Build", "Mothership", "Pilots"]
@@ -625,7 +625,7 @@ func _pilot_steps() -> Array:
 		[2.5, func() -> void:
 			world.human.buy_hull("fighter", world.teams[world.human_team])
 			world.human.buy_kit()
-			hud.hangar._set_tab("Modules")],
+			hud.hangar._set_tab("Parts")],
 		[3.0, func() -> void: await _shot("p03_hangar_modules")],
 		[3.2, func() -> void:
 			hud.hangar._set_tab("Kits")],

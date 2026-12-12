@@ -8,19 +8,23 @@ extends RefCounted
 ## HOW IT WORKS: every temperament has a wish list of hulls, best first
 ## (Ships.HULL_PREF). When docked, shop() buys the first hull on the list that is
 ## unlocked and affordable while keeping 120 credits spare, then repair kits
-## (up to two), then the modules that suit the hull (Ships.MOD_PREF), then as much
+## (up to two), then the parts that suit the hull and are for sale (sale_order; the
+## seven dimmed parts are never bought), then as much
 ## pilot gear as it can afford (GEAR_SMALL or GEAR_BIG). While flying,
 ## wants_shopping() says whether a better hull (or, with lots of credits, a
 ## piece of gear) is worth the trip home.
 ##
 ## WHO USES IT: PilotAI owns one (PilotAI.shopping). PilotAI.update_docked()
 ## calls shop(); PilotAI._think() calls wants_shopping(). Purchases go
-## through PilotProfile (buy_hull, buy_kit, toggle_module, buy_gear).
+## through PilotProfile (buy_hull, buy_kit, toggle_module, buy_gear). The static
+## functions template_order, sale_order, buy_list and buy_modules are the one place
+## a computer pilot's part buying is read.
 ##
 ## Words used here:
 ##   hull    the ship type a pilot flies (scout, fighter, destroyer...).
 ##   module  an upgrade bolted onto a hull (at most 2 per ship); it is sold
-##           back when the hull is traded in.
+##           back when the hull is traded in. Only parts that are for sale
+##           (Parts.for_sale) are bought here.
 ##   gear    pilot equipment (helmet, suit, stick...) that the pilot keeps
 ##           through death; 6 inventory slots, at most one item per
 ##           category. Repair kits share those slots.
@@ -94,11 +98,9 @@ func shop() -> void:
 	# 200 credits and room for them).
 	while profile.kit_count() < 2 and profile.kit_blocker() == "" and profile.credits > 200.0:
 		profile.buy_kit()
-	# Step 4: the modules that suit our hull, if they still leave the
-	# reserve.
-	for m: String in Ships.MOD_PREF.get(profile.hull_id, []):
-		if not profile.modules.has(m) and profile.module_blocker(m) == "" and profile.credits - Modules.price_for(m, profile.hull_id) > reserve:
-			profile.toggle_module(m)
+	# Step 4: the parts that suit our hull and are for sale, if they still
+	# leave the reserve (see buy_modules).
+	buy_modules(profile, reserve)
 	# Step 5: then as much gear as we can afford (one slot stays free for
 	# the kit stack; see next_gear).
 	var g := next_gear()
@@ -110,6 +112,42 @@ func shop() -> void:
 	# upgrade items to Mk II in list order while the reserve stays.
 	if g == "" and FeatureRegistry.active_for(brain.world, profile.team, "gear_mk2"):
 		GearMk2Feature.ai_upgrade(profile, reserve, GEAR_SMALL if profile.hull_id == "" or Ships.size_of(profile.hull_id) == Rules.SIZE_SMALL else GEAR_BIG)
+
+
+## The part ids this hull's computer pilot would buy, in buying order, before the
+## for-sale filter: the "order" of the first Builds.TEMPLATES record with this
+## hull; with none, Ships.MOD_PREF for it (empty when it has no entry).
+static func template_order(hull_id: String) -> Array:
+	for t: Dictionary in Builds.TEMPLATES:
+		if String(t["hull"]) == hull_id:
+			return t["order"]
+	return Ships.MOD_PREF.get(hull_id, [])
+
+
+## template_order(hull_id) with every part that is not for sale (Parts.for_sale)
+## removed, order kept. This is the one list a computer pilot's part buying reads.
+static func sale_order(hull_id: String) -> Array:
+	var out: Array = []
+	for m: String in template_order(hull_id):
+		if Parts.for_sale(m):
+			out.append(m)
+	return out
+
+
+## Buy the parts of `order` for `profile`, in order: a part is bought when the
+## profile lacks it, the shop would allow it (module_blocker is "") and its price
+## leaves more than `reserve` credits.
+static func buy_list(profile: PilotProfile, reserve: float, order: Array) -> void:
+	for m: String in order:
+		if not profile.modules.has(m) and profile.module_blocker(m) == "" and profile.credits - Parts.price_for(m, profile.hull_id) > reserve:
+			profile.toggle_module(m)
+
+
+## Step 4 of shop(): buy the for-sale parts that suit the profile's hull
+## (sale_order), keeping `reserve` credits. Today only the PD Module is for sale
+## and no hull's order holds it, so this buys nothing yet.
+static func buy_modules(profile: PilotProfile, reserve: float) -> void:
+	buy_list(profile, reserve, sale_order(profile.hull_id))
 
 
 ## The shop of a saving pilot (see shop()): it buys its target hull `target` when the

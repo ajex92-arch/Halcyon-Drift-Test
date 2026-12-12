@@ -13,7 +13,8 @@ extends RefCounted
 ##     (WeaponMount.cd) that only ever goes down, except in the tick it
 ##     fires, when it jumps up; so a rise means one shot (one round for each
 ##     pellet, so a flak burst is 5 or 6). A beam counts one shot for every
-##     tick it is on.
+##     tick it is on (the Lance's bolt is on only the tick it leaves, so one
+##     shot a bolt).
 ##   - on_dealt() for every hit this pilot landed (Events.damage_applied):
 ##     counts the hit for the weapon kind and the kind of target, adds the
 ##     damage, and notes how far the shooter was from the target (the mean,
@@ -139,6 +140,8 @@ func tick(dt: float) -> void:
 		var m: WeaponMount = ship.mounts[i]
 		var fired := 0
 		if m.is_beam:
+			# A bolt gun (the Lance) has beam_firing on only the tick its bolt leaves, so this
+			# counts one shot a bolt.
 			fired = 1 if m.beam_firing else 0
 		elif m.cd > float(_cds[i]) + 0.0001:
 			fired = int(m.def.get("pellets", 1))

@@ -112,7 +112,8 @@ func setup(w: World) -> void:
 ## Work out again which cells the asteroids block. A live rock blocks every
 ## cell whose centre lies within 90% of its radius. A rock that covers no
 ## cell centre that way still blocks the one cell it sits in, if its radius
-## is over 60 world units. Afterwards the ray cache is emptied, because the
+## is over 60 world units. Pebbles (the last rocks, from AsteroidField.pebble_from
+## on) block nothing. Afterwards the ray cache is emptied, because the
 ## old answers may be wrong now.
 func rebuild_blocked() -> void:
 	blocked.fill(0)
@@ -121,6 +122,9 @@ func rebuild_blocked() -> void:
 		# Destroyed rocks block nothing.
 		if f.alive[i] == 0:
 			continue
+		# Pebbles (the last rocks, from pebble_from on) block no sight.
+		if f.pebble_from >= 0 and i >= f.pebble_from:
+			break
 		# The box of cells that the rock (shrunk to 90%) could cover.
 		var p := f.pos[i]
 		var r := f.rad[i] * 0.9

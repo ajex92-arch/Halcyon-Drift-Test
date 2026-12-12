@@ -478,8 +478,11 @@ static func state_box(x: float, y: float, w: float) -> Rect2:
 ## Overcharge's warning) shows "charging" and its seconds left. Active shows the seconds left
 ## (highlight colour), a cooldown shows its seconds, a lockout or a Vent (systems_off()) says "offline"
 ## (the unavailable colour: the special cannot be used then, whatever the energy), too little energy says
-## what it needs, and only a ship that can use it now says "ready". A static function so a check can call it.
+## what it needs, and only a ship that can use it now says "ready". A hull with no ability (its "special" is "")
+## shows nothing: the text is "" (the colour is still given). A static function so a check can call it.
 static func ability_line(s: Ship) -> Dictionary:
+	if String(s.def.get("special", "")) == "":
+		return {"text": "", "col": Palette.MIST}
 	var label: String = s.def.get("special_label", "Ability")
 	if s.charge_t > 0.0:
 		return {"text": "%s: charging %.1fs" % [label, s.charge_t], "col": UiKit.accent()}

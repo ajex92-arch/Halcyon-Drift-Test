@@ -102,9 +102,12 @@ func _run() -> void:
 				# A link is pink when a ship of the size that may use it (a
 				# strike craft on a jungle link, a corvette on a lane link)
 				# would touch a rock on it.
-				var pad := 17.0 if bool(e[1]) else 44.0
+				# Level 0 and 4 keep their pads (17 and 44); a level 1 link uses the
+				# largest corvette radius and a level 3 link the largest capital radius.
+				var lv := int(e[3])
+				var pad: float = 17.0 if lv == 0 else (44.0 if lv == 4 else float(Ships.HULLS.values().filter(func(h: Dictionary) -> bool: return int(h["size"]) == lv).map(func(h: Dictionary) -> float: return float(h["radius"])).max()))
 				var hit := not field.segment_hit(route.pos[a], route.pos[int(e[0])], pad).is_empty()
-				_line(route.pos[a], route.pos[int(e[0])], C_BLOCKED_LINK if hit else (C_JUNGLE_LINK if bool(e[1]) else C_LINK))
+				_line(route.pos[a], route.pos[int(e[0])], C_BLOCKED_LINK if hit else (C_LINK if lv == 4 else (C_JUNGLE_LINK if lv == 0 else (Color(0.25, 0.85, 0.85) if lv == 1 else Color(0.85, 0.55, 0.15)))))
 	# Layer 4: entrances.
 	for e: Dictionary in info.entrances:
 		_line(e["lane"], e["inside"], C_ENTRANCE)

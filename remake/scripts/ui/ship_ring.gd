@@ -462,7 +462,7 @@ static func arrow_tip_px(r: float, t: float) -> float:
 
 ## Can ship `s`'s battery not pay for its cheapest gun? False for no ship, a dead ship, and a ship whose systems are off (an overload or
 ## a Vent already says so on the energy bar). A gun costs its "energy" a shot; a beam pays that every physics tick, so its cost here is
-## that over the ticks a second. A mount with no energy cost counts for none, so a ship with no energy-spending mount is never empty.
+## that over the ticks a second (the Lance's bolt, a beam with a "recharge", pays its cost once a bolt, so it keeps the whole cost). A mount with no energy cost counts for none, so a ship with no energy-spending mount is never empty.
 static func energy_empty(s: Ship) -> bool:
 	if s == null or not s.alive or s.systems_off():
 		return false
@@ -471,7 +471,7 @@ static func energy_empty(s: Ship) -> bool:
 		var cost := float(m.def.get("energy", 0.0))
 		if cost <= 0.0:
 			continue
-		if m.is_beam:
+		if m.is_beam and not m.is_bolt:
 			cost /= float(Engine.physics_ticks_per_second)
 		need = minf(need, cost)
 	return need < INF and s.energy.value < need

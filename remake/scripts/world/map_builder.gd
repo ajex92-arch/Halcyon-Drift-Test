@@ -31,7 +31,8 @@ extends RefCounted
 ##      the map included).
 ##   6. Emit rocks: copy every rock into the finished map, plus its partner
 ##      copy (see below). The rocks the plan writes out itself (a plan whose
-##      "generate" list has the generators off) come after the generated ones.
+##      "generate" list has the generators off) come after the generated ones,
+##      and the plan's pebbles (small rocks, each with its partner) come last.
 ##   7. Route graph (MapBuilderRoute): the road map for AI ships and drones.
 ## The plan's "generate" list (MapLayout.GENERATE) says which of the edge fields,
 ## the walls and the fill are made from the seed; the standard map has all of
@@ -200,7 +201,8 @@ func _add_plan_rocks() -> void:
 ## `mirror` also gets a copy on Vhorr's half, unless it sits right on the
 ## centre line (within 1 world unit), where its copy would land on itself. The
 ## rocks the plan writes out without a partner (MapLayout.PLAN_ROCKS_UNPAIRED)
-## come last, once each.
+## come next, once each, and the plan's pebbles (MapLayout.PLAN_PEBBLES, each with
+## its half-turn partner) come last of all; MapInfo.pebble_from marks the first.
 func _emit_rocks() -> void:
 	for rk: Dictionary in rocks:
 		var p: Vector2 = rk["p"]
@@ -226,3 +228,16 @@ func _emit_rocks() -> void:
 		info.rock_pos.append(Vector2(float(rk[0]), float(rk[1])))
 		info.rock_r.append(float(rk[2]))
 		info.rock_node.append(0)
+	# The pebbles (the plan's small rocks) come after every other rock, each
+	# followed by its half-turn partner, so that no earlier rock changes.
+	if not MapLayout.PLAN_PEBBLES.is_empty():
+		info.pebble_from = info.rock_pos.size()
+		for pb: Array in MapLayout.PLAN_PEBBLES:
+			var pp := Vector2(float(pb[0]), float(pb[1]))
+			info.rock_pos.append(pp)
+			info.rock_r.append(float(pb[2]))
+			info.rock_node.append(0)
+			if MapLayout.SYMMETRY == "half_turn" and pp.distance_to(MapLayout.partner(pp)) > 1.0:
+				info.rock_pos.append(MapLayout.partner(pp))
+				info.rock_r.append(float(pb[2]))
+				info.rock_node.append(0)

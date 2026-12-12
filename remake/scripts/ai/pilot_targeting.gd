@@ -309,7 +309,14 @@ func _pick_part(ship: Ship, target: Unit, parts: ShipSystems, now: int) -> void:
 	var pierces := false
 	if main != null:
 		var d: Dictionary = main.def
-		strength = float(d["dmg"]) if d.has("dmg") else float(d.get("dps", 0.0)) * 0.5
+		# The strength against armour: a weapon's own "strength" (the Lance's bolt), else its
+		# damage, else half its damage a second (a stream beam).
+		if d.has("strength"):
+			strength = float(d["strength"])
+		elif d.has("dmg"):
+			strength = float(d["dmg"])
+		else:
+			strength = float(d.get("dps", 0.0)) * 0.5
 		pierces = int(d.get("pierce", 0)) >= 100
 	var away := target.global_position - ship.global_position
 	var leaving := away.length() > 1.0 and target.velocity.dot(away.normalized()) > PartAim.LEAVING_SPEED

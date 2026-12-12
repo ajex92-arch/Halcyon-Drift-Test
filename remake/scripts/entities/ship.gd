@@ -75,7 +75,8 @@ var controller = null
 ## The sticks and buttons for this tick (ShipControls), filled by the
 ## controller.
 var controls := ShipControls.new()
-## The ids of the modules fitted to this ship (Modules.MODULES).
+## The ids of the modules fitted to this ship (fit_build() turns them into the
+## build that Fit reads).
 var modules: Array[String] = []
 ## The summed bonuses from gear and modules (StatBlock), rebuilt by
 ## recompute_stats().
@@ -85,8 +86,8 @@ var energy := EnergyPool.new()
 ## The ship's guns (WeaponMount): the hull's own, then any added by modules.
 var mounts: Array[WeaponMount] = []
 ## How many of `mounts` are the hull's own (the rest are added by modules).
-## World rebuilds the module guns after a refit by cutting the list back to
-## this many.
+## rebuild_module_mounts() rebuilds the module guns after a refit by cutting
+## the list back to this many.
 var base_mounts := 0
 ## The gun that makes torpedo runs (a mount whose weapon has a wind-up: the
 ## Bomber's torpedo), or null for a ship with none. Set in setup().
@@ -226,7 +227,7 @@ var stats_dirty := true
 
 ## Seconds until the special can be used again.
 var special_cd := 0.0
-## Seconds left on a special that lasts (Snap, Overload, Brace, Overcharge,
+## Seconds left on a special that lasts (Snap, Brace, Overcharge,
 ## Broadside).
 var special_t := 0.0
 ## Seconds left of the charge-up of a special that starts with one: the Battlecruiser's
@@ -338,24 +339,15 @@ func setup(w: World, p: PilotProfile, hid: String, mods: Array, at: Vector2, fac
 	hull = hull_max
 	hull_resist = float(def["hull_resist"])
 	# Step 4: guns: the hull's own, then one AUTO gun per module that adds
-	# one (mounted near the tail, free to swing all the way round).
+	# one (mounted near the tail, free to swing all the way round). Fit.apply
+	# works the list out from this ship's build; --no-tail-gun (test only)
+	# leaves the Bomber's rear gun off.
 	mounts.clear()
-	var no_tail_gun := Game.opt("no-tail-gun") != null
-	for m: Dictionary in def["mounts"]:
-		# Test only: --no-tail-gun leaves the Bomber's rear gun off.
-		if no_tail_gun and m["w"] == "tail_gun":
-			continue
-		var gun := WeaponMount.new(self, m["w"], m["type"], m["off"], float(m["arc"]), float(m.get("face", 0.0)))
-		gun.id = String(m.get("id", ""))
-		gun.battery = bool(m.get("battery", false))
-		gun.idle_boost = bool(def.get("side_battery", false)) and gun.mount_type == WeaponMount.TURRET
-		mounts.append(gun)
+	var applied := Fit.apply(fit_build(), _fit_options())
+	for rec: Dictionary in applied["mounts"]:
+		mounts.append(_make_mount(rec))
 	_set_battery_groups()
-	base_mounts = mounts.size()
-	for mid: String in modules:
-		var md: Dictionary = Modules.MODULES[mid]
-		if md.has("adds_mount"):
-			mounts.append(WeaponMount.new(self, md["adds_mount"], "auto", Vector2(-radius * 0.4, 0), 180.0))
+	base_mounts = int(applied["base_count"])
 	run_mount = null
 	for m: WeaponMount in mounts:
 		if m.windup > 0:
@@ -392,13 +384,46 @@ func _set_battery_groups() -> void:
 			gun.battery_n = int(seen["%s:%d" % [gun.weapon_id, int(signf(gun.offset.y))]])
 
 
-## What the ship is worth in credits: hull price + module prices. Used for
-## kill bounties and insurance (and by the AI when trading in a hull).
+## The build this ship carries, worked out each time from hull_id and modules and
+## never kept: tests and the hangar change `modules` directly, so a stored build
+## would go stale. Fit.build_from_modules puts the modules in the utility slots.
+func fit_build() -> Dictionary:
+	return Fit.build_from_modules(hull_id, modules)
+
+
+## The options Fit.apply gets for this ship: the test switch --no-tail-gun leaves
+## the Bomber's rear gun out.
+func _fit_options() -> Dictionary:
+	if Game.opt("no-tail-gun") != null:
+		return {"skip_w": ["tail_gun"]}
+	return {}
+
+
+## One WeaponMount from one gun record of Fit.apply (keys w, type, off, arc, face,
+## id, battery, idle_boost).
+func _make_mount(rec: Dictionary) -> WeaponMount:
+	var gun := WeaponMount.new(self, rec["w"], rec["type"], rec["off"], float(rec["arc"]), float(rec["face"]))
+	gun.id = String(rec["id"])
+	gun.battery = bool(rec["battery"])
+	gun.idle_boost = bool(rec["idle_boost"])
+	return gun
+
+
+## Rebuild the gun mounts the modules add (the PD Module adds a point-defence
+## gun) after the module list changed: the hull's own mounts stay as they are,
+## everything after base_mounts is cut and made again from Fit.apply.
+func rebuild_module_mounts() -> void:
+	while mounts.size() > base_mounts:
+		mounts.pop_back()
+	var recs: Array = Fit.apply(fit_build(), _fit_options())["mounts"]
+	for k in range(base_mounts, recs.size()):
+		mounts.append(_make_mount(recs[k]))
+
+
+## What the ship is worth in credits: hull price + module prices (Fit.value).
+## Used for kill bounties and insurance (and by the AI when trading in a hull).
 func bounty_value() -> float:
-	var v := float(def.get("price", 0.0))
-	for mid: String in modules:
-		v += Modules.price_for(mid, hull_id)
-	return v
+	return Fit.value(fit_build())
 
 
 ## True for small ships (size class Rules.SIZE_SMALL).
@@ -425,8 +450,11 @@ func hit_t(a: Vector2, b: Vector2, pad: float) -> float:
 	return Util.seg_capsule_t(a, b, capsule_centre(), Vector2.from_angle(rotation), spine_len * 0.5, hit_r + pad)
 
 
-## Can the special be used now? (Cooldown over and enough energy.)
+## Can the special be used now? (Cooldown over and enough energy; never for a hull
+## with no ability, whose "special" is "".)
 func special_ready() -> bool:
+	if String(def.get("special", "")) == "":
+		return false
 	return special_cd <= 0.0 and energy.value >= float(def["special_energy"]) and not systems_off()
 
 
@@ -679,6 +707,7 @@ func _weapons(dt: float) -> void:
 			if ps == ShipSystems.OFF:
 				m.beam_firing = false
 				m.beam_on = 0.0
+				m.cancel_bolt()
 				m.engaged = false
 				continue
 			if ps == ShipSystems.DEGRADED:

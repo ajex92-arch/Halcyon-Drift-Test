@@ -104,7 +104,7 @@ const TABLE := {
 	},
 	# Lance Fighter: a heavier beam fighter.
 	"lance": {
-		"accel": 480.0, "reverse": 330.0, "strafe": 360.0, "max": 600.0, "turn": 2.9, "turn_bleed": 0.07,
+		"accel": 480.0, "reverse": 330.0, "strafe": 360.0, "max": 600.0, "turn": 2.6, "turn_bleed": 0.07,
 			"turn_cost": 0.15, "turn_free": 0.5,
 		"assist": 0.8, "cap_rate": 2.5, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 32.0,
 		"spool": 0.0,

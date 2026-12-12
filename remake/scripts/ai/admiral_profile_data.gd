@@ -185,6 +185,7 @@ const TABLE := {
 	"fleet_unpark_s": [0, 0, 0, 0, 600000, true, "seconds a free squadron may stand parked on its Move target while an enemy ship or minion the team sees is within fleet_unpark_reach before it is sent at the nearest one (an Attack order; 0 = off, in every profile until the lead's switch-on commit; never a turret)"],
 	"fleet_unpark_reach": [2600000, 2600000, 2600000, 0, 100000000, true, "world units from the centre of a parked squadron within which an enemy ship or minion the team sees now may be sent at by the unpark step (fleet_unpark_s); 0 means nothing is in reach"],
 	"fleet_merge": [0, 0, 0, 0, 1, true, "switch: the computer Admiral merges two short squadrons of one ship type that stand in one group with no seen enemy in reach; off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
+	"fleet_sendhome": [0, 0, 0, 0, 1, true, "switch: the computer Admiral orders the host of a merge of two squadrons that were each below half strength home to dock and refill (a Retreat order; needs fleet_merge); off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 }
 
 
@@ -213,7 +214,8 @@ const PRESETS := {
 ## the Deputy are unchanged; an explicit --admiral-set pair still wins. A switch is stored as 1.
 ## Since admiral-builds-1208 the team view is the sixth: the computer Admirals of a match read the enemy through TeamView.
 ## The merge step (fleet_merge) is the seventh: the computer Admirals of a match merge short squadrons (the Deputy's never do).
-const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1, "team_view": 1, "fleet_merge": 1}
+## The send-home step (fleet_sendhome) is the eighth: the computer Admirals of a match send the host of a merge of two under-half squadrons home to refill (the Deputy's never do).
+const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1, "team_view": 1, "fleet_merge": 1, "fleet_sendhome": 1}
 
 ## The research order of each preset, as steps [kind, id] ("f" a facility of Tech.FACILITIES, "t" a tech of
 ## Tech.TECHS). AdmiralPlan reads them in front of its own list; Balanced has none, so it keeps the

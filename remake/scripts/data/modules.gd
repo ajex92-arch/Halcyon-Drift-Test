@@ -18,10 +18,13 @@ extends RefCounted
 ##   stats         stat name -> amount (the keys are explained in items.gd)
 ## Extra fields some modules have:
 ##   grants_boost  marks the Boost Cell, which gives boost to hulls without
-##                 a booster. (ShipStats checks for the id "boost_cell"
-##                 itself; no script reads this flag at the moment.)
+##                 a booster. (ShipStats asks Fit.grants_boost, which reads the
+##                 flag in the parts table (parts.gd); no script reads this
+##                 copy of it, only the tests do.)
 ##   adds_mount    the weapon id of an extra automatic gun it bolts on
-##                 (Ship and WorldHangar add the gun)
+##                 (Ship adds the gun through Fit.apply, which reads the parts
+##                 table; WorldHangar calls Ship.rebuild_module_mounts after a
+##                 swap. No script reads this copy, only the tests do.)
 ##   min_size      the smallest size class it fits (1 = corvettes and up)
 ##
 ## WHO USES IT: Ship (fitted modules, extra guns), ShipStats (the stats),

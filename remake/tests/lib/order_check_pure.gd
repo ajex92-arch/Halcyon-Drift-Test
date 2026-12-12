@@ -22,7 +22,7 @@ const TEXTS := [
 	["Every turret slot here is taken", "room"],
 	["Needs Platform Missiles research", "unlock"], ["Needs Repair Bays research", "unlock"],
 	["Needs the Research Module", "unlock"],
-	["Needs Lance Beams research", "unlock"], ["Already built or being built", "unlock"],
+	["Needs Lance Bolts research", "unlock"], ["Already built or being built", "unlock"],
 	["Already researched or queued", "unlock"],
 	["That spot is inside an asteroid", "place"], ["The bay can't reach that spot", "place"],
 	["Wards can only go where your team can see right now", "place"], ["No such node", "place"],

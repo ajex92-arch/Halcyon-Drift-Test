@@ -33,7 +33,9 @@ extends Node2D
 ##
 ## The rock shapes and shades use their own random number maker (Mulberry,
 ## seeded MapLayout.SEED + 77), so they are the same every match and don't
-## disturb any other random numbers.
+## disturb any other random numbers. The plan's pebbles (the last rocks, from
+## pebble_from on) use a second maker, seeded MapLayout.SEED + 211, are skipped by
+## seal_tight_gaps() and damage(), and are skipped by Vision.
 ##
 ## WHO USES IT: the World scene has one, the "Asteroids" node
 ## (World.asteroids). WorldSetup.build() calls build() with the map, then
@@ -100,6 +102,10 @@ var shapes: Array[RID] = []
 var chunks := {}
 ## The part that finds rocks (made in _init()).
 var queries: AsteroidFieldQueries
+## Index of the first pebble (the plan's small rocks, always last); -1 = none.
+## Pebbles take their shapes from their own random number maker, are never
+## sealed or damaged, and Vision skips them.
+var pebble_from := -1
 
 
 ## Make the search part (with its empty grid) as soon as the node exists.
@@ -111,8 +117,13 @@ func _init() -> void:
 func build(info: MapInfo) -> void:
 	# One random number maker for all the rock shapes, used in rock order.
 	var rng := Mulberry.new(MapLayout.SEED + 77)
+	# Pebbles (the last rocks) draw their shapes from a second maker, so no
+	# earlier rock's shape or shade changes.
+	var pebble_rng := Mulberry.new(MapLayout.SEED + 211)
+	pebble_from = info.pebble_from
 	for i in info.rock_pos.size():
-		_add(info.rock_pos[i], info.rock_r[i], info.rock_node[i] == 1, rng)
+		var is_pebble := pebble_from >= 0 and i >= pebble_from
+		_add(info.rock_pos[i], info.rock_r[i], info.rock_node[i] == 1, pebble_rng if is_pebble else rng)
 	# Let the search part get ready for this many rocks, then draw them all.
 	queries.make_room(pos.size())
 	for key in chunks:
@@ -219,6 +230,8 @@ func damage(i: int, amount: float) -> void:
 		return
 	if i < 0 or alive[i] == 0 or node_rock[i] == 1:
 		return
+	if pebble_from >= 0 and i >= pebble_from:
+		return
 	hp[i] -= amount
 	if hp[i] <= 0.0:
 		destroy(i)
@@ -240,12 +253,14 @@ func seal_tight_gaps() -> int:
 	for sweep in 4:
 		var n := 0
 		# Step 1: every pair of ordinary rocks, each pair once (j after i).
-		for i in pos.size():
+		# Pebbles (index pebble_from on) are never sealed, as a rock or a neighbour.
+		var sealable := pos.size() if pebble_from < 0 else pebble_from
+		for i in sealable:
 			if alive[i] == 0 or node_rock[i] == 1:
 				continue
 			nearby(pos[i], rad[i] + 300.0, nearby_rocks)
 			for j in nearby_rocks:
-				if j <= i or alive[j] == 0 or node_rock[j] == 1:
+				if j <= i or j >= sealable or alive[j] == 0 or node_rock[j] == 1:
 					continue
 				# Step 2: the gap between their solid circles (95% of the
 				# radius, as in _add()). Grow both rocks by the same amount.

@@ -25,6 +25,12 @@ extends RefCounted
 ##             (smaller by 5%, and a few rocks grown by AsteroidField's gap
 ##             sealing). This is what a ship really bumps into.
 ##
+## On the new (half_turn) map the rule is the other way round: its gates are walls
+## with a gap of exact width, so a small gate must let a corvette through and stop
+## a frigate and a large gate must let a capital ship through (check 1, _gap_check()),
+## and walls() holds the laid walls against the built map (check 1b) and each gap
+## against its width (check 1c), printing GATE WALL and GATE ROCKS proof lines.
+##
 ## WHO USES IT: tests/map_check.gd. It uses add() and check() of
 ## tests/lib/map_check_layout.gd.
 
@@ -39,6 +45,22 @@ const HALF_WIDTH := 300.0
 const SLICE := 2.0
 ## The biggest ship radius tried (world units).
 const SEARCH_MAX := 160.0
+## The biggest ship radius tried on the new (half_turn) map: its wide gates must
+## be searched past a capital ship's radius (about 260).
+const SEARCH_MAX_HALF_TURN := 300.0
+## How far (world units) the edge of a wall rock must stay from every corridor in
+## check 1b (the paper rules ask 10; 9 here leaves room for float rounding).
+const WALL_CORRIDOR_CLEAR := 9.0
+## The wall ends that are left open on purpose (the end rock lies within 600 of a
+## base-clear circle, so no cluster is drawn there; the user's answer "Leave them
+## open"), written from the paper run: the file ends and their copies.
+const OPEN_ENDS := [Vector2(15876, 39163), Vector2(28724, 5437), Vector2(9716, 30855), Vector2(34884, 13745), Vector2(13131, 34029), Vector2(31469, 10571), Vector2(5500, 28798), Vector2(39100, 15802)]
+## The rocks of the new clusters at wall ends (x, y, radius; each paired cluster
+## rock and its copy), written from the paper run.
+const CLUSTER_ROCKS := [Vector3(15727, 25090, 264), Vector3(28873, 19510, 264), Vector3(18949, 21949, 264), Vector3(25651, 22651, 264), Vector3(20605, 20403, 264), Vector3(23995, 24197, 264), Vector3(20761, 20091, 198), Vector3(23839, 24509, 198), Vector3(23333, 24914, 264), Vector3(21267, 19686, 264)]
+## The one-off rocks removed from the two road starts (x, y, radius), written from
+## the paper run: none may be built.
+const REMOVED_ROCKS := [Vector3(8214, 7785, 396), Vector3(7027, 8907, 396), Vector3(7093, 9501, 396), Vector3(6763, 9237, 396), Vector3(7159, 8973, 396), Vector3(6961, 8841, 373), Vector3(8082, 7851, 396), Vector3(7027, 9501, 396), Vector3(8346, 7917, 385)]
 ## The search stops when the answer is known to this many world units.
 const SEARCH_STEP := 0.05
 ## Only rocks this close (world units) to an entrance's edge point can matter.
@@ -92,37 +114,250 @@ static func chokes(w: World, rows: Array, nums: Dictionary, strict_physical: boo
 	var stop_nominal := n > 0 and loose.is_empty() and narrow_ends.is_empty()
 	Layout.check(rows, "gates let strike craft through", strike_ok,
 		"%d gates; passable radius %.1f to %.1f (as planned), %.1f to %.1f (as built); the biggest strike craft has radius %d%s" % [n, nom_lo, nom_hi, phys_lo, phys_hi, int(strike), "" if tight.is_empty() else "; too tight: " + ", ".join(tight.slice(0, 6))])
-	Layout.check(rows, "gates stop corvettes (as planned)", stop_nominal,
-		"passable radius at most %.1f; the smallest corvette has radius %d%s%s" % [nom_hi, int(corvette), "" if loose.is_empty() else "; too loose: " + ", ".join(loose.slice(0, 6)),
-			"" if narrow_ends.is_empty() else "; open space too narrow at the ends of " + ", ".join(narrow_ends.slice(0, 4))])
-	# The game: do the rocks a ship really bumps into keep a corvette out?
-	for i in n:
-		if physical[i] >= corvette:
-			shut.append(i)
-	var detail := "as built the passable radius is %.1f to %.1f against a corvette's %d" % [phys_lo, phys_hi, int(corvette)]
-	if shut.is_empty():
-		Layout.add(rows, "pass", "gates stop corvettes (as built)", detail)
+	if MapLayout.SYMMETRY == "half_turn":
+		# The new map's rule is the other way round: its gates let corvettes through
+		# (check 1), and its walls are held to their records (checks 1b and 1c).
+		_gap_check(info, rows, nominal, physical, per_gate, radii)
 	else:
-		detail += "; %d of %d gates would let a corvette-sized ship squeeze through" % [shut.size(), n]
-		Layout.add(rows, "fail" if strict_physical else "warn", "gates stop corvettes (as built)", detail)
+		Layout.check(rows, "gates stop corvettes (as planned)", stop_nominal,
+			"passable radius at most %.1f; the smallest corvette has radius %d%s%s" % [nom_hi, int(corvette), "" if loose.is_empty() else "; too loose: " + ", ".join(loose.slice(0, 6)),
+				"" if narrow_ends.is_empty() else "; open space too narrow at the ends of " + ", ".join(narrow_ends.slice(0, 4))])
+		# The game: do the rocks a ship really bumps into keep a corvette out?
+		for i in n:
+			if physical[i] >= corvette:
+				shut.append(i)
+		var detail := "as built the passable radius is %.1f to %.1f against a corvette's %d" % [phys_lo, phys_hi, int(corvette)]
+		if shut.is_empty():
+			Layout.add(rows, "pass", "gates stop corvettes (as built)", detail)
+		else:
+			detail += "; %d of %d gates would let a corvette-sized ship squeeze through" % [shut.size(), n]
+			Layout.add(rows, "fail" if strict_physical else "warn", "gates stop corvettes (as built)", detail)
 	nums["chokes"] = {"gates": n, "strike_radius": strike, "corvette_radius": corvette, "choke_gap": MapLayout.CHOKE_GAP,
 		"nominal": {"min": snappedf(nom_lo, 0.1), "max": snappedf(nom_hi, 0.1)}, "physical": {"min": snappedf(phys_lo, 0.1), "max": snappedf(phys_hi, 0.1)},
 		"corvette_fits_as_built": shut.size(), "per_gate_x_y_nominal_physical": per_gate}
+	if MapLayout.SYMMETRY == "half_turn" and not MapLayout.GATE_WALLS.is_empty():
+		walls(w, rows, nums)
 
 
-## The biggest ship radius among strike craft (size class 0) and the smallest
-## among corvettes (size class 1), read from Ships.HULLS: {"strike",
-## "corvette"}.
+## Check 1 (new map): every small gate lets a corvette through (a passable radius
+## of at least the largest corvette radius plus 8) and stops a frigate (below the
+## smallest frigate radius), and every large gate lets a capital ship through (at
+## least the largest capital radius plus 8), both as planned and as built. One row
+## over all gates; its FAIL text names each failing gate by the (x, y) where its
+## link crosses the corridor's edge.
+static func _gap_check(info: MapInfo, rows: Array, nominal: Array, physical: Array, per_gate: Array, radii: Dictionary) -> void:
+	var corv: float = radii["corvette_max"]
+	var frig: float = radii["frigate"]
+	var cap: float = radii["capital"]
+	var bad: Array = []
+	var small := 0
+	var large := 0
+	for i in info.entrances.size():
+		var e: Dictionary = info.entrances[i]
+		var is_large := str(e.get("size", "small")) == "large"
+		if is_large:
+			large += 1
+		else:
+			small += 1
+		var ok := true
+		for r: float in [float(nominal[i]), float(physical[i])]:
+			if r < (cap if is_large else corv) + 8.0:
+				ok = false
+			if not is_large and r >= frig:
+				ok = false
+		if not ok:
+			var at: Array = per_gate[i]
+			bad.append("(%d,%d) %s gate passable radius %.1f as planned, %.1f as built" % [at[0], at[1], "large" if is_large else "small", float(nominal[i]), float(physical[i])])
+	Layout.check(rows, "check 1: small gates let corvettes through and stop frigates, large gates let capital ships through", bad.is_empty() and small + large == nominal.size() and nominal.size() > 0,
+		"%d small gates (passable radius from %.0f up to under %.0f), %d large gates (from %.0f up)%s" % [small, corv + 8.0, frig, large, cap + 8.0, "" if bad.is_empty() else "; failing: " + ", ".join(bad.slice(0, 6))])
+
+
+## Checks 1b and 1c (new map), plus the proof lines. Lays every record of
+## MapLayout.GATE_WALLS with MapBuilderPlan.lay_wall() (and the partner copy of each
+## "mirror" record) and holds the result against the built map: every laid rock is
+## built; each outer end seals against a drawn rock within the seal tolerance (an end
+## in OPEN_ENDS is skipped and printed); neighbours overlap; no wall rock is in a
+## corridor; no gap lies near the closed copy of the one closed entrance; no two
+## built rocks share a centre; each gate's link keeps its pad from every wall and
+## cluster rock; none of the REMOVED_ROCKS is built. Check 1c: each gap's two rocks
+## are edge to edge as wide as the entrance's width, within 1.
+static func walls(w: World, rows: Array, nums: Dictionary) -> void:
+	var info := w.map
+	var radii := ship_radii()
+	var corridors: Array = []
+	for id: String in MapLayout.LANE_ORDER:
+		var l: Dictionary = MapLayout.LANES[id]
+		corridors.append({"id": id, "pts": PackedVector2Array(l["points"]), "half": float(l["half"])})
+	var laid: Array = []
+	for rec: Dictionary in MapLayout.GATE_WALLS:
+		var rocks := MapBuilderPlan.lay_wall(rec, corridors)
+		laid.append({"id": str(rec["id"]), "copy": false, "rocks": rocks, "rec": rec})
+		if bool(rec["mirror"]):
+			var copy_rocks: Array = []
+			for rk: Dictionary in rocks:
+				var d := rk.duplicate()
+				d["p"] = MapLayout.partner(rk["p"])
+				copy_rocks.append(d)
+			laid.append({"id": str(rec["id"]), "copy": true, "rocks": copy_rocks, "rec": rec})
+	# The drawn set: the plan's rocks, their partner copies and the unpaired rocks.
+	var drawn := PackedVector3Array()
+	for rk: Array in MapLayout.PLAN_ROCKS:
+		drawn.append(Vector3(float(rk[0]), float(rk[1]), float(rk[2])))
+		var pp := MapLayout.partner(Vector2(float(rk[0]), float(rk[1])))
+		drawn.append(Vector3(pp.x, pp.y, float(rk[2])))
+	for rk: Array in MapLayout.PLAN_ROCKS_UNPAIRED:
+		drawn.append(Vector3(float(rk[0]), float(rk[1]), float(rk[2])))
+	var seal_tol: float = 2.0 * float(radii["corvette_max"])
+	var missing: Array = []
+	var shared: Array = []
+	var seals: Array = []
+	var overlaps: Array = []
+	var in_corridor: Array = []
+	var skipped: Array = []
+	var gate_rocks := 0
+	var link_bad: Array = []
+	var widths_bad: Array = []
+	var gap_centres: Array = []
+	var gaps_seen := 0
+	for wl: Dictionary in laid:
+		var rocks: Array = wl["rocks"]
+		var name := "%s %s" % [wl["id"], "copy" if bool(wl["copy"]) else "file"]
+		print("GATE WALL %s rocks %d" % [name, rocks.size()])
+		gate_rocks += rocks.size()
+		var rec: Dictionary = wl["rec"]
+		for k in rocks.size():
+			var rk: Dictionary = rocks[k]
+			var p: Vector2 = rk["p"]
+			var r: float = rk["r"]
+			# (i) built, and (vi) built once
+			var hits := 0
+			var exact := 0
+			for j in info.rock_pos.size():
+				if info.rock_pos[j].distance_to(p) <= 1.0:
+					hits += 1
+					if absf(info.rock_r[j] - r) <= 1.0:
+						exact += 1
+			if exact == 0:
+				missing.append("%s rock %d at (%d,%d)" % [name, k, roundi(p.x), roundi(p.y)])
+			if hits > 1:
+				shared.append("%s rock %d at (%d,%d)" % [name, k, roundi(p.x), roundi(p.y)])
+			# (iv) corridor
+			var clear := INF
+			for c: Dictionary in corridors:
+				clear = minf(clear, Util.dist_to_polyline(p, c["pts"]) - float(c["half"]) - r)
+			if clear < WALL_CORRIDOR_CLEAR:
+				in_corridor.append("%s rock %d at (%d,%d) %.1f from a corridor" % [name, k, roundi(p.x), roundi(p.y), clear])
+			# (iii) neighbours overlap (the two rocks of one gap are the gap)
+			if k + 1 < rocks.size():
+				var nx: Dictionary = rocks[k + 1]
+				var is_gap := str(rk["kind"]) == "gap" and not bool(rk["far"]) and str(nx["kind"]) == "gap" and bool(nx["far"]) and int(rk["gap"]) == int(nx["gap"])
+				if not is_gap and p.distance_to(nx["p"]) > r + float(nx["r"]) - 10.0 + 0.001:
+					overlaps.append("%s rocks %d and %d: %.1f apart, %.1f allowed" % [name, k, k + 1, p.distance_to(nx["p"]), r + float(nx["r"]) - 10.0])
+			# gap centres and (1c) the width
+			if str(rk["kind"]) == "gap" and not bool(rk["far"]):
+				var far: Dictionary = rocks[k + 1]
+				gaps_seen += 1
+				var gp: Array = (rec["gaps"] as Array)[int(rk["gap"])]
+				var width := float((MapLayout.ENTRANCES[int(gp[2])] as Dictionary)["width"])
+				var edge_gap := p.distance_to(far["p"]) - r - float(far["r"])
+				gap_centres.append((p + (far["p"] as Vector2)) * 0.5)
+				if absf(edge_gap - width) > 1.0:
+					widths_bad.append("%s gap %s: %.2f wide, want %.0f" % [name, gp[0], edge_gap, width])
+		# (ii) the two outer ends seal against a drawn rock
+		for e_at in [0, rocks.size() - 1]:
+			var ep: Vector2 = (rocks[e_at] as Dictionary)["p"]
+			var is_open := false
+			for oe: Vector2 in OPEN_ENDS:
+				if oe.distance_to(ep) <= 1.0:
+					is_open = true
+			if is_open:
+				skipped.append("%s end (%d,%d)" % [name, roundi(ep.x), roundi(ep.y)])
+				continue
+			var best := INF
+			for dr: Vector3 in drawn:
+				best = minf(best, Vector2(dr.x, dr.y).distance_to(ep) - float((rocks[e_at] as Dictionary)["r"]) - dr.z)
+			if best > seal_tol + 0.001:
+				seals.append("%s end (%d,%d) is %.1f from drawn rock (limit %.0f)" % [name, roundi(ep.x), roundi(ep.y), best, seal_tol])
+	for s: String in skipped:
+		print("INFO check 1b: outer end left open on purpose (base clear): " + s)
+	# the cluster rocks: each is built once
+	var cluster_found := 0
+	for cr: Vector3 in CLUSTER_ROCKS:
+		var n_hit := 0
+		for j in info.rock_pos.size():
+			if info.rock_pos[j].distance_to(Vector2(cr.x, cr.y)) <= 1.0 and absf(info.rock_r[j] - cr.z) <= 1.0:
+				n_hit += 1
+		if n_hit == 1:
+			cluster_found += 1
+		else:
+			missing.append("cluster rock (%d,%d) built %d times" % [roundi(cr.x), roundi(cr.y), n_hit])
+	# (v) no gap centre near the closed copy of the closed entrance
+	var closed_near: Array = []
+	for e: Dictionary in info.entrances:
+		if bool(e.get("partner_closed", false)):
+			var shut_edge := MapLayout.partner(e["edge"])
+			for gc: Vector2 in gap_centres:
+				if gc.distance_to(shut_edge) < 600.0:
+					closed_near.append("gap centre (%d,%d) is %.0f from the closed copy" % [roundi(gc.x), roundi(gc.y), gc.distance_to(shut_edge)])
+	# (vii) each gate's link keeps its pad from every wall rock and cluster rock
+	for e: Dictionary in info.entrances:
+		var pad: float = radii["capital"] if str(e.get("size", "small")) == "large" else radii["corvette_max"]
+		var a: Vector2 = e["edge"]
+		var b: Vector2 = e["inside"]
+		for wl: Dictionary in laid:
+			for rk: Dictionary in wl["rocks"]:
+				var dd := Geometry2D.get_closest_point_to_segment(rk["p"], a, b).distance_to(rk["p"]) - float(rk["r"])
+				if dd < pad:
+					link_bad.append("link at (%d,%d): a %s wall rock is %.1f clear, pad %.0f" % [roundi(a.x), roundi(a.y), wl["id"], dd, pad])
+		for cr: Vector3 in CLUSTER_ROCKS:
+			var dc := Geometry2D.get_closest_point_to_segment(Vector2(cr.x, cr.y), a, b).distance_to(Vector2(cr.x, cr.y)) - cr.z
+			if dc < pad:
+				link_bad.append("link at (%d,%d): a cluster rock is %.1f clear, pad %.0f" % [roundi(a.x), roundi(a.y), dc, pad])
+	# (viii) none of the removed one-off rocks is built
+	var revived: Array = []
+	for rr: Vector3 in REMOVED_ROCKS:
+		for j in info.rock_pos.size():
+			if info.rock_pos[j].distance_to(Vector2(rr.x, rr.y)) <= 1.0 and absf(info.rock_r[j] - rr.z) <= 1.0:
+				revived.append("(%d,%d) r%d" % [roundi(rr.x), roundi(rr.y), roundi(rr.z)])
+	print("GATE ROCKS %d CLUSTER ROCKS %d" % [gate_rocks, cluster_found])
+	var all_bad: Array = missing + shared + seals + overlaps + in_corridor + closed_near + link_bad + revived
+	Layout.check(rows, "check 1b: gate walls hold (built, sealed ends, overlap, corridors, closed copy, links, removed rocks)", all_bad.is_empty(),
+		"%d walls, %d gate rocks, %d cluster rocks, %d open ends skipped, %d removed rocks checked%s" % [laid.size(), gate_rocks, cluster_found, skipped.size(), REMOVED_ROCKS.size(),
+			"" if all_bad.is_empty() else "; failing: " + "; ".join(all_bad.slice(0, 5))])
+	Layout.check(rows, "check 1c: every gap is as wide as its entrance", widths_bad.is_empty() and gaps_seen == info.entrances.size(),
+		"%d gaps checked%s" % [gaps_seen, "" if widths_bad.is_empty() else "; failing: " + "; ".join(widths_bad.slice(0, 5))])
+	nums["gate_walls"] = {"walls": laid.size(), "gate_rocks": gate_rocks, "cluster_rocks": cluster_found, "gaps": gaps_seen}
+
+
+## The biggest radius to try in pass_radius(): SEARCH_MAX, or
+## SEARCH_MAX_HALF_TURN on the new map.
+static func search_max() -> float:
+	return SEARCH_MAX_HALF_TURN if MapLayout.SYMMETRY == "half_turn" else SEARCH_MAX
+
+
+## Ship radii read from Ships.HULLS: {"strike": the biggest strike craft (size
+## class 0), "corvette": the smallest corvette (class 1), "corvette_max": the
+## biggest corvette, "frigate": the smallest frigate (class 2), "capital": the
+## biggest capital ship (class 3)}.
 static func ship_radii() -> Dictionary:
 	var strike := 0.0
 	var corvette := INF
+	var corvette_max := 0.0
+	var frigate := INF
+	var capital := 0.0
 	for id: String in Ships.HULLS:
 		var d: Dictionary = Ships.HULLS[id]
+		var rad := float(d["radius"])
 		if int(d["size"]) == Rules.SIZE_SMALL:
-			strike = maxf(strike, float(d["radius"]))
+			strike = maxf(strike, rad)
 		elif int(d["size"]) == Rules.SIZE_MEDIUM:
-			corvette = minf(corvette, float(d["radius"]))
-	return {"strike": strike, "corvette": corvette}
+			corvette = minf(corvette, rad)
+			corvette_max = maxf(corvette_max, rad)
+		elif int(d["size"]) == Rules.SIZE_LARGE:
+			frigate = minf(frigate, rad)
+		elif int(d["size"]) == Rules.SIZE_CAPITAL:
+			capital = maxf(capital, rad)
+	return {"strike": strike, "corvette": corvette, "corvette_max": corvette_max, "frigate": frigate, "capital": capital}
 
 
 ## The two sets of rocks as lists of Vector3(x, y, radius): "nominal" is the
@@ -170,12 +405,13 @@ static func _strip_rocks(rocks: PackedVector3Array, fr: Dictionary) -> PackedVec
 ## between 0 and SEARCH_MAX by halving; a strip that even a point cannot
 ## cross gives 0, and one that SEARCH_MAX crosses gives SEARCH_MAX.
 static func pass_radius(rocks: PackedVector3Array, u0: float, u1: float) -> float:
+	var top := search_max()
 	if not crosses(rocks, u0, u1, 0.0):
 		return 0.0
-	if crosses(rocks, u0, u1, SEARCH_MAX):
-		return SEARCH_MAX
+	if crosses(rocks, u0, u1, top):
+		return top
 	var lo := 0.0
-	var hi := SEARCH_MAX
+	var hi := top
 	while hi - lo > SEARCH_STEP:
 		var mid := (lo + hi) * 0.5
 		if crosses(rocks, u0, u1, mid):

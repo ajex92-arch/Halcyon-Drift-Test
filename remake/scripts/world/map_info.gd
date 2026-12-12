@@ -45,6 +45,9 @@ var camps: Array = []
 ## The jungle paths, each a PackedVector2Array of points (2 points for the
 ## short paths through the gates, 3 for the winding ones), both halves.
 var jungle_paths: Array = []
+## The size level of every jungle path, one value (1 or 3) per path in
+## jungle_paths' order, filled by the plan step on the new map (empty elsewhere).
+var jungle_path_levels := PackedByteArray()
 ## The jungle entrances (both halves), as [{quad, lane, inside, edge}]:
 ## lane = a point on the corridor's centre line, inside = a point just
 ## inside the jungle, edge = where the line between them crosses the
@@ -58,6 +61,10 @@ var rock_r := PackedFloat32Array()
 ## 1 if the rock is an ore rock (it belongs to a node and can't be
 ## destroyed), 0 for an ordinary rock.
 var rock_node := PackedByteArray()
+## Index of the first pebble in the rock lists; -1 = no pebbles. Pebbles (the
+## plan's small rocks) are always the last rocks, so every index from here on is
+## a pebble.
+var pebble_from := -1
 ## The road map that AI ships and drones follow (made by MapBuilderRoute).
 var route := RouteGraph.new()
 ## Where each team's mothership starts (index = team).

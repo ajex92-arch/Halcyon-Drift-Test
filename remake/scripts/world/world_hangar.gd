@@ -118,15 +118,8 @@ func swap_module_in_bay(p: PilotProfile, id: String) -> String:
 	if err != "":
 		return err
 	s.modules.assign(p.modules)
-	# Rebuild the gun mounts that modules add (the PD Module adds a
-	# point-defence gun); the hull's own mounts stay as they are.
-	var base_count := s.base_mounts
-	while s.mounts.size() > base_count:
-		s.mounts.pop_back()
-	for mid: String in s.modules:
-		var md: Dictionary = Modules.MODULES[mid]
-		if md.has("adds_mount"):
-			s.mounts.append(WeaponMount.new(s, md["adds_mount"], "auto", Vector2(-s.radius * 0.4, 0), 180.0))
+	# Rebuild the gun mounts that modules add (the PD Module adds a point-defence gun); the hull's own mounts stay as they are.
+	s.rebuild_module_mounts()
 	# The ship recomputes its stats (speed, shields, ...) on its next turn.
 	s.stats_dirty = true
 	return ""
