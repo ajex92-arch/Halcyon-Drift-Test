@@ -1,0 +1,215 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+preset: pick = minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote
+difficulty: none (no human seat), both teams earn x1.00
+admiral switches: team 0 Aurelian profile=standard team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1
+admiral switches: team 1 Vhorr profile=standard team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1
+features: surrender, ms, minion_cap, bomber_role, redeploy, gear_mk2, node_persist, admiral_sinks
+match: role=spectator variants={ "retreat": "systems_failure", "escort_wing": "extra", "siege_fix": "off", "breach": "off", "ms_cap": "off", "attrition": "off", "surrender": "vote", "breach_extra": "off", "ms_soft": "off", "waves_late": "off", "lanespawn": "off", "eff": "off", "ms": "nosmall", "minion_cap": "on", "escort_pd": "off", "routing_payoff": "off", "jungle_big": "off", "zoom_max": "off", "bomber_role": "both", "slipstream": "off", "redeploy": "on", "recall": "off", "respawn": "off", "respawn_site": "off", "bay_shop": "off", "respawn_curve": "off", "bayA": "off", "econ": "off", "bounties": "off", "gear_mk2": "on", "buyback": "off", "doctrine": "off", "catchup": "off", "pilot_mining": "off", "ms_spend_weak": "off", "morale": "off", "group_late": "off", "salvage_core": "off", "jungle_scale": "off", "node_persist": "on", "epic": "off", "beacons": "off", "camp4": "off", "feats": "off", "assets": "off", "orders": "off", "fortify": "off", "admiral_smart": "off", "ms_move": "off", "home_vision": "off", "mutiny": "off", "admiral_sinks": "fleet", "fleet_cap": "30", "ai_calib": "off", "ail_c4_flak": "off", "capital_handling": "off", "break_turn": "off" } rocks=3749 nodes=26 camps=14 route_nodes=611
+build: unknown
+hash t=5 58 units, fa954a03
+hash t=10 60 units, ba27e826
+hash t=15 62 units, 08a142ac
+hash t=20 62 units, 7183c412
+hash t=25 62 units, 0e08618e
+hash t=30 62 units, d6b721f6
+hash t=35 66 units, 5016bebd
+hash t=40 64 units, fb2832a6
+hash t=45 70 units, 748b7606
+hash t=50 106 units, 4f8b43e7
+hash t=55 106 units, aeada9da
+hash t=60 106 units, 787d3c96
+hash t=65 106 units, 6cdb8c0b
+hash t=70 104 units, 8c260bb4
+hash t=75 98 units, 1b5ef929
+hash t=80 98 units, 182de3b9
+hash t=85 127 units, b0d443dd
+hash t=90 124 units, 2006e4c4
+hash t=95 120 units, 87c6608f
+hash t=100 114 units, 2a2fe5a0
+hash t=105 110 units, f1817ed5
+hash t=110 98 units, d3679ef0
+hash t=115 100 units, 1f490c86
+hash t=120 129 units, 9341adb2
+hash t=125 119 units, 85700f9d
+hash t=130 116 units, 3a52190f
+hash t=135 116 units, c45cecb2
+hash t=140 113 units, 2c019112
+hash t=145 103 units, 5283a74c
+hash t=150 96 units, e99158d7
+hash t=155 123 units, d6b6cd64
+hash t=160 119 units, fccb03d0
+hash t=165 119 units, b35be159
+hash t=170 119 units, 7b95e5b9
+hash t=175 115 units, d03dc3dc
+hash t=180 107 units, 5922f3c4
+hash t=185 100 units, cc864a96
+hash t=190 129 units, 5320d995
+hash t=195 128 units, 9b105f4d
+YARD t=199 team=1 holds Platform Missiles (600): the treasury 106 and the income 24 a second do not pay it within 20 seconds, so the next item may start
+hash t=200 123 units, 631572ec
+hash t=205 119 units, 14595b34
+hash t=210 113 units, c17347f4
+hash t=215 105 units, cc91165d
+hash t=220 107 units, 9894320c
+YARD t=221 team=0 buys Fighter x3 (450): the fleet is 0 of 12 wanted by 3:41, the treasury 874, 424 to spare, the income 25 a second
+hash t=225 133 units, 32e98c05
+hash t=230 130 units, 790a4064
+hash t=235 125 units, 7c10bb45
+YARD t=235 team=0 buys Fighter x3 (450): the fleet is 3 of 13 wanted by 3:55, the treasury 806, 356 to spare, the income 31 a second
+hash t=240 123 units, 0f73ada7
+YARD t=242 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=245 125 units, f34cf81a
+hash t=250 123 units, bf2f8e03
+hash t=255 118 units, e0a1403d
+YARD t=256 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=260 148 units, d9982598
+hash t=265 148 units, f782d0c8
+YARD t=265 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=270 147 units, 7920ed1d
+hash t=275 141 units, a5925ec1
+YARD t=278 team=1 goes on with Platform Missiles (600): the treasury 83 pays it now or nothing else waits
+hash t=280 138 units, e3ac96d4
+hash t=285 129 units, 23b8d15e
+YARD t=289 team=0 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=290 128 units, eb61ca48
+hash t=295 156 units, 725b2022
+hash t=300 151 units, 9befd029
+hash t=305 147 units, f981e086
+hash t=310 148 units, 8aa68373
+hash t=315 144 units, 1ec4ae16
+hash t=320 139 units, 18a77209
+hash t=325 138 units, 68b90422
+hash t=330 170 units, e0ff96a2
+hash t=335 163 units, 7ff5865b
+hash t=340 156 units, 0941fcac
+hash t=345 151 units, 14a6c91d
+hash t=350 154 units, 0c59c3b0
+hash t=355 151 units, 336b0a4e
+hash t=360 145 units, 3739c1aa
+hash t=365 167 units, 42745edb
+hash t=370 161 units, 7cb75b4f
+hash t=375 156 units, 8c6814b9
+hash t=380 153 units, 7e9344e9
+hash t=385 146 units, 5ffe41d2
+hash t=390 138 units, 581017af
+FIELD_TRIP t=336.0 team=1 reason=pilots_down dur=56.0 result=docked hull=fighter resupplies=0
+hash t=395 137 units, c8d4702e
+hash t=400 165 units, 27f7f829
+hash t=405 163 units, ea06205b
+YARD t=405 team=1 buys Fighter x3 (450): the fleet is 0 of 23 wanted by 6:45, the treasury 817, 367 to spare, the income 27 a second
+hash t=410 158 units, 398cd7fe
+hash t=415 150 units, 8ba3f4a4
+hash t=420 146 units, bd18e3bf
+hash t=425 143 units, 5ffb7db3
+YARD t=425 team=1 buys Fighter x3 (450): the fleet is 3 of 24 wanted by 7:05, the treasury 892, 442 to spare, the income 27 a second
+YARD t=426 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=430 144 units, adbf78b5
+hash t=435 176 units, 6ee069e7
+hash t=440 173 units, 7ac4d354
+hash t=445 169 units, 125928ff
+YARD t=446 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+YARD t=448 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=450 167 units, 05abdb0f
+hash t=455 163 units, 25fdae9f
+hash t=460 150 units, 0820df7d
+hash t=465 151 units, f9969bbb
+hash t=470 179 units, aeaa78c2
+YARD t=471 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=475 183 units, e0fc0efa
+hash t=480 176 units, bbd46333
+YARD t=484 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=485 170 units, 01dbdab2
+hash t=490 167 units, e1c84195
+hash t=495 164 units, 9b33cfff
+FIELD_TRIP t=459.5 team=0 reason=pilots_down dur=40.0 result=docked hull=fighter resupplies=0
+hash t=500 162 units, b96de6e6
+hash t=505 193 units, efc20886
+YARD t=507 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=510 192 units, 3b58bc6f
+hash t=515 182 units, 3126b3e9
+hash t=520 175 units, 7846cf5d
+YARD t=524 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=525 175 units, 00ffca74
+YARD t=527 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=530 173 units, 4ec14dc5
+FIELD_TRIP t=515.5 team=0 reason=pilots_down dur=16.0 result=destroyed hull=fighter resupplies=0
+hash t=535 172 units, b4e34546
+hash t=540 201 units, 9d045065
+YARD t=544 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=545 190 units, 23e814cb
+YARD t=548 team=1 repeats Fighter x3 (450): Fighter squadrons are on repeat while the fleet is below its target
+hash t=550 195 units, 87a7ff4b
+hash t=555 193 units, 17c55e00
+hash t=560 189 units, e163e7a3
+FIELD_TRIP t=547.5 team=0 reason=pilots_down dur=14.0 result=destroyed hull=fighter resupplies=0
+hash t=565 184 units, 6a679c0d
+YARD t=565 team=1 buys Lance Fighter x3 (900): the fleet is 33 of 34 wanted by 9:25, the treasury 617, 167 to spare, the income 60 a second
+hash t=570 183 units, 037678de
+hash t=575 206 units, 95ba56c9
+hash t=580 203 units, 6970922b
+hash t=585 200 units, efd89af3
+FIELD_TRIP t=577.5 team=0 reason=pilots_down dur=9.0 result=destroyed hull=fighter resupplies=0
+hash t=590 195 units, c2d7b464
+hash t=595 191 units, 31296cb1
+hash t=600 189 units, f9d2c0f2
+hash t=605 187 units, 2eb8aaa2
+YARD t=605 team=1 buys Logistics Corvette x1 (500): the fleet is 36 of 37 wanted by 10:05, the treasury 482, 107 to spare, the income 46 a second
+FIELD_TRIP t=602.5 team=0 reason=pilots_down dur=5.0 result=destroyed hull=fighter resupplies=0
+hash t=610 213 units, 54b42650
+hash t=615 206 units, 6283ac1f
+hash t=620 196 units, 559ef1e1
+hash t=625 189 units, 310d4429
+YARD t=626 team=1 buys Fighter x3 (450): the fleet is 37 of 38 wanted by 10:26, the treasury 745, 295 to spare, the income 30 a second
+hash t=630 189 units, a78bb5e7
+FIELD_TRIP t=623.5 team=0 reason=pilots_down dur=10.0 result=destroyed hull=fighter resupplies=0
+hash t=635 187 units, 34996806
+hash t=640 189 units, 92118e2b
+hash t=645 202 units, bcf99d0e
+hash t=650 200 units, 987c41b9
+hash t=655 199 units, a0fde2b9
+hash t=660 196 units, bc57278b
+YARD t=661 team=1 buys Fighter x3 (450): the fleet is 40 of 41 wanted by 11:01, the treasury 530, -69 to spare, the income 46 a second
+hash t=665 190 units, 477d4cc9
+hash t=670 191 units, 1d23b626
+hash t=675 188 units, 75351a3f
+hash t=680 209 units, abcb9ea0
+FIELD_TRIP t=666.5 team=0 reason=pilots_down dur=15.0 result=destroyed hull=fighter resupplies=0
+hash t=685 211 units, 676c7b0e
+hash t=690 204 units, 218822f0
+hash t=695 197 units, 7dbb324c
+hash t=700 193 units, cd4cad00
+hash t=705 192 units, 0f56d533
+hash t=710 193 units, b42f2f4b
+hash t=715 211 units, b80c6fdd
+hash t=720 207 units, ab4f7e48
+hash t=725 197 units, d2fa9080
+YARD t=725 team=1 buys Bomber x3 (1050): the fleet is 43 of 45 wanted by 12:05, the treasury 1377, 677 to spare, the income 61 a second
+hash t=730 189 units, 9df69f82
+FIELD_TRIP t=718.5 team=0 reason=pilots_down dur=14.0 result=destroyed hull=fighter resupplies=0
+hash t=735 188 units, 13d617cc
+hash t=740 187 units, cec3fffd
+hash t=745 190 units, 23d900fb
+hash t=750 212 units, 448012e2
+hash t=755 207 units, 63ca8675
+hash t=760 206 units, df77569a
+hash t=765 203 units, ec120ad3
+FIELD_TRIP t=715.0 team=1 reason=pilots_down dur=55.0 result=docked hull=fighter resupplies=0
+hash t=770 198 units, f61a9bd4
+hash t=775 193 units, b9933273
+YARD t=777 team=1 buys Support Corvette x1 (550): the fleet is 46 of 47 wanted by 12:57, the treasury 433, 33 to spare, the income 46 a second
+hash t=780 194 units, 8c12141a
+hash t=785 212 units, 97fa6802
+hash t=790 202 units, ffdb4747
+hash t=795 199 units, b18512ba
+hash t=800 193 units, b812e13a
+hash t=805 186 units, 16d93763
+YARD t=809 team=1 buys Fighter x3 (450): the fleet is 47 of 48 wanted by 13:29, the treasury 259, -15 to spare, the income 39 a second
+hash t=810 182 units, dee292a1
+hash t=815 186 units, dda25101
+hash t=820 205 units, fae03f4c
+FIELD_TRIP t=798.0 team=1 reason=pilots_down dur=24.3 result=match_end hull=fighter resupplies=0
+t=13:42  sim 288.5 ms/sim-s  worst tick 16.8 ms  units=204 ships=63 minions=59 drones=22 projectiles=28 fps=161
+  Halcyon tr=736 ore=26699 fac=5 tech=11 turrets=6 killed_turrets=6 K/D=0/35 avg_cr=1471 ms=0% sh=0% flying={ "fighter": 7, "lance": 2, "bomber": 1, "scout": 1 }
+  Cinder tr=426 ore=31199 fac=5 tech=11 turrets=7 killed_turrets=7 K/D=4/16 avg_cr=2355 ms=100% sh=100% flying={ "fighter": 42, "lance": 5, "logistics": 1, "bomber": 3, "support": 1 }
+SUMMARY {"Cinder":{"drones_lost":0,"drones_lost_10m":0,"field_secs":135.3,"field_trips":3,"kills":4,"mothership":1.0,"ore":31200.0,"ore_stolen":2400.0,"ore_stolen_10m":300.0,"turrets_destroyed":7,"unlocks":{"commandSystems":401.21666666663,"corvette":258.91666666676,"corvetteChassis":173.950000000031,"droneArmor1":743.533333332986,"fighterDrive1":297.766666666725,"frigateChassis":700.516666666358,"fusionBombs":87.016666666663,"hyperspace":733.016666666329,"improvedBombs":725.533333333002,"lanceBeams":274.900000000079,"platform":93.0166666666627,"platformMissiles":334.450000000024,"repairBays":102.016666666662,"repairDrones2":421.216666666612,"research":41.0166666666656}},"Halcyon":{"drones_lost":25,"drones_lost_10m":5,"field_secs":123.0,"field_trips":8,"kills":0,"mothership":0.0,"ore":26700.0,"ore_stolen":0.0,"ore_stolen_10m":0.0,"turrets_destroyed":6,"unlocks":{"commandSystems":529.349999999847,"corvette":441.88333333326,"corvetteChassis":185.50000000004,"droneArmor1":634.683333333085,"fighterDrive1":464.33333333324,"frigateChassis":591.666666666457,"fusionBombs":86.5333333333297,"hyperspace":532.533333333178,"improvedBombs":616.683333333101,"lanceBeams":444.333333333258,"platform":92.5333333333294,"platformMissiles":221.000000000068,"repairBays":101.533333333329,"repairDrones2":484.333333333222,"research":40.5333333333323}},"orders":{"t0":{"BAY":{"ok":4,"refused":{},"submitted":4},"DRONE":{"ok":30,"refused":{},"submitted":30},"MERGE":{"ok":3,"refused":{},"submitted":3},"MODULE":{"ok":4,"refused":{},"submitted":4},"MOVE":{"ok":80,"refused":{},"submitted":80},"PRODUCE":{"ok":2,"refused":{},"submitted":2},"RESEARCH":{"ok":11,"refused":{},"submitted":11},"SET_REPEAT":{"ok":5,"refused":{},"submitted":5},"TURRET":{"ok":4,"refused":{},"submitted":4},"WARD":{"ok":10,"refused":{},"submitted":10},"WAYPOINT":{"ok":11,"refused":{},"submitted":11}},"t1":{"BAY":{"ok":4,"refused":{},"submitted":4},"DRONE":{"ok":10,"refused":{},"submitted":10},"HOLD_ITEM":{"ok":2,"refused":{},"submitted":2},"MODULE":{"ok":5,"refused":{},"submitted":5},"MOVE":{"ok":66,"refused":{},"submitted":66},"PRODUCE":{"ok":9,"refused":{},"submitted":9},"RESEARCH":{"ok":12,"refused":{},"submitted":12},"SET_REPEAT":{"ok":16,"refused":{},"submitted":16},"TURRET":{"ok":4,"refused":{},"submitted":4},"WARD":{"ok":10,"refused":{},"submitted":10},"WAYPOINT":{"ok":11,"refused":{},"submitted":11}}},"result":"Cinder wins: The Halcyon mothership was destroyed.","time":822.333333332914,"variants":{"admiral_sinks":"fleet","admiral_smart":"off","ai_calib":"off","ail_c4_flak":"off","assets":"off","attrition":"off","bayA":"off","bay_shop":"off","beacons":"off","bomber_role":"both","bounties":"off","breach":"off","breach_extra":"off","break_turn":"off","buyback":"off","camp4":"off","capital_handling":"off","catchup":"off","doctrine":"off","econ":"off","eff":"off","epic":"off","escort_pd":"off","escort_wing":"extra","feats":"off","fleet_cap":"30","fortify":"off","gear_mk2":"on","group_late":"off","home_vision":"off","jungle_big":"off","jungle_scale":"off","lanespawn":"off","minion_cap":"on","morale":"off","ms":"nosmall","ms_cap":"off","ms_move":"off","ms_soft":"off","ms_spend_weak":"off","mutiny":"off","node_persist":"on","orders":"off","pilot_mining":"off","recall":"off","redeploy":"on","respawn":"off","respawn_curve":"off","respawn_site":"off","retreat":"systems_failure","routing_payoff":"off","salvage_core":"off","siege_fix":"off","slipstream":"off","surrender":"vote","waves_late":"off","zoom_max":"off"},"winner":1}
+DET_HASH END t=822 203 units, 1a1e7aa3
