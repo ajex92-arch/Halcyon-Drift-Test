@@ -15,7 +15,7 @@ const EconomyPart := preload("res://tests/lib/fun_probe_economy.gd")
 
 ## Every refusal text the game has (one example of each), and the code it must map to.
 const TEXTS := [
-	["Not enough in the team treasury (120 short)", "money"], ["Not enough in the team treasury", "money"],
+	["Not enough team funds (120 short)", "money"], ["Not enough team funds", "money"],
 	["Drone limit reached (14)", "room"], ["Drone build queue is full (6 at a time)", "room"],
 	["Build queue is full (2 at a time)", "room"], ["Research queue is full (3 at a time)", "room"],
 	["You already have 3 repair bays", "room"],
@@ -36,19 +36,19 @@ const TEXTS := [
 	["The mothership's engines come online at 20:00", "time"], ["The admiral must be docked to move the mothership", "time"],
 	["The mothership can't move right now", "time"], ["The post stands", "time"],
 	["The post is being rebuilt", "time"], ["The post was destroyed: rebuild in 4:10", "time"],
-	["Enemy ships are too close", "time"], ["Enemy ships are too close: 2 pilot ships within 900, nearest 400", "time"],
+	["Enemy ships are too close", "time"], ["Enemy ships are too close: 2 pilot ships within 900, nearest 400", "time"], ["Enemy ships are too close, out of our sight", "time"],
 	["A turret was just destroyed here: no building for 30s", "time"],
 	["That unit is gone", "gone"], ["That squadron is gone", "gone"], ["You have no wingmen", "gone"],
 	["Target not in sight", "gone"],
-	["Not a speed we have", "value"], ["That order is not valid", "value"], ["No such item", "value"],
+	["Not a speed we have", "value"], ["That order is not valid", "value"], ["No such order", "value"],
 	["No target under the reticle", "value"], ["No big ship under the reticle", "value"],
 	["Too late", "late"], ["Against the computer only", "online"], ["Not yours to order", "seat"],
-	["Replaying a recorded match", "seat"], ["Comes with a later stage", "unbuilt"], ["Unknown order", "unknown"],
+	["Replaying a recorded match", "seat"], ["Unavailable", "unbuilt"], ["Unknown order", "unknown"],
 	["Same order again", "duplicate"],
 	["Already docked", "time"], ["No mothership to dock at", "gone"], ["Not retreating", "value"], ["Not while docked", "time"],
 	["The order list is full", "room"], ["Nothing runs after that order", "value"], ["Not in an order list", "value"],
 	["No squadron can take that", "gone"],
-	["Only in the practice range", "seat"], ["Purse full", "room"], ["Treasury full", "room"],
+	["Only in the practice range", "seat"], ["Personal limit reached", "room"], ["Team limit reached", "room"],
 	["Too many minions on the lanes", "room"], ["Wait a second", "time"],
 	["No camp near the centre of the screen", "place"], ["No jungle camps in this match", "gone"],
 	["Nothing to reset", "gone"],
@@ -96,7 +96,7 @@ static func words(t) -> void:
 			if seen.has(word):
 				problems.append("%s used twice" % word)
 			seen[word] = kind
-		# PRODUCE has a toast word of its own ("Queued in the yard.").
+		# PRODUCE has a toast word of its own ("Ship queued.").
 		if Hud.RESULT_OK.has(word) and not old_kinds.has(kind) and kind != OrderKinds.PRODUCE:
 			problems.append("%s equals a toast word" % word)
 		if word in not_decisions and not (word == "yard" or word.begins_with("squad_") or word == "drone" or word == "waypoint" or word == "order"):
@@ -158,6 +158,7 @@ static func sample_records() -> Array:
 	out.append(Order.make(OrderKinds.CANCEL, 0, 5, true, {}, [], "item", "i7"))
 	out.append(Order.make(OrderKinds.MOVE_ITEM, 0, 5, true, {"dir": -1}, [], "item", "i7"))
 	out.append(Order.make(OrderKinds.SET_RALLY, 0, 5, true, {"rally": "lane"}, [], "squadron", 12))
+	out.append(Order.make(OrderKinds.FIRST_ORDER, 0, 5, true, {"order": "MOVE", "at": "point", "x": p.x, "y": p.y}, [], "item", "i7"))
 	out.append(Order.make(OrderKinds.PING, 0, 3, true, {}, [], "point", p))
 	out.append(Order.make(OrderKinds.DEPUTY, 0, 5, true, {"preset": "balanced"}))
 	# One record per practice switch (the toggles carry `on`, the nearest camp its id).

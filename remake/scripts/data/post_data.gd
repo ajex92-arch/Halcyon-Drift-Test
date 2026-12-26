@@ -29,7 +29,7 @@ extends RefCounted
 ##   blurb    what it does, in words for players
 const POST := {
 	"label": "Defense Post", "cost": 450.0, "build": 25.0, "hull": 2500.0, "resist": 0.0, "radius": 70.0, "vision": 1500.0,
-	"blurb": "An unarmed station beside the lane's inhibitor turret. This lane's minion waves launch from it. If it is destroyed no new wave launches from it, until the admiral rebuilds it (after the timer runs out).",
+	"blurb": "An unarmed station at your end of the lane. This lane's minion waves launch from it. If it is destroyed no new wave launches from it, until the admiral rebuilds it (after the timer runs out).",
 }
 ## How long a destroyed post waits before the admiral may rebuild it, in whole
 ## ticks: 18,000 ticks = 5 minutes at 60 ticks a second.

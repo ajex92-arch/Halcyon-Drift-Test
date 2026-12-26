@@ -109,14 +109,16 @@ const AIM_HOLD_LEAD_S := 0.4
 const AIM_HOLD_MIN_SPEED := 90.0
 ## How long (seconds) the pointer's velocity is smoothed over, so one jittery frame does not start or stop the hold.
 const AIM_VEL_SMOOTH_S := 0.05
+## The word to a paused pilot whose press the pause held is said again at the earliest after this long (milliseconds).
+const PAUSED_SAY_MS := 3000
 
 ## The pop-up text shown when one of the human Admiral's orders worked,
 ## keyed by the order's name (as sent in Events.admiral_result). Orders not
 ## listed here succeed silently. A failed order shows AdmiralCommand's own
 ## reason instead.
 const RESULT_OK := {"facility": "Module queued.", "research": "Research queued.", "turret": "Turret under construction.", "post": "Defense post being rebuilt.",
-	"bay": "Repair bay launched: it will fly there and anchor.", "ward": "Ward launched.", "waypoint": "Rally waypoint set.",
-	"move": "The mothership is moving.", "drone": "Mining drone queued.", "produce": "Queued in the yard."}
+	"bay": "Repair bay launched: it will fly there and anchor.", "ward": "Ward launched.", "waypoint": "Waypoint set.",
+	"move": "The mothership is moving.", "drone": "Mining drone queued.", "produce": "Ship queued."}
 
 ## The game world this HUD shows (set by setup()).
 var world: World
@@ -185,12 +187,16 @@ var ping_cues: PingCues
 var ping_edge: PingEdge
 ## The one line at the top of a pilot's screen: what the Admiral builds and researches, and the fleet against its cap.
 var pilot_strip: PilotStrip
+## The ring round the pilot's own ship (the ship readout reads its torpedo warning while the Admiral is away; made in setup()).
+var ship_ring: ShipRing
 ## The Admiral's command view (the strip, the card, the selection and production panels); shows for the human
 ## Admiral only (made in code by setup()).
 var command_view: CommandView
 ## The death card at the bottom centre (it takes the ship readout's place from the pilot's death until the launch, and holds the
 ## teammate watch's buttons, label and ring; made in code by setup()).
 var death_card: HudDeathCard
+## The warnings of the damage model about the human's own ship (LifeWatch), stepped by life_tick().
+var life_watch := LifeWatch.new()
 
 ## Seconds until the next full refresh (counts down from 0.1).
 var _t := 0.0
@@ -205,6 +211,10 @@ var _ptr_vel := Vector2.ZERO
 var _ptr_event := Vector2.ZERO
 ## True once the HUD has seen a mouse-motion event.
 var _ptr_event_seen := false
+## The pilot's first hint once show_launch_hint() has made it ("" before): taken down when their ship is in space.
+var _launch_hint := ""
+## When a paused pilot was last told how to go on (Time.get_ticks_msec(); -PAUSED_SAY_MS: never).
+var _paused_said_at := -PAUSED_SAY_MS
 
 
 ## Called once when the node joins the scene: give the HUD (and every
@@ -284,6 +294,7 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	var ring := ShipRing.new()
 	add_child(ring)
 	ring.setup(world)
+	ship_ring = ring
 	# The card on the pilot's target (a frame round it, one side for each shield zone, and a strip with its hull): drawing only.
 	var card := TargetCard.new()
 	add_child(card)
@@ -316,12 +327,15 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	death_card = HudDeathCard.new()
 	add_child(death_card)
 	death_card.setup(self)
+	# The damage model's warnings look once every simulation tick, after the units have had it.
+	world.tick_hooks.append(life_tick)
 	# Step 3: listen to game news. Each signal goes to the widget that
 	# shows it (the order of these lines is kept from the original code).
 	Events.feed.connect(feed.on_feed)
 	Events.toast.connect(toast)
 	Events.unit_killed.connect(feed.on_unit_killed)
 	Events.unit_killed.connect(death_card.on_killed)
+	Events.ship_abandoned.connect(feed.on_ship_abandoned)
 	Events.turret_destroyed.connect(feed.on_turret_destroyed)
 	Events.site_state_changed.connect(feed.on_site_state)
 	Events.research_done.connect(feed.on_research_done)
@@ -334,10 +348,25 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	# Step 4: a first hint. Pilots start in the hangar to pick a ship.
 	if world.human_role == "pilot":
 		_open_hangar()
-		toast("Pick a ship in the hangar and launch. %s explains everything." % KeyMapText.key_of("help"))
+		show_launch_hint()
 	elif world.human_role == "admiral":
 		toast("You command %s. %s opens the Admiral board; %s explains everything." % [Rules.TEAM_DISPLAY[world.human_team], KeyMapText.key_of("admiral_board"), KeyMapText.key_of("help")])
 	_refresh()
+
+
+## Tell a pilot to pick a ship and launch. Never while their ship is in space.
+func show_launch_hint() -> void:
+	if world.human_role != "pilot":
+		return
+	_launch_hint = "Pick a ship in the hangar and launch. %s explains everything." % KeyMapText.key_of("help")
+	if not _in_space():
+		toast(_launch_hint)
+
+
+## Is the human's ship in space?
+func _in_space() -> bool:
+	var h := world.human
+	return h != null and h.ship != null and is_instance_valid(h.ship) and h.ship.alive
 
 
 # --- panels (the real code lives in HudPanels) --------------------------------
@@ -452,10 +481,11 @@ func team_ready() -> bool:
 	return world.human_role == "admiral"
 
 
-## The world point under the reticle now (the pilot's aim point), or under the mouse with no ship.
+## The world point under the reticle now (the pilot's aim point), or under the mouse with no ship or while the game is
+## paused (the aim point stands still then).
 func wing_aim() -> Vector2:
 	var h := world.human
-	if h != null and h.ship != null and is_instance_valid(h.ship) and h.ship.alive:
+	if not get_tree().paused and h != null and h.ship != null and is_instance_valid(h.ship) and h.ship.alive:
 		return h.ship.controls.aim_point
 	return world.mouse_world()
 
@@ -504,9 +534,14 @@ func field_aim() -> Vector2:
 
 
 ## Give the Admiral's field order `name` (a slice of the fleet wheel: "move", "hold", "stop", or an order of a later
-## stage) with the mouse at `aim`. The orders go to the selected squadrons, else to every squadron. The answer is a
+## stage) with the mouse at `aim`. The orders go to the selected squadrons, else to every squadron; with a build row
+## picked, to the ships of that row as their first order, and to no squadron. The answer is a
 ## pop-up (a refusal in the danger colour). Returns the refusal text or "".
 func field_command(name: String, aim: Vector2) -> String:
+	if overlay.build_pick != "":
+		var refused := FieldOrders.give_first(overlay, world, name, aim)
+		toast(refused if refused != "" else overlay.result_text, refused != "")
+		return refused
 	var ids := FieldOrders.ids_for(overlay, world)
 	var why := FieldOrders.give(world, name, ids, aim)
 	if why != "":
@@ -517,10 +552,11 @@ func field_command(name: String, aim: Vector2) -> String:
 
 
 ## The tap of the order key (not a hold) in a field seat: the smart order at `aim` for the selected squadrons (Move on
-## open ground, Attack on an enemy we see). With nothing selected the tap does nothing and says nothing. The answer is a
-## pop-up: the refusal, else the map layer's own answer line.
+## open ground, Attack on an enemy we see). With a build row picked it is that row's first order; else, with nothing
+## selected, the tap does nothing and says nothing. The answer is a pop-up: the refusal, else the map layer's own answer
+## line.
 func field_tap(aim: Vector2) -> void:
-	if overlay.sel_squads.is_empty():
+	if overlay.sel_squads.is_empty() and overlay.build_pick == "":
 		return
 	var why := RtsSquadOrders.smart_order_at(overlay, aim)
 	if why != "":
@@ -575,7 +611,7 @@ func _on_respawned(p: RefCounted) -> void:
 
 ## One of an Admiral's orders was carried out (`ok`) or refused. Only the
 ## human Admiral (the one of the human's team) gets a pop-up: the RESULT_OK text
-## when it worked, or the reason (`message`) when it didn't.
+## when it worked, or the reason (`message`) when it didn't. A refused order of the Deputy pops nothing up.
 func _on_admiral_result(team: int, action: String, ok: bool, message: String) -> void:
 	if world.human_role != "admiral" or team != world.human_team:
 		return
@@ -583,8 +619,8 @@ func _on_admiral_result(team: int, action: String, ok: bool, message: String) ->
 		var m: String = RESULT_OK.get(action, "")
 		if m != "":
 			toast(m)
-	else:
-		toast(message)
+	elif world.orders.seat_told != OrderKinds.DEPUTY_SEAT:
+		toast(message, true)
 
 
 ## The match ended: unpause, close every panel and map tool, and show the
@@ -611,6 +647,9 @@ func _process(dt: float) -> void:
 	if world == null:
 		return
 	toast_box.tick(dt)
+	if _launch_hint != "" and _in_space():
+		toast_box.drop(_launch_hint)
+		_launch_hint = ""
 	# Mode 3 (the command view open while flying) ends when the Admiral docks, loses the ship or the match is over:
 	# the next launch starts flying, not coasting.
 	if world.view_open and (world.phase != "play" or world.teams[world.human_team].admiral_docked):
@@ -625,6 +664,20 @@ func _process(dt: float) -> void:
 		_refresh()
 
 
+## One simulation tick (a World.tick_hooks entry): the warnings about the human's own ship, whoever flies it and with the board
+## open too; none in a replay or for a spectator.
+func life_tick(_dt: float) -> void:
+	var h := world.human
+	var ship: Ship = null
+	if h != null and h.ship != null and is_instance_valid(h.ship) and h.ship.alive:
+		ship = h.ship
+	# The times of the breaches are kept for the death card in a replay too; only the warnings stay silent there.
+	life_watch.note(ship)
+	if world.human_role == "spectator" or world.orders.replaying or world.orders.replaying_ai:
+		ship = null
+	life_watch.tick(ship, self)
+
+
 ## Is the pointer over a HUD control that takes clicks and is showing: the ship readout (and the wing strip on it), the
 ## button block or a kit gear slot? Asked every frame; World.ui_hold keeps the ship's aim still while it is true.
 func _pointer_on_buttons() -> bool:
@@ -635,11 +688,40 @@ func _pointer_on_buttons() -> bool:
 			or slots.is_ancestor_of(over)
 
 
-## Note where the pointer is from every mouse-motion event.
+## Note where the pointer is from every mouse-motion event, and hold the mouse during a pilot's own pause. This runs before
+## every button, panel and _unhandled_input(), so a press marked as used here reaches none of them.
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_ptr_event = (event as InputEventMouseMotion).position
 		_ptr_event_seen = true
+	elif event is InputEventMouseButton and _pause_holds(event as InputEventMouseButton):
+		get_viewport().set_input_as_handled()
+		_say_paused()
+
+
+## Answer a press the pause held with how to go on, at most once in PAUSED_SAY_MS (real time).
+func _say_paused() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _paused_said_at < PAUSED_SAY_MS:
+		return
+	_paused_said_at = now
+	toast("Paused: press %s to resume" % KeyMapText.key_of("pause"))
+
+
+## Is `mb` a press that a pilot's own pause (P) keeps from the screen? Only presses: releases and motion pass, so nothing
+## sticks down and tooltips stay. The wheel and the middle button pass too (the camera of a paused pilot still zooms and
+## drags). The Admiral gives orders while paused, a spectator and the watcher of a recording only look, and the note box is
+## typed in, so none of those is held. The pause menu is not this pause (HudPanels.command_paused is off under it). A press
+## on the Help or the Controls page passes: they send no order, and a player pauses to read them.
+func _pause_holds(mb: InputEventMouseButton) -> bool:
+	if not mb.pressed or panels == null or not panels.command_paused:
+		return false
+	if world == null or world.human_role != "pilot" or world.orders.playing_back() or _note_is_open():
+		return false
+	for page: Control in [help, controls]:
+		if page != null and page.visible and (page.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, page.size)).has_point(mb.position):
+			return false
+	return not mb.button_index in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]
 
 
 ## Keep the pointer's smoothed velocity up to date (every frame, so it is right on the frame the pointer nears the readout).

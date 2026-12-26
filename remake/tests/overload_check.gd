@@ -35,7 +35,7 @@ extends Node
 ##     hull in every state, the speed line with every warning), measured with the readout's font;
 ##   - (j2) the RoleHud strip (escort words, overcharge, charged, pip), as it is drawn (short words, size 10), keeps
 ##     clear of the Vent button, packed from RoleHud.STRIP_RIGHT, with every item at its longest, for both escort
-##     words (ESC x3 and ISOLATED), and never starts left of RoleHud.X; the drawn texts are shorter than the full words;
+##     words (SUPPORT x3 and ISOLATED), and never starts left of RoleHud.X; the drawn texts are shorter than the full words;
 ##   - (j3) the words "Overloaded 99.9 s" and "Venting" are drawn in ShipStatus.state_box(): the box
 ##     and both words stay inside the readout, and the words stay clear of the energy label.
 ##
@@ -611,7 +611,7 @@ func _case_readout() -> void:
 			if rect.end.x > widest:
 				widest = rect.end.x
 				widest_text = t
-	var speed := "Speed 9999 / 9999  ·  BOOST  ·  Assist OFF (V)  ·  ACE 99s  ·  ENGINES STALLED  ·  SLIPSTREAM"
+	var speed := "Speed 9999 / 9999  ·  BOOST  ·  Assist OFF (V)  ·  ACE 99s  ·  THRUST REDUCED 3s  ·  LANE SPEED"
 	var sw := font.get_string_size(speed, HORIZONTAL_ALIGNMENT_LEFT, -1, ShipStatus.SPEED_SIZE).x if measured else 7.0 * float(speed.length())
 	var base := ShipStatus.SPEED_Y + 10.0
 	var srect := Rect2(ShipStatus.ROUTE_X, base - font.get_ascent(ShipStatus.SPEED_SIZE), sw, font.get_ascent(ShipStatus.SPEED_SIZE) + font.get_descent(ShipStatus.SPEED_SIZE))
@@ -693,7 +693,7 @@ func _case_state_box() -> void:
 	var asc := font.get_ascent(fsize) if measured else 10.0
 	var desc := font.get_descent(fsize) if measured else 3.0
 	# The energy label at its longest, drawn from x + 4 on the same baseline (y + 10).
-	var label := "Energy 9999 / 9999  held 9999"
+	var label := "Energy 9999 / 9999  9999 locked"
 	var label_w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x if measured else 6.0 * float(label.length())
 	var label_rect := Rect2(x + 4.0, y + 10.0 - asc, label_w, asc + desc)
 	var line := ""

@@ -3,7 +3,7 @@ extends RefCounted
 ## checks that compare the finished map (MapInfo) with the plan it was built
 ## from (MapLayout). The map's size and frame, the width of every lane as the
 ## game itself reads it, clear space around ore nodes and monster camps, and
-## the left-right mirror (Aurelian's half against Cinder's).
+## the symmetry (Aurelian's half against Cinder's: a left-right mirror on the standard map, a half-turn on the new one).
 ##
 ## HOW IT WORKS: every expected number is read from MapLayout or MapInfo, never
 ## written into this file, so a new map layout (a taller map, narrower lanes,
@@ -56,8 +56,8 @@ static func plan_const(const_name: String) -> Variant:
 # --- the frame ----------------------------------------------------------------------------------
 
 ## The map's size and frame: the centre line is in the middle, the two
-## motherships are the plan's, mirror images of each other and on the map's
-## horizontal middle, and everything the plan places lies inside the map.
+## motherships are the plan's, partner images of each other (mirror images, or half-turns on the new map) and on the map's
+## horizontal middle (on a half-turn map: the partner test above), and everything the plan places lies inside the map.
 static func frame(w: World, rows: Array, nums: Dictionary) -> void:
 	var info := w.map
 	var mw := MapLayout.W
@@ -65,15 +65,17 @@ static func frame(w: World, rows: Array, nums: Dictionary) -> void:
 	nums["map"] = {"w": mw, "h": mh, "cx": MapLayout.CX, "rocks": info.rock_pos.size()}
 	check(rows, "map size and centre line", absf(MapLayout.CX - mw * 0.5) < SAME,
 		"%d x %d world units, centre line x=%d" % [int(mw), int(mh), int(MapLayout.CX)])
-	# The motherships: as planned, mirrored, on the horizontal middle.
+	# The motherships: as planned, partner images of each other, on the map's middle line (the horizontal middle; on a half-turn map, the partner test above).
 	var ms_ok := info.mothership_pos.size() == 2
 	var ms_detail := ""
 	if ms_ok:
 		var m0: Vector2 = info.mothership_pos[0]
 		var m1: Vector2 = info.mothership_pos[1]
 		ms_ok = m0.distance_to(MapLayout.MOTHERSHIPS[0]["pos"]) < SAME and m1.distance_to(MapLayout.MOTHERSHIPS[1]["pos"]) < SAME
-		ms_ok = ms_ok and MapLayout.mirror(m0).distance_to(m1) < SAME
-		ms_ok = ms_ok and absf(m0.y - mh * 0.5) < SAME and absf(m1.y - mh * 0.5) < SAME
+		ms_ok = ms_ok and MapLayout.partner(m0).distance_to(m1) < SAME
+		if MapLayout.SYMMETRY != "half_turn":
+			# On a half-turn map only the partner test above is made; a later slice rules the diagonal (the lead).
+			ms_ok = ms_ok and absf(m0.y - mh * 0.5) < SAME and absf(m1.y - mh * 0.5) < SAME
 		ms_detail = "Aurelian (%d, %d), Cinder (%d, %d)" % [int(m0.x), int(m0.y), int(m1.x), int(m1.y)]
 	check(rows, "motherships on the plan, mirrored, on the map's middle line", ms_ok, ms_detail)
 	# Everything the plan places lies inside the map.
@@ -289,10 +291,11 @@ static func clearances(w: World, rows: Array, nums: Dictionary) -> void:
 # --- the mirror -------------------------------------------------------------------------------------
 
 ## Aurelian's half and Cinder's half are mirror images (flip across the
-## centre line, MapLayout.mirror): every Aurelian node, camp and entrance has
+## centre line, MapLayout.mirror; the half-turn of the new map, MapLayout.partner): every Aurelian node, camp and entrance has
 ## its mirror with the same facts; anything on the centre line exists exactly
 ## once; the rocks pair up one for one (same size, same kind) and the two
 ## halves hold the same number.
+## On a half-turn map (MapLayout.SYMMETRY) the partner image is the half-turn, MapLayout.partner. Three things have no partner by design and are skipped, each counted in its row's detail: the plan's unpaired rocks, the rocks of the gate walls whose record is not mirrored, and an entrance flagged partner_closed (its partner is shut by a drawn rock). The standard map has none of them, so its rows read as before.
 static func mirror(w: World, rows: Array, nums: Dictionary) -> void:
 	var info := w.map
 	_mirror_nodes(info, rows)
@@ -314,14 +317,17 @@ static func _mirror_nodes(info: MapInfo, rows: Array) -> void:
 		var side := int(a["side"])
 		var ap: Vector2 = a["pos"]
 		if side == 0:
-			var b := _find_node(info, MapLayout.mirror(ap), 1, used)
+			var b := _find_node(info, MapLayout.partner(ap), 1, used)
 			if b.is_empty():
 				problems.append("%s has no mirror" % a["id"])
 				continue
 			used[b["id"]] = true
 			pairs += 1
 			for key in ["lane", "kind", "value"]:
-				if a[key] != b[key]:
+				var want_val: Variant = a[key]
+				if key == "lane":
+					want_val = MapLayout.partner_lane(str(a[key]))
+				if want_val != b[key]:
 					problems.append("%s and %s differ in %s" % [a["id"], b["id"], key])
 			if (a["slot_pos"] as PackedVector2Array).size() != (b["slot_pos"] as PackedVector2Array).size():
 				problems.append("%s and %s differ in turret slots" % [a["id"], b["id"]])
@@ -331,7 +337,7 @@ static func _mirror_nodes(info: MapInfo, rows: Array) -> void:
 				problems.append("%s and %s: ore rocks are not mirrored" % [a["id"], b["id"]])
 		elif side < 0:
 			shared += 1
-			if absf(ap.x - MapLayout.CX) > ON_LINE:
+			if not _on_centre(ap):
 				problems.append("shared node %s is not on the centre line" % a["id"])
 			elif not _ore_mirrors(a["ore"], a["ore"]):
 				problems.append("shared node %s: ore is not symmetric" % a["id"])
@@ -361,7 +367,7 @@ static func _lists_mirror(a: PackedVector2Array, b: PackedVector2Array) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		if MapLayout.mirror(a[i]).distance_to(b[i]) >= SAME:
+		if MapLayout.partner(a[i]).distance_to(b[i]) >= SAME:
 			return false
 	return true
 
@@ -377,7 +383,7 @@ static func _ore_mirrors(a: Array, b: Array) -> bool:
 		for o: Dictionary in from:
 			var found := false
 			for q: Dictionary in to:
-				if MapLayout.mirror(o["pos"]).distance_to(q["pos"]) < SAME and absf(float(o["r"]) - float(q["r"])) < 0.001:
+				if MapLayout.partner(o["pos"]).distance_to(q["pos"]) < SAME and absf(float(o["r"]) - float(q["r"])) < 0.001:
 					found = true
 			if not found:
 				return false
@@ -396,7 +402,7 @@ static func _mirror_camps(info: MapInfo, rows: Array) -> void:
 		var q: String = a["quad"]
 		if q != "tl" and q != "bl":
 			continue
-		var want := MapLayout.mirror(a["pos"])
+		var want := MapLayout.partner(a["pos"])
 		var hit := ""
 		for b: Dictionary in info.camps:
 			if (b["quad"] == "tr" or b["quad"] == "br") and not used.has(b["id"]) and (b["pos"] as Vector2).distance_to(want) < SAME and b["type"] == a["type"]:
@@ -427,12 +433,22 @@ static func _mirror_entrances(info: MapInfo, rows: Array) -> void:
 	var used := {}
 	var pairs := 0
 	var on_line := 0
+	var closed: int = 0
 	for i in info.entrances.size():
 		var a: Dictionary = info.entrances[i]
 		if a["quad"] == "tc" or a["quad"] == "bc":
 			on_line += 1
-			if absf((a["lane"] as Vector2).x - MapLayout.CX) > ON_LINE:
+			if not _on_centre(a["lane"] as Vector2):
 				problems.append("entrance at (%d,%d) is not on the centre line" % [int((a["lane"] as Vector2).x), int((a["lane"] as Vector2).y)])
+			continue
+		if bool(a.get("partner_closed", false)):
+			# Its partner is shut by a drawn rock (a half-turn plan): it has no partner by design,
+			# and none may have been built.
+			closed += 1
+			for j: int in range(info.entrances.size()):
+				var other: Dictionary = info.entrances[j]
+				if j != i and MapLayout.partner(a["lane"]).distance_to(other["lane"]) < SAME:
+					problems.append("entrance at (%d,%d) is flagged closed but its partner was built" % [int((a["lane"] as Vector2).x), int((a["lane"] as Vector2).y)])
 			continue
 		if a["quad"] != "tl" and a["quad"] != "bl":
 			continue
@@ -440,8 +456,8 @@ static func _mirror_entrances(info: MapInfo, rows: Array) -> void:
 		for j in info.entrances.size():
 			var b: Dictionary = info.entrances[j]
 			if (b["quad"] == "tr" or b["quad"] == "br") and not used.has(j) \
-					and MapLayout.mirror(a["lane"]).distance_to(b["lane"]) < SAME and MapLayout.mirror(a["inside"]).distance_to(b["inside"]) < SAME \
-					and MapLayout.mirror(a["edge"]).distance_to(b["edge"]) < SAME:
+					and MapLayout.partner(a["lane"]).distance_to(b["lane"]) < SAME and MapLayout.partner(a["inside"]).distance_to(b["inside"]) < SAME \
+					and MapLayout.partner(a["edge"]).distance_to(b["edge"]) < SAME:
 				hit = j
 				break
 		if hit < 0:
@@ -449,14 +465,145 @@ static func _mirror_entrances(info: MapInfo, rows: Array) -> void:
 		else:
 			used[hit] = true
 			pairs += 1
-	check(rows, "entrances mirror", problems.is_empty() and pairs * 2 + on_line == info.entrances.size(),
-		"%d entrances in %d mirrored pairs, %d on the centre line%s" % [info.entrances.size(), pairs, on_line, "" if problems.is_empty() else "; " + "; ".join(problems.slice(0, 6))])
+	check(rows, "entrances mirror", problems.is_empty() and pairs * 2 + on_line + closed == info.entrances.size(),
+		"%d entrances in %d mirrored pairs, %d on the centre line%s%s" % [info.entrances.size(), pairs, on_line, "" if closed == 0 else ", %d without partner" % closed, "" if problems.is_empty() else "; " + "; ".join(problems.slice(0, 6))])
+
+
+## Is `p` on the centre of the symmetry: on the centre line under the mirror, at the centre
+## point under the half-turn? A thing there is its own partner and exists once.
+static func _on_centre(p: Vector2) -> bool:
+	if MapLayout.SYMMETRY == "half_turn":
+		return p.distance_to(MapLayout.partner(p)) <= ON_LINE
+	return absf(p.x - MapLayout.CX) <= ON_LINE
+
+
+## The index of a rock at `at` (within SAME) with radius `r` and ore flag `node` that is not
+## in `skip`, or -1. `grid` files the rocks by 8-unit square (key: the square, value: the
+## indexes of its rocks).
+static func _find_rock(info: MapInfo, grid: Dictionary, at: Vector2, r: float, node: int, skip: Dictionary) -> int:
+	var key: Vector2i = Vector2i(int(floorf(at.x / 8.0)), int(floorf(at.y / 8.0)))
+	for dx: int in range(-1, 2):
+		for dy: int in range(-1, 2):
+			var cell: Array = grid.get(Vector2i(key.x + dx, key.y + dy), [])
+			for j: int in cell:
+				if not skip.has(j) and info.rock_pos[j].distance_to(at) < SAME and absf(info.rock_r[j] - r) < 0.001 and info.rock_node[j] == node:
+					return j
+	return -1
+
+
+## The rocks of a half-turn map. The partner of a rock is the rock at MapLayout.partner() of
+## it with the same radius and the same ore flag. Three sorts of rock have no partner by
+## design and are not paired: (1) the plan's unpaired rocks (MapLayout.PLAN_ROCKS_UNPAIRED),
+## built once each after every pair and before the pebbles (MapInfo.pebble_from marks the
+## first pebble, -1 when there are none); (2) the rocks of the gate walls whose record is not
+## mirrored (laid again here with MapBuilderPlan.lay_wall, the way map_check_choke.gd lays
+## them, and found by place and radius); (3) a rock at the centre point, its own partner,
+## built once. Every other rock needs a partner that is not yet taken. The row has the
+## mirror form's name; its detail counts the exempt sets.
+static func _half_turn_rocks(info: MapInfo, rows: Array, nums: Dictionary) -> void:
+	var count: int = info.rock_pos.size()
+	var skip: Dictionary = {}
+	var grid: Dictionary = {}
+	for i: int in range(count):
+		var gp: Vector2 = info.rock_pos[i]
+		var gkey: Vector2i = Vector2i(int(floorf(gp.x / 8.0)), int(floorf(gp.y / 8.0)))
+		if not grid.has(gkey):
+			grid[gkey] = []
+		(grid[gkey] as Array).append(i)
+	# (1) The plan's unpaired rocks: the last ones before the pebbles.
+	var tail_n: int = MapLayout.PLAN_ROCKS_UNPAIRED.size()
+	var tail_end: int = info.pebble_from if info.pebble_from >= 0 else count
+	var tail_start: int = tail_end - tail_n
+	var tail_bad: int = 0
+	for k: int in range(tail_n):
+		var idx: int = tail_start + k
+		if idx < 0 or idx >= count:
+			tail_bad += 1
+			continue
+		skip[idx] = true
+		var urk: Array = MapLayout.PLAN_ROCKS_UNPAIRED[k]
+		var uat: Vector2 = Vector2(float(urk[0]), float(urk[1]))
+		if info.rock_pos[idx].distance_to(uat) >= SAME or absf(info.rock_r[idx] - float(urk[2])) >= 0.001:
+			tail_bad += 1
+	# (2) The rocks of the gate walls that are not mirrored.
+	var corridors: Array = []
+	for id: String in MapLayout.LANE_ORDER:
+		var l: Dictionary = MapLayout.LANES[id]
+		corridors.append({"id": id, "pts": PackedVector2Array(l["points"]), "half": float(l["half"])})
+	var wall_rocks: int = 0
+	for rec: Dictionary in MapLayout.GATE_WALLS:
+		if bool(rec["mirror"]):
+			continue
+		for wr: Dictionary in MapBuilderPlan.lay_wall(rec, corridors):
+			var wat: Vector2 = wr["p"]
+			var wj: int = _find_rock(info, grid, wat, float(wr["r"]), 0, skip)
+			if wj >= 0:
+				skip[wj] = true
+				wall_rocks += 1
+	# Everything else: a partner not yet taken; (3) the centre point needs none.
+	var exempt: Dictionary = skip.duplicate()
+	var paired: int = 0
+	var unpaired: int = 0
+	var centre: int = 0
+	var left: int = 0
+	var right: int = 0
+	var left_ore: int = 0
+	var right_ore: int = 0
+	var example: String = ""
+	for i: int in range(count):
+		if exempt.has(i):
+			continue
+		var p: Vector2 = info.rock_pos[i]
+		var is_ore: int = info.rock_node[i]
+		var on_centre: bool = _on_centre(p)
+		if on_centre:
+			centre += 1
+		elif MapLayout.home_side(p) == 0:
+			left += 1
+			left_ore += is_ore
+		else:
+			right += 1
+			right_ore += is_ore
+		if on_centre or skip.has(i):
+			continue
+		var found: int = _find_rock(info, grid, MapLayout.partner(p), info.rock_r[i], is_ore, skip)
+		if found < 0:
+			unpaired += 1
+			if example == "":
+				example = "(%d,%d) r%d" % [int(p.x), int(p.y), int(info.rock_r[i])]
+		else:
+			skip[i] = true
+			skip[found] = true
+			paired += 2
+	# Rocks at the centre point: any two on top of each other?
+	var doubled: int = 0
+	for i: int in range(count):
+		var cp: Vector2 = info.rock_pos[i]
+		if not _on_centre(cp):
+			continue
+		var ckey: Vector2i = Vector2i(int(floorf(cp.x / 8.0)), int(floorf(cp.y / 8.0)))
+		for dx: int in range(-1, 2):
+			for dy: int in range(-1, 2):
+				var ccell: Array = grid.get(Vector2i(ckey.x + dx, ckey.y + dy), [])
+				for j: int in ccell:
+					if j > i and info.rock_pos[j].distance_to(cp) < 0.5:
+						doubled += 1
+	var ok: bool = unpaired == 0 and doubled == 0 and tail_bad == 0 and tail_start >= 0
+	check(rows, "rocks mirror: same count each half, every rock paired, centre line once", ok,
+		"half-turn: %d rocks, %d paired, %d at the centre point; unpaired by the plan %d, unmirrored wall rocks %d; unpaired %d%s%s; doubled at the centre point %d" % [count, paired, centre,
+			tail_n, wall_rocks, unpaired, "" if example == "" else " (e.g. " + example + ")",
+			"" if tail_bad == 0 and tail_start >= 0 else "; the plan's unpaired rocks are not where the builder puts them (%d)" % tail_bad, doubled])
+	nums["rocks_by_half"] = {"left": left, "right": right, "line": centre, "left_ore": left_ore, "right_ore": right_ore}
+	nums["rocks_exempt"] = {"plan_unpaired": tail_n, "wall_unmirrored": wall_rocks}
 
 
 ## Rocks: the number on each half matches, every rock on the left has a rock on
 ## the right at the mirrored spot with the same radius and kind (ore or not),
 ## and a rock standing on the centre line exists once.
 static func _mirror_rocks(info: MapInfo, rows: Array, nums: Dictionary) -> void:
+	if MapLayout.SYMMETRY == "half_turn":
+		_half_turn_rocks(info, rows, nums)
+		return
 	var cx := MapLayout.CX
 	var left := 0
 	var right := 0

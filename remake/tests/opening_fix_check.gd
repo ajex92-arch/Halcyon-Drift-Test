@@ -30,7 +30,7 @@ extends Node
 ## Step 0 runs until 70 s with only the AI admirals' waypoints up (check 1's
 ## samples), puts a human waypoint up for Aurelian, and step 1 samples from
 ## 72.5 s to 88 s (check 2's samples) and then judges checks 1 and 2. Step 2
-## does check 3 at 135 s (it removes the middle-lane minions of both teams
+## does check 3 at 165 s (it removes the middle-lane minions of both teams
 ## once). Step 3 runs until 520 s and prints the total. Check 4 compares the
 ## order with the usual one every 5 s from 20 s on, and runs its scenario at
 ## 200 s, beside the steps. The match goes on as it is while the checks run.
@@ -45,11 +45,12 @@ extends Node
 ## WHO USES IT: main.gd loads it for --test=opening_fix_check. It reads the
 ## AI pilots' brains (PilotAI), the teams (TeamState) and the admiral's
 ## builder; it changes the match only in the ways above and two more: the first
-## minion wave is held back to T_FIRST_WAVE (a wave launches from a defense post
-## a third of the way down its lane and reaches the anchor about 16 to 23 s later,
-## so with the usual 45 s start the opening is over at about 61 to 69 s, when the AI
-## admirals' own waypoints go up), and each AI admiral's waypoint is put up by
-## hand at T_AI_AT, by the same order the admiral gives (not a human's).
+## minion wave is held back to T_FIRST_WAVE (a wave launches from its lane's
+## defense post and reaches the anchor about 16 to 23 s later on the standard map,
+## so with the usual 45 s start the opening is over at about 61 to 69 s there, when
+## the AI admirals' own waypoints go up; on Halcyon Trace the posts stand in the home
+## bases and a wave flies about a minute), and each AI admiral's waypoint is put up
+## by hand at T_AI_AT, by the same order the admiral gives (not a human's).
 
 ## Seconds of match time from which check 1 samples the rally seats (the AI
 ## admirals place their first waypoints at 60.5 to 61.5 s).
@@ -60,8 +61,10 @@ const T_HUMAN_AT := 70.0
 const T_HUMAN_FROM := 72.5
 ## Seconds at which the rally samples end and checks 1 and 2 are judged.
 const T_RALLY_TO := 88.0
-## Seconds at which check 3 runs.
-const T_SECOND_OPENING := 135.0
+## Seconds at which check 3 runs: after the first wave has reached the mid anchor on
+## every map (on Halcyon Trace about a minute after T_FIRST_WAVE), and before
+## Rules.AI_OPENING_MAX (180) ends every opening by itself.
+const T_SECOND_OPENING := 165.0
 ## Seconds at which the test ends.
 const T_END := 520.0
 ## How long (seconds) a rally seat must have been doing the plain opening job
@@ -297,12 +300,30 @@ func _sample_order() -> void:
 			continue
 		var order: Array = ai.builder.rebuy_order()
 		var usual: Array = ai.builder._nodes_in_order()
-		# The order always holds every node once.
-		if order.size() != world.nodes.size():
-			_check("first turret bought back: order complete (team %d)" % team, false, "%d nodes in the order, %d on the map" % [order.size(), world.nodes.size()])
+		# The order always holds every node of the team's own side once.
+		var fault := _order_fault(order, team)
+		if fault != "":
+			_check("first turret bought back: order complete (team %d)" % team, false, fault)
 			continue
 		if order[0] != usual[0]:
 			_check("first turret bought back: usual order with nothing lost (team %d, t=%.0f)" % [team, world.time], false, "starts with %s, the usual order with %s" % [order[0].node_id, usual[0].node_id])
+
+
+## What is wrong with `order` as a list of every node of team `team`'s own side, each
+## once ("" = nothing): the ones its admiral's builder knows and tries
+## (TeamView.own_nodes(); the enemy's and the shared ones are not in it).
+func _order_fault(order: Array, team: int) -> String:
+	var seen := {}
+	for n: ResourceNode in order:
+		if n.side != team:
+			return "%s is not on the team's side" % n.node_id
+		if seen.has(n.node_id):
+			return "%s stands in it twice" % n.node_id
+		seen[n.node_id] = true
+	for n: ResourceNode in world.nodes:
+		if n.side == team and not seen.has(n.node_id):
+			return "%s is missing (%d nodes in the order)" % [n.node_id, order.size()]
+	return ""
 
 
 ## True when team `team` has an outer lane site without a turret of its own.
@@ -337,8 +358,9 @@ func _rebuy_compare() -> void:
 			continue
 		var order: Array = ai.builder.rebuy_order()
 		var usual: Array = ai.builder._nodes_in_order()
-		if order.size() != world.nodes.size():
-			_check("first turret bought back: order complete (team %d)" % team, false, "%d nodes in the order, %d on the map" % [order.size(), world.nodes.size()])
+		var fault := _order_fault(order, team)
+		if fault != "":
+			_check("first turret bought back: order complete (team %d)" % team, false, fault)
 			continue
 		# What the order should start with: the usual order's first node, or, while
 		# the team has bought none back, the allowed lost outer site with the most

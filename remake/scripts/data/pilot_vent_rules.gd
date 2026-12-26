@@ -7,11 +7,10 @@ extends RefCounted
 ## HOW IT WORKS: DEFAULT is the one row. row() hands out the row for a pilot's profile
 ## (today every pilot gets DEFAULT, whatever the profile). Nothing here runs by itself. The
 ## fields of a row:
-##   vent_skill     a pilot vents only when its skill is above this [0..1] (the same gate
-##                  as its energy routing)
+##   vent_skill     a pilot vents only when its skill is above this [0..1]
 ##   vent_load      a pilot vents when its battery's load (spent plus hard energy, as a
 ##                  share of the battery) is at least this [0..1]
-##   safe_range     no enemy ship, turret or minion may be within this distance [world
+##   safe_range     no enemy ship, turret, minion, armed repair bay or mothership may be within this distance [world
 ##                  units]: a Vent leaves the ship unable to fire and shieldless
 ##   target_bonus   how much better (lower) an enemy pilot that is overloaded or venting
 ##                  scores when a pilot picks a target [world units of distance]

@@ -9,7 +9,7 @@ extends RefCounted
 ##           given another --preset plays it, so no screen offers a choice. It
 ##           is "within" plus persistent nodes (node_persist: a destroyed
 ##           turret's node stays locked for 150 s instead of 60, a rebuilt
-##           turret comes back at half hull and then repairs only 1% a second,
+##           turret comes back at half hull and then repairs only slowly,
 ##           and the AI admiral rebuilds the nodes nearest its own mothership
 ##           first) plus small ships that leave the enemy mothership to the
 ##           bombers and the bigger hulls (ms:nosmall: a Scout, Fighter or
@@ -17,8 +17,14 @@ extends RefCounted
 ##           the wave) plus the surrender vote (surrender:vote: from 15:00 a
 ##           team that is far behind may hold a vote, which passes at 80% of
 ##           the team's seats, 5 of 6, and ends the match; a failed vote is
-##           followed by 3 minutes without one). Within the requirements,
-##           except those two switches.
+##           followed by 3 minutes without one) plus camps that grow with the match
+##           (jungle_scale: a later addition to the finished-game page; more pay
+##           and strength every 5 minutes up to 30:00, computer jungler
+##           ambushes after 20:00) plus catch-up pay (bounties:on: capped
+##           structure pay for the team behind). Within the requirements,
+##           except ms:nosmall, surrender:vote and bounties:on. It also
+##           switches lane speed on (slipstream:on: a pilot ship well behind
+##           its team's front flies faster along its lane).
 ##   within  "Within requirements": minions stop out-scaling pilots
 ##           (minion_cap), two
 ##           Bomber seats fly Fighters and pilot torpedoes hurt small craft
@@ -32,13 +38,16 @@ extends RefCounted
 ##           changes a requirement. (The fleet limit is not a rule set any more:
 ##           it is RtsHulls.CAP_IN_FORCE.)
 ##   none    the old standard rules: no pairs at all, so every variant is at
-##           its default (Rules.VARIANT_DEFAULTS), the game as v0.1.0 played
-##           it. For comparisons with older results.
+##           its default (Rules.VARIANT_DEFAULTS). That is the game as v0.1.0
+##           played it except for the new damage model, a variant of its own
+##           and on by default since 2026-12-23: --variant=damage_model:off
+##           takes it away. For comparisons with older results.
 ## Only two requirement-changing ideas (REQ-CHANGE) are in a preset, both in
 ## "pick" alone: ms:nosmall (it makes taking a mothership a job for the bombers
 ## and the bigger hulls) and surrender:vote (the rule that only destroying the
 ## mothership ends a match gets a second way: a passed surrender vote). Every
-## other one stays a single --variant switch, off by default.
+## other one stays a single --variant switch, off by default. Lane speed
+## (slipstream:on) is in "pick" too and changes no requirement.
 ## Two of the keys carry a damage modifier: minion_cap (the cap on a
 ## minion's strength) and bomber_role (the x0.6 torpedo number). They do their
 ## damage part only while the damage modifiers are kept
@@ -81,13 +90,13 @@ const ORDER := [OLD_RULES, "within", STANDARD]
 const VARIANTS := {
 	"none": "",
 	"within": "minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on",
-	"pick": "minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote",
+	"pick": "minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote,jungle_scale:on,bounties:on,slipstream:on",
 }
 
 ## Each preset's name in the notes (NoteWriter), where a match records which
 ## rules it played.
 const LABELS := {
-	"none": "the old standard rules (--preset=none)",
+	"none": "the old standard rules apart from the damage model (--preset=none)",
 	"within": "Within requirements (--preset=within)",
 	"pick": "the standard rules (Council's pick)",
 }

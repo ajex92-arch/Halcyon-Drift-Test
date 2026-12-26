@@ -7,7 +7,8 @@ extends RefCounted
 ## joins ("New Fighter join F2"), kept in the settings file's [rts_ui] section (RtsUiStore).
 ##
 ## HOW IT WORKS: a plain object the command view makes once, so groups survive Tab, docking and launching. A group is a
-## list of squad ids; members() filters it to the squadrons still alive. Everything is screen state: the groups are never
+## list of squad ids; members() filters it to the squadrons with a ship in space, the ones that can be selected. A squadron
+## aboard the mothership stays in its group until it is lost or merged away. Everything is screen state: the groups are never
 ## read by the simulation, and orders still name squadrons by id. sync() runs on the view's 4 Hz beat: the first call
 ## only notes the squadrons that exist, every later call finds the squadrons that appeared since (a newly built
 ## squadron is selectable from the moment its ships exist) and puts each one into its hull's join group. That only
@@ -62,12 +63,18 @@ func setup(w: World, ov: CommandOverlay, t: int, path: String = "") -> void:
 		_members[n] = empty.duplicate()
 
 
-## The living squadron ids of group `n`, in the order they were put in.
+## The ids of group `n` that can be selected now (a ship in space), in the order they were put in.
 func members(n: int) -> Array[int]:
 	var list: Array[int] = []
 	if _members.has(n):
 		list.assign(_members[n])
 	return RtsSelect.live_ids(world, team, list)
+
+
+## Is `id` still a squadron of ours, with a ship in space or aboard the mothership (docked)? A lost or merged one is not.
+func _holds(id: int) -> bool:
+	var rec: Squad = world.squads.get(id)
+	return rec != null and rec.team == team and (rec.aboard > 0 or RtsSelect.is_selectable(world, rec))
 
 
 ## The group squadron `id` is in (the lowest when several), 0 for none.
@@ -78,10 +85,10 @@ func group_of(id: int) -> int:
 	return 0
 
 
-## The first group with no living member, 0 when all eight are used (the "F5 + save" card names it).
+## The first group with no squadron left in it, docked ones counted; 0 when all eight are used (the "F5 + save" card names it).
 func first_free() -> int:
 	for n in range(1, COUNT + 1):
-		if members(n).is_empty():
+		if not (_members[n] as Array).any(_holds):
 			return n
 	return 0
 
@@ -157,11 +164,13 @@ func _selected() -> Array[int]:
 	return RtsSelect.live_ids(world, team, overlay.sel_squads)
 
 
-## F<n>: select group `n` without moving the camera (the Add toggle adds instead of replacing). False when it is empty.
+## F<n>: select group `n` without moving the camera (the Add toggle adds instead of replacing). False when it has nothing to
+## select: it is empty, or all that is left of it is docked aboard the mothership.
 func pick(n: int) -> bool:
 	var ids := members(n)
 	if ids.is_empty():
-		overlay.say("Group %d is empty." % n, false)
+		var docked: bool = _members.has(n) and (_members[n] as Array).any(_holds)
+		overlay.say("Group %d is docked." % n if docked else "Group %d is empty." % n, false)
 		return false
 	overlay.set_selection(ids, false, overlay.add_mode)
 	current = n
@@ -259,9 +268,9 @@ func sync() -> void:
 			var one: Array[int] = [rec.id]
 			add_group(n, one)
 	for n in range(1, COUNT + 1):
-		var live := members(n)
-		if live.size() != (_members[n] as Array).size():
-			_members[n] = live
+		var kept: Array = (_members[n] as Array).filter(_holds)
+		if kept.size() != (_members[n] as Array).size():
+			_members[n] = kept
 
 
 ## The group a new squadron of `hull` joins (0 for none).

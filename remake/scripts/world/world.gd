@@ -50,7 +50,7 @@ extends Node2D
 ##   world_setup.gd      (WorldSetup)      builds the match at the start
 ##   world_registry.gd   (WorldRegistry)   unit ids, unit lists, spatial hashes
 ##   world_spawner.gd    (WorldSpawner)    makes new units
-##   world_hangar.gd     (WorldHangar)     launch, dock, hyperspace, module swaps
+##   world_hangar.gd     (WorldHangar)     launch, dock, hyperspace
 ##   world_queries.gd    (WorldQueries)    questions such as "nearest enemy?"
 ##   world_mining.gd     (WorldMining)     where mining drones work and unload
 ##   world_research.gd   (WorldResearch)   upgrades units already in space
@@ -165,6 +165,18 @@ var orders: OrderQueue
 ## The squadrons of the match, squadron id -> record. Empty until the squad code fills
 ## it (the order checks use it to tell whether a squadron still exists).
 var squads := {}
+## The squadron ids of each team, rising, and when the lists were made (the tick, the count of records and
+## squad_changes): filled and read by SquadronThink.team_ids(), which makes them again when one of the three differs.
+var squad_ids: Array = [[], []]
+## The tick the lists above were made on.
+var squad_ids_tick := -1
+## The count of records then.
+var squad_ids_size := -1
+## squad_changes then.
+var squad_ids_changes := -1
+## Raised by every maker and eraser of a squadron record (Production._make_squad and cancel, Squads.make_wing), so that
+## one record swapped for another within a tick is seen.
+var squad_changes := 0
 ## The match's list of happenings (built, lost, under attack, refused ...), one
 ## ring of records per team. Data only: nothing in the simulation reads it back.
 var events_rts: RtsEvents
@@ -243,6 +255,9 @@ var practice_drones: Array[PracticeDrone] = []
 ## The practice range's own rules and state (default drones, replacements, trials), or
 ## null in every normal match. WorldSetup makes it for a practice match only.
 var practice_range: PracticeRange = null
+## Abandon ship (ShipWreck): the uids of the ships counting down, and the wrecks lying, both in the order made.
+var leaving := PackedInt32Array()
+var wrecks: Array[Ship] = []
 
 # --- scene and input --------------------------------------------------------------------
 
@@ -254,6 +269,8 @@ var camera: CameraRig
 var mouse_fire := false
 ## True while the right mouse button is held down over the game (special).
 var mouse_special := false
+## True after the left button was let go, until the seat's controller reads it: a release between two ticks still counts.
+var fire_let_go := false
 ## Test hook: when it holds a Vector2, mouse_world() answers that point instead of the real mouse
 ## (tests/record_drive.gd plays a scripted human with it). Null (always, in play) = the real mouse.
 var test_mouse: Variant = null
@@ -326,7 +343,7 @@ var vision_mods: Array[Callable] = []
 var registry: WorldRegistry
 ## Makes new units.
 var spawner: WorldSpawner
-## Launching, docking, hyperspace launches and module swaps.
+## Launching, docking and hyperspace launches.
 var hangar: WorldHangar
 ## Questions about the match (nearest enemy, best bay, place names, ...).
 var queries: WorldQueries
@@ -341,11 +358,16 @@ var separation: WorldSeparation
 ## The world leaves the tree (a new match, or the game closing): hand Godot's
 ## physics server back switched on (a slowed world switches it off on the frames
 ## without a tick, see WorldSpeed). The match log's waiting lines are written (the
-## nodes are leaving the tree, so no fingerprint is taken here).
+## nodes are leaving the tree, so no fingerprint is taken here). Last, the sight and the
+## damage parts let go of each other, so that a match's memory is freed with its world.
 func _exit_tree() -> void:
 	speed.restore_physics()
 	if orders != null:
 		orders.flush()
+	if vision != null:
+		vision.release()
+	if combat != null:
+		combat.release()
 
 
 ## Make the parts once, when the world node is created (before setup()).
@@ -377,6 +399,7 @@ func next_uid() -> int:
 ## frame. Combat calls it once a unit is dead. The real code is
 ## WorldRegistry.remove().
 func remove_unit(u: Unit) -> void:
+	TeamView.note_removed(self, u)
 	registry.remove(u)
 
 
@@ -392,12 +415,6 @@ func launch(p: PilotProfile, at_bay: RepairBay = null) -> Ship:
 ## it can't (shown to the player).
 func hyperspace_launch(p: PilotProfile, bay: Unit) -> String:
 	return hangar.hyperspace_launch(p, bay)
-
-
-## Buy or sell ship module `id` while flying inside a friendly repair bay.
-## Returns "" or the reason it can't.
-func swap_module_in_bay(p: PilotProfile, id: String) -> String:
-	return hangar.swap_module_in_bay(p, id)
 
 
 ## Dock ship `s` at its mothership if it is close enough (or from anywhere,
@@ -503,9 +520,9 @@ func any_enemy_ship_near(p: Vector2, r: float, team: int) -> bool:
 
 ## The enemy pilot ships and minions of `team` within `r` of `p`: how many of
 ## each and how far the nearest is. The real code is
-## WorldQueries.enemy_ships_summary().
-func enemy_ships_summary(p: Vector2, r: float, team: int) -> Dictionary:
-	return queries.enemy_ships_summary(p, r, team)
+## WorldQueries.enemy_ships_summary(), which says what `seen_only` does.
+func enemy_ships_summary(p: Vector2, r: float, team: int, seen_only: bool = false) -> Dictionary:
+	return queries.enemy_ships_summary(p, r, team, seen_only)
 
 
 ## The nearest live enemy of `team` (any kind, not neutral)
@@ -588,9 +605,20 @@ func _physics_process(dt: float) -> void:
 	ticked = speed.step()
 	if not ticked:
 		return
+	# For the pictures only: every unit remembers where it stands before this tick moves it, and the tick is stamped (CameraRig's render
+	# pose layer). Nothing in the simulation reads either.
+	for u: Unit in units:
+		u.prev_pos = u.global_position
+		u.prev_rot = u.rotation
+	CameraRig.mark_tick(1000000.0 / 60.0 / Engine.time_scale / minf(speed.factor, 1.0), speed.factor)
 	# A replay runs the human's recorded hangar commands now, between two ticks, where the human
 	# gave them (the clock has not moved yet). Without a replay this does nothing.
 	orders.run_commands()
+	# A replay that has played the whole recording (or reached --replay-until) stops here, on the
+	# recorded state: no further tick is taken on this frame.
+	if orders.stop_replay_if_due():
+		ticked = false
+		return
 	var t0 := Time.get_ticks_usec()
 	# Step 1: the clock, the directors and each team's timers.
 	time += dt
@@ -638,6 +666,9 @@ func _physics_process(dt: float) -> void:
 	# ("sep" is the shove alone; it is also inside "projectiles".)
 	_prof_mark("sep", tp)
 	projectiles.tick(dt)
+	# Abandon ship, after the shots and never inside the units' loop (ShipWreck).
+	if not leaving.is_empty() or not wrecks.is_empty():
+		ShipWreck.tick(self)
 	tp = _prof_mark("projectiles", tp)
 
 	# Step 7: ore nodes, match rules (respawns), the money trickle...
@@ -709,6 +740,7 @@ func _input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			mouse_fire = false
+			fire_let_go = true
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_special = false
 
@@ -720,4 +752,5 @@ func _input(event: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		mouse_fire = false
+		fire_let_go = true
 		mouse_special = false

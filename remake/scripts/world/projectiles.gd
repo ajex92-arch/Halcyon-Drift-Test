@@ -124,6 +124,9 @@ var small_bonus := PackedFloat32Array()
 ## none, 1 = all of it): the weapon's "pierce" percent divided by 100.
 ## ProjectilesImpact copies it into the hit.
 var pierce := PackedFloat32Array()
+## Per slot: the round's strength against armour, in damage points (the weapon's "strength");
+## 0 = none of its own, and the hit's own damage counts. ProjectilesImpact copies it into the hit.
+var strength := PackedFloat32Array()
 ## Per slot: the weapon's blast size (world units); 0 for every weapon that is
 ## not a torpedo or a flak weapon. ProjectilesImpact copies it into the hit.
 var blast_size := PackedInt32Array()
@@ -178,6 +181,14 @@ var torps := PackedInt32Array()
 var beams: Array = []
 ## The beam lines of the last tick, kept for drawing.
 var beams_draw: Array = []
+## How long (seconds) a Lance bolt stays on screen, fading out. Drawing only.
+const BOLT_SHOW := 0.15
+## The Lance bolts still on screen, each [a, b, team, width, kind, left, total]
+## (`left` seconds of `total` to go). add_beam() puts a Lance line here instead
+## of in `beams`; tick() counts `left` down and drops the spent ones;
+## ProjectilesDraw draws them fading. Nothing in the match reads this list, and
+## count() ignores it.
+var beam_fades: Array = []
 ## The team whose fog the screen shows (-1 = see everything). Enemy rounds
 ## in fog are not drawn. WorldSetup sets it.
 var viewer_team := -1
@@ -226,6 +237,7 @@ func _grow() -> int:
 	homing.append(0.0)
 	small_bonus.append(1.0)
 	pierce.append(0.0)
+	strength.append(0.0)
 	blast_size.append(0)
 	blast_speed.append(0)
 	blast_curve.append(0)
@@ -249,7 +261,7 @@ func _grow() -> int:
 ## `velocity` its direction and speed (world units per second), `life_s`
 ## how many seconds it may fly, `damage` its raw damage and `kind_id` its
 ## weapon kind (Rules.W_*). `def` is the weapon's data entry: radius,
-## burst, torp_hp, homing, cuts, small_bonus, pierce and the blast numbers
+## burst, torp_hp, homing, cuts, small_bonus, pierce, strength and the blast numbers
 ## (blast_size, blast_speed, blast_curve) are read from it
 ## (with defaults when missing). `src` is the shooter and `target` the unit a
 ## homing torpedo chases; both may be null.
@@ -277,6 +289,7 @@ func spawn(at: Vector2, velocity: Vector2, life_s: float, damage: float, kind_id
 	homing[i] = float(def.get("homing", 0.0))
 	small_bonus[i] = float(def.get("small_bonus", 1.0))
 	pierce[i] = float(int(def.get("pierce", 0))) / 100.0
+	strength[i] = float(def.get("strength", 0.0))
 	blast_size[i] = int(def.get("blast_size", 0))
 	blast_speed[i] = int(def.get("blast_speed", 0))
 	blast_curve[i] = int(def.get("blast_curve", 0))
@@ -318,8 +331,9 @@ func is_live_torp(i: int, not_team: int = -1) -> bool:
 
 ## The nearest live enemy torpedo within `r` world units of point `p` (for
 ## point defense), as a slot number, or -1 if there is none. "Enemy" means
-## not on team `my_team`.
-func nearest_enemy_torp(p: Vector2, r: float, my_team: int) -> int:
+## not on team `my_team`. With `gun` (a mount that cannot turn all the way
+## round, standing at `p`), torpedoes outside its swing are not counted.
+func nearest_enemy_torp(p: Vector2, r: float, my_team: int, gun: WeaponMount = null) -> int:
 	var best := -1
 	var bd := r * r
 	# Compare squared distances (quicker than real distances, same order).
@@ -327,7 +341,7 @@ func nearest_enemy_torp(p: Vector2, r: float, my_team: int) -> int:
 		if live[i] == 0 or team[i] == my_team or kind[i] != Rules.W_TORP:
 			continue
 		var d := p.distance_squared_to(pos[i])
-		if d < bd:
+		if d < bd and (gun == null or gun.in_swing(Util.ang_diff(gun.owner.rotation, (pos[i] - p).angle()), WeaponMount.SWING_SLACK)):
 			bd = d
 			best = i
 	return best
@@ -339,6 +353,10 @@ func nearest_enemy_torp(p: Vector2, r: float, my_team: int) -> int:
 func add_beam(a: Vector2, b: Vector2, t: int, width: float, k: int) -> void:
 	# --sim-only: the lines are only ever drawn, so keep none.
 	if Game.sim_only:
+		return
+	# A Lance bolt is one heavy shot: it stays on screen BOLT_SHOW seconds and fades (beam_fades), not one tick.
+	if k == Rules.W_LANCE:
+		beam_fades.append([a, b, t, width, k, BOLT_SHOW, BOLT_SHOW])
 		return
 	beams.append([a, b, t, width, k])
 
@@ -367,6 +385,14 @@ func tick(dt: float) -> void:
 	# start an empty list for the next tick.
 	beams_draw = beams
 	beams = []
+	# The Lance bolts on screen age by one tick; the spent ones are dropped.
+	if not beam_fades.is_empty():
+		var kept: Array = []
+		for f: Array in beam_fades:
+			f[5] = float(f[5]) - dt
+			if float(f[5]) > 0.0:
+				kept.append(f)
+		beam_fades = kept
 	# Step 2: list the live torpedoes.
 	torps.clear()
 	for i in active:

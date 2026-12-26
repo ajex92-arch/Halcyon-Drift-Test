@@ -4,7 +4,8 @@ extends RefCounted
 ## screen. A part of Projectiles, kept in its own file. Drawing only: it
 ## never changes the game.
 ##
-## HOW IT WORKS: this is a "static library": it keeps no memory of its own.
+## HOW IT WORKS: this is a "static library" of functions. Between calls it keeps only the list being filled (emptied when
+## sent) and two templates made on first use (a disc of radius 1 and the index numbers).
 ## When Godot redraws the screen it calls Projectiles._draw(), which hands
 ## itself to draw_all(). We work out the part of the map the camera shows
 ## (plus a 200 world-unit margin) and skip rounds outside it. Enemy rounds
@@ -17,9 +18,14 @@ extends RefCounted
 ##   shell:   a thick streak;
 ##   flak:    a short streak;
 ##   others (bolts, point defense): a thin streak.
+## All rounds of one picture go to the graphics card as ONE list of plain triangles (gather_rounds()), each round's shapes
+## in the order named here, sent before the beams: one drawing command instead of one to five a round. The "drawing
+## commands" counted below are the shapes a round is made of in that list.
 ## Beams are a wide faint glow with a thin bright core. Ion beams are
 ## shield-blue; other beams take the team's bolt colour. An enemy beam is
 ## hidden only when the viewer can see neither of its two ends.
+## A Lance bolt is different: Projectiles keeps it in beam_fades for BOLT_SHOW seconds, and it is drawn as a jagged, forked line
+## (jag_points, fork_points) that fades out with its colours' alpha scaled by the time left.
 ## T-126b: the team shapes (Set 3, "Bead and Barb"). Aurelian rounds are round and solid, Vhorr rounds angular, and hollow
 ## where drawn 5 pixels wide or more; the Scum's rounds, torpedoes and beams (no team) keep the plain drawing above.
 ##   bolt, point defense, flak, shell: the head is R = the hit circle's radius in pixels, never under the kind's floor
@@ -52,6 +58,23 @@ extends RefCounted
 ## How strong (0..1) the hull and the fins of a torpedo that is not armed yet are
 ## drawn.
 const COLD_ALPHA := 0.7
+## The triangles of a Vhorr round, as corner numbers of barb_polygon(): the point between the shoulders, the two barbs
+## and the tail's two halves. Of a torpedo's dart(), a fan from its nose. And of one triangle.
+const BARB_TRIS: PackedInt32Array = [0, 1, 2, 0, 2, 5, 0, 5, 6, 2, 3, 4, 2, 4, 5]
+const DART_TRIS: PackedInt32Array = [0, 1, 2, 0, 2, 3, 0, 3, 4]
+const ONE_TRI: PackedInt32Array = [0, 1, 2]
+## The list is sent early once it holds this many points (the points of one command stay under 65,536).
+const LIST_FULL := 60000
+
+## The rounds' list being filled: three points a triangle (no index list) and a colour for each point. Sent by _send().
+static var _at := PackedVector2Array()
+static var _cols := PackedColorArray()
+## True while gather_rounds() fills the list; a round asked for on its own (a check) is sent at once.
+static var _gather := false
+## A disc of radius 1 round (0, 0) as plain triangles, made from CircleBatch's ring (draw_circle()'s own 64 corners) on first use.
+static var _unit_disc := PackedVector2Array()
+## 0, 1, 2 and on: the list's index numbers (its points stand three a triangle already), made on first use.
+static var _seq := PackedInt32Array()
 
 
 ## Draw every visible round and last tick's beam lines onto `proj` (the
@@ -67,6 +90,51 @@ static func draw_all(proj: Projectiles) -> void:
 	var px := 1.0 / maxf(0.02, zoom)
 	var world := proj.world
 	var viewer_team := proj.viewer_team
+	# Step 2: the rounds, gathered into one list and sent as one command, under the beams.
+	gather_rounds(proj, rect, px)
+	_send(proj)
+	# Step 3: the beams, each [a, b, team, width, kind]: a wide faint glow
+	# under a thin bright core (at least 2 screen pixels wide).
+	for bm: Array in proj.beams_draw:
+		var bt: int = bm[2]
+		var a: Vector2 = bm[0]
+		var b: Vector2 = bm[1]
+		if viewer_team >= 0 and bt != viewer_team and not world.vision.is_visible(viewer_team, a) and not world.vision.is_visible(viewer_team, b):
+			continue
+		var w := maxf(float(bm[3]), 2.0 * px)
+		var col := Palette.SHIELD if int(bm[4]) == Rules.W_ION else Palette.bolt(bt)
+		proj.draw_line(a, b, Palette.with_alpha(col, 0.35), w * 2.5)
+		proj.draw_line(a, b, col, w)
+		# T-126b: the team's shape at the far end (the Scum's beam, with no team, keeps the plain two lines).
+		if bt == Rules.HALCYON or bt == Rules.CINDER:
+			_draw_beam_end(proj, a, b, bt, w, col, px)
+	# Step 4: the Lance bolts still fading, each [a, b, team, width, kind, left, total]: a jagged, forked line (jag_points and
+	# fork_points, fixed for the whole fade), every colour's alpha scaled by left / total.
+	for fb: Array in proj.beam_fades:
+		var ft: int = fb[2]
+		var fa: Vector2 = fb[0]
+		var fbp: Vector2 = fb[1]
+		if viewer_team >= 0 and ft != viewer_team and not world.vision.is_visible(viewer_team, fa) and not world.vision.is_visible(viewer_team, fbp):
+			continue
+		var fade := clampf(float(fb[5]) / maxf(float(fb[6]), 0.0001), 0.0, 1.0)
+		var fw := maxf(float(fb[3]), 2.0 * px)
+		var fcol := Palette.SHIELD if int(fb[4]) == Rules.W_ION else Palette.bolt(ft)
+		var jag := jag_points(fa, fbp, BOLT_JAG)
+		var fork := fork_points(fa, fbp, BOLT_JAG, jag)
+		var glow := Color(fcol.r, fcol.g, fcol.b, 0.35 * fade)
+		var core := Color(fcol.r, fcol.g, fcol.b, fcol.a * fade)
+		proj.draw_polyline(jag, glow, fw * 2.5)
+		proj.draw_polyline(jag, core, fw)
+		proj.draw_polyline(fork, core, fw * 0.5)
+		if ft == Rules.HALCYON or ft == Rules.CINDER:
+			_draw_beam_end(proj, fa, fbp, ft, fw, core, px, fade, jag)
+
+
+## Fill the list with every live round inside `rect` that the viewer may see, in draw_order(), `px` one screen pixel in world
+## units. The list is left for _send() (it sends itself early only when full).
+static func gather_rounds(proj: Projectiles, rect: Rect2, px: float) -> void:
+	var world := proj.world
+	var viewer_team := proj.viewer_team
 	var live := proj.live
 	var pos := proj.pos
 	var team := proj.team
@@ -76,12 +144,14 @@ static func draw_all(proj: Projectiles) -> void:
 	# The torpedo motor's beat (about 0.8 to 1.2): worked out once here, from the
 	# match clock, for every torpedo.
 	var pulse := 1.0 + 0.2 * sin(14.0 * world.time)
-	# Step 2: each live round on screen that the viewer may see: the viewer's own and friendly rounds first, hostile rounds last (so a
+	_gather = true
+	# Each live round on screen that the viewer may see: the viewer's own and friendly rounds first, hostile rounds last (so a
 	# hostile round is never hidden under a friendly one). A round that is not live (it stopped being dangerous this tick) is not in the order.
 	for i in draw_order(proj):
 		if live[i] == 0:
 			continue
-		var p := pos[i]
+		# The drawn place: between where the round was one tick ago and where it is (CameraRig's render pose).
+		var p := CameraRig.lerp_shot(proj.prev[i], pos[i])
 		if not rect.has_point(p):
 			continue
 		if viewer_team >= 0 and team[i] != viewer_team and not world.vision.is_visible(viewer_team, p):
@@ -97,7 +167,9 @@ static func draw_all(proj: Projectiles) -> void:
 		var dim := round_alpha(proj.src_minion[i])
 		if dim < 1.0:
 			col = Palette.with_alpha(col, dim)
-		# Step 3: its shape depends on the weapon kind; every streak is at least as wide as the round's hit circle.
+		# Its shape depends on the weapon kind; every streak is at least as wide as the round's hit circle.
+		if _at.size() >= LIST_FULL:
+			_send(proj)
 		if k == Rules.W_TORP:
 			_draw_torpedo(proj, p, dir, maxf(radius[i], 3.0 * px), col, px, pulse, proj.armed(i), team[i])
 		elif team[i] == Rules.HALCYON or team[i] == Rules.CINDER:
@@ -106,26 +178,60 @@ static func draw_all(proj: Projectiles) -> void:
 			# The Scum's rounds (no team) stay a plain streak.
 			match k:
 				Rules.W_SHELL:
-					proj.draw_line(p, p - dir * 16.0 * px, col, streak_width(k, radius[i], px))
+					_line(p, p - dir * 16.0 * px, col, streak_width(k, radius[i], px))
 				Rules.W_FLAK:
-					proj.draw_line(p, p - dir * 6.0 * px, Palette.with_alpha(col, 0.9 * dim), streak_width(k, radius[i], px))
+					_line(p, p - dir * 6.0 * px, Palette.with_alpha(col, 0.9 * dim), streak_width(k, radius[i], px))
 				_:
-					proj.draw_line(p, p - dir * 9.0 * px, col, streak_width(k, radius[i], px))
-	# Step 4: the beams, each [a, b, team, width, kind]: a wide faint glow
-	# under a thin bright core (at least 2 screen pixels wide).
-	for bm: Array in proj.beams_draw:
-		var bt: int = bm[2]
-		var a: Vector2 = bm[0]
-		var b: Vector2 = bm[1]
-		if viewer_team >= 0 and bt != viewer_team and not world.vision.is_visible(viewer_team, a) and not world.vision.is_visible(viewer_team, b):
-			continue
-		var w := maxf(float(bm[3]), 2.0 * px)
-		var col := Palette.SHIELD if int(bm[4]) == Rules.W_ION else Palette.bolt(bt)
-		proj.draw_line(a, b, Palette.with_alpha(col, 0.35), w * 2.5)
-		proj.draw_line(a, b, col, w)
-		# T-126b: the team's shape at the far end (the Scum's beam, with no team, keeps the plain two lines).
-		if bt == Rules.HALCYON or bt == Rules.CINDER:
-			_draw_beam_end(proj, a, b, bt, w, col, px)
+					_line(p, p - dir * 9.0 * px, col, streak_width(k, radius[i], px))
+	_gather = false
+
+
+## Hand the list to `proj` as one command and empty it (nothing to do when it is empty). Only inside a drawing of `proj`.
+static func _send(proj: Projectiles) -> void:
+	if _at.is_empty():
+		return
+	while _seq.size() < _at.size():
+		var from := _seq.size()
+		_seq.resize(from + 4096)
+		for i in range(from, from + 4096):
+			_seq[i] = i
+	RenderingServer.canvas_item_add_triangle_array(proj.get_canvas_item(), _seq.slice(0, _at.size()), _at, _cols)
+	_at.clear()
+	_cols.clear()
+
+
+## Add `n` points of colour `col` to the colours (for the points just added).
+static func _paint(n: int, col: Color) -> void:
+	var block := PackedColorArray()
+	block.resize(n)
+	block.fill(col)
+	_cols.append_array(block)
+
+
+## A plain line into the list: the four corners draw_line() makes, as two triangles.
+static func _line(from: Vector2, to: Vector2, col: Color, width: float) -> void:
+	var t := (to - from).orthogonal().normalized() * width * 0.5
+	_at.append_array(PackedVector2Array([from + t, from - t, to - t, from + t, to - t, to + t]))
+	_paint(6, col)
+
+
+## A disc into the list: the same 64 triangles round its middle that draw_circle() makes.
+static func _disc(at: Vector2, r: float, col: Color) -> void:
+	if _unit_disc.is_empty():
+		CircleBatch._make_templates()
+		for i in CircleBatch.SEGMENTS:
+			_unit_disc.append(Vector2.ZERO)
+			_unit_disc.append(CircleBatch._ring[i])
+			_unit_disc.append(CircleBatch._ring[(i + 1) % CircleBatch.SEGMENTS])
+	_at.append_array(Transform2D(0.0, Vector2(r, r), 0.0, at) * _unit_disc)
+	_paint(_unit_disc.size(), col)
+
+
+## Triangles already made into the list: the corners `pts`, three numbers of `tris` a triangle.
+static func _shape(pts: PackedVector2Array, tris: PackedInt32Array, col: Color) -> void:
+	for c in tris:
+		_at.append(pts[c])
+	_paint(tris.size(), col)
 
 
 ## The width (world units) of the streak of a round of weapon kind `k` whose hit circle has radius `radius`, where `px` is one screen pixel
@@ -180,22 +286,24 @@ static func _draw_torpedo(proj: Projectiles, p: Vector2, dir: Vector2, r: float,
 	var side := dir.orthogonal()
 	# Step 1: the plume, a faint line behind the motor (armed torpedoes only).
 	if armed:
-		proj.draw_line(p - dir * 2.2 * r, p - dir * 7.2 * r, Palette.with_alpha(col, 0.3), maxf(px, 0.4 * r))
+		_line(p - dir * 2.2 * r, p - dir * 7.2 * r, Palette.with_alpha(col, 0.3), maxf(px, 0.4 * r))
 	# Step 2: the hull, a five-point dart: nose, two shoulders, two tail corners.
 	var hull_col := col if armed else Palette.with_alpha(col, COLD_ALPHA)
-	proj.draw_colored_polygon(dart(p, dir, r), hull_col)
+	_shape(dart(p, dir, r), DART_TRIS, hull_col)
 	# T-126b, the team's shape: Vhorr's dart has a dark core (the dart at half size about the centre); Aurelian's has a round
 	# nose disc (centre 1.2 r ahead, radius 0.8 r). The Scum's torpedo keeps the plain dart.
 	if team == Rules.CINDER:
-		proj.draw_colored_polygon(dart(p, dir, r * 0.5), Palette.VOID)
+		_shape(dart(p, dir, r * 0.5), DART_TRIS, Palette.VOID)
 	elif team == Rules.HALCYON:
-		proj.draw_circle(p + dir * 1.2 * r, 0.8 * r, hull_col)
+		_disc(p + dir * 1.2 * r, 0.8 * r, hull_col)
 	# Step 3: the tail fins, a bar across the flight just ahead of the tail.
-	proj.draw_line(p - dir * 1.6 * r - side * 1.3 * r, p - dir * 1.6 * r + side * 1.3 * r, Palette.with_alpha(col, 0.85 if armed else COLD_ALPHA), maxf(px, 0.3 * r))
+	_line(p - dir * 1.6 * r - side * 1.3 * r, p - dir * 1.6 * r + side * 1.3 * r, Palette.with_alpha(col, 0.85 if armed else COLD_ALPHA), maxf(px, 0.3 * r))
 	# Step 4: the motor, a dot at the tail, pulled 60% toward white, on top
 	# (armed torpedoes only).
 	if armed:
-		proj.draw_circle(p - dir * 2.2 * r, 0.55 * r * pulse, col.lerp(Color.WHITE, 0.6))
+		_disc(p - dir * 2.2 * r, 0.55 * r * pulse, col.lerp(Color.WHITE, 0.6))
+	if not _gather:
+		_send(proj)
 
 
 ## The five corners of a torpedo's dart at `p` flying along `dir`, drawn radius `r` (world units): nose, shoulder, two tail
@@ -246,7 +354,7 @@ static func barb_half(big_r: float, tail_w: float) -> float:
 
 ## The seven corners of a Vhorr round's barbed head and tail, in world units: `p` is the head, `dir` the flight, `h` the head's
 ## half-width, `length` and `width` the tail, all in world units (screen pixels x px): the point, two barbs, two shoulders
-## where the tail starts, two tail corners.
+## where the tail starts, two tail corners. BARB_TRIS fills them.
 static func barb_polygon(p: Vector2, dir: Vector2, h: float, length: float, width: float) -> PackedVector2Array:
 	var side := dir.orthogonal()
 	var hw := width * 0.5
@@ -263,8 +371,10 @@ static func barb_polygon(p: Vector2, dir: Vector2, h: float, length: float, widt
 
 ## Draw one bolt, point-defense, flak or shell round of Aurelian (`round_team` 0) or Vhorr (1) on `proj`. R is the head's half-width
 ## (head_radius()), the tail follows tail(). Aurelian: the tail line and a round bead at the head of radius max(R, tail width / 2
-## + 0.6) (2 drawing commands). Vhorr: one seven-point polygon, a barbed head on the tail (barb_polygon()), and, where the
-## head is 5 screen pixels across or more, a VOID triangle that hollows it (1 or 2 commands). `dim` is the round's colour strength
+## + 0.6) (2 drawing commands). Vhorr: one seven-point shape, a barbed head on the tail (barb_polygon()), and, where the
+## head is 5 screen pixels across or more, a VOID triangle that hollows it (1 or 2 commands). Both are handed over as
+## triangles already made (BARB_TRIS): the engine's own triangulation sums the map coordinates in 32-bit floats and can
+## lose a shape this small ("triangulation failed", the round not drawn). `dim` is the round's colour strength
 ## (flak's tail is 0.9 of it); `minion` (1 or 0) makes every fixed size 0.85. Drawing only.
 static func _draw_round(proj: Projectiles, k: int, p: Vector2, dir: Vector2, radius: float, col: Color, px: float, round_team: int, dim: float, minion: int) -> void:
 	var size := minion_size(minion)
@@ -272,36 +382,99 @@ static func _draw_round(proj: Projectiles, k: int, p: Vector2, dir: Vector2, rad
 	var t := tail(k, big_r, size)
 	if round_team == Rules.HALCYON:
 		var tail_col := Palette.with_alpha(col, 0.9 * dim) if k == Rules.W_FLAK else col
-		proj.draw_line(p, p - dir * t.x * px, tail_col, t.y * px)
-		proj.draw_circle(p, maxf(big_r, t.y * 0.5 + 0.6) * px, col)
-		return
-	var h := barb_half(big_r, t.y)
-	proj.draw_colored_polygon(barb_polygon(p, dir, h * px, t.x * px, t.y * px), col)
-	if 2.0 * h >= 5.0:
-		var side := dir.orthogonal()
-		var hp := h * px
-		proj.draw_colored_polygon(PackedVector2Array([
-			p + dir * 0.3 * hp,
-			p - dir * 0.55 * hp + side * 0.45 * hp,
-			p - dir * 0.55 * hp - side * 0.45 * hp,
-		]), Palette.VOID)
+		_line(p, p - dir * t.x * px, tail_col, t.y * px)
+		_disc(p, maxf(big_r, t.y * 0.5 + 0.6) * px, col)
+	else:
+		var h := barb_half(big_r, t.y)
+		_shape(barb_polygon(p, dir, h * px, t.x * px, t.y * px), BARB_TRIS, col)
+		if 2.0 * h >= 5.0:
+			var side := dir.orthogonal()
+			var hp := h * px
+			_shape(PackedVector2Array([
+				p + dir * 0.3 * hp,
+				p - dir * 0.55 * hp + side * 0.45 * hp,
+				p - dir * 0.55 * hp - side * 0.45 * hp,
+			]), ONE_TRI, Palette.VOID)
+	if not _gather:
+		_send(proj)
 
 
 ## T-126b: the team's shape at the far end `b` of a beam (a Lance or ion beam of Aurelian or Vhorr) from `a`, whose core is `w` wide
 ## (world units) in `col`: Aurelian a bead of radius 2.2 screen pixels (1 command, 3 with the glow and the core); Vhorr a barb, a
 ## triangle (the end + 2.6 px ahead; the end - 2.4 px back, 2.8 px to either side) and, for a core 3 pixels wide or more, a VOID
 ## centre line 0.4 of the core's width along the beam (2 commands, 4 with the glow and the core). Drawing only.
-static func _draw_beam_end(proj: Projectiles, a: Vector2, b: Vector2, round_team: int, w: float, col: Color, px: float) -> void:
+## A fading Lance bolt passes `fade` (0 to 1, multiplies the VOID line's alpha) and `jag` (its jagged points; with some, the VOID
+## centre line follows them instead of cutting straight across their gaps).
+static func _draw_beam_end(proj: Projectiles, a: Vector2, b: Vector2, round_team: int, w: float, col: Color, px: float, fade := 1.0, jag := PackedVector2Array()) -> void:
 	var span := b - a
 	var dir := span / span.length() if span.length() > 0.0 else Vector2.RIGHT
 	if round_team == Rules.HALCYON:
 		proj.draw_circle(b, 2.2 * px, col)
 		return
 	var side := dir.orthogonal()
-	proj.draw_colored_polygon(PackedVector2Array([
+	RenderingServer.canvas_item_add_triangle_array(proj.get_canvas_item(), ONE_TRI, PackedVector2Array([
 		b + dir * 2.6 * px,
 		b - dir * 2.4 * px + side * 2.8 * px,
 		b - dir * 2.4 * px - side * 2.8 * px,
-	]), col)
+	]), PackedColorArray([col]))
 	if w >= 3.0 * px:
-		proj.draw_line(a, b, Palette.VOID, 0.4 * w)
+		var vc := Color(Palette.VOID.r, Palette.VOID.g, Palette.VOID.b, Palette.VOID.a * fade)
+		if jag.size() >= 2:
+			proj.draw_polyline(jag, vc, 0.4 * w)
+		else:
+			proj.draw_line(a, b, vc, 0.4 * w)
+
+
+## How far (world units) a Lance bolt's jagged line strays from the straight line.
+const BOLT_JAG := 10.0
+
+
+## How many segments the jagged line from `a` to `b` has: one per 60 world units, 4 to 24.
+static func _jag_segments(a: Vector2, b: Vector2) -> int:
+	return clampi(int(a.distance_to(b) / 60.0), 4, 24)
+
+
+## The seed both jag functions start from: the bolt's two end points, never the shared random sequence (the simulation draws
+## from it; a draw here would change matches).
+static func _jag_seed(a: Vector2, b: Vector2) -> int:
+	return hash([Vector2i(a), Vector2i(b)])
+
+
+## A Lance bolt as a jagged polyline from `a` to `b`: _jag_segments() segments (N + 1 points), the two ends kept, every inner
+## point moved off the straight line at a right angle by -jag to +jag. The offsets come from a local generator seeded from the end
+## points, so the same bolt always has the same jag (no flicker) and the shared random sequence is never touched.
+static func jag_points(a: Vector2, b: Vector2, jag: float) -> PackedVector2Array:
+	var n := _jag_segments(a, b)
+	var span := b - a
+	var side := (span / span.length()).orthogonal() if span.length() > 0.0 else Vector2.DOWN
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _jag_seed(a, b)
+	var pts := PackedVector2Array()
+	pts.append(a)
+	for i in range(1, n):
+		pts.append(a + span * (float(i) / float(n)) + side * rng.randf_range(-jag, jag))
+	pts.append(b)
+	return pts
+
+
+## The fork of a Lance bolt: one branch from the middle point of jag_points(a, b, jag), a quarter of the bolt's length long, 3
+## segments jagged the same way with half of `jag`, leaning 25 degrees off the bolt's line to the side that its own generator
+## (seeded with the jag seed plus 1) picks first. Starts at the middle point; 4 points. A caller that already holds the bolt's
+## points hands them in as `made`, so they are not worked out twice.
+static func fork_points(a: Vector2, b: Vector2, jag: float, made := PackedVector2Array()) -> PackedVector2Array:
+	var bolt := made if not made.is_empty() else jag_points(a, b, jag)
+	var start := bolt[int(_jag_segments(a, b) * 0.5)]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _jag_seed(a, b) + 1
+	var sign_ := 25.0 if rng.randf() < 0.5 else -25.0
+	var span := b - a
+	var dir := span / span.length() if span.length() > 0.0 else Vector2.RIGHT
+	dir = dir.rotated(deg_to_rad(sign_))
+	var length := span.length() * 0.25
+	var side := dir.orthogonal()
+	var pts := PackedVector2Array()
+	pts.append(start)
+	for i in range(1, 3):
+		pts.append(start + dir * length * (float(i) / 3.0) + side * rng.randf_range(-jag * 0.5, jag * 0.5))
+	pts.append(start + dir * length)
+	return pts

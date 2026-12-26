@@ -73,15 +73,22 @@ func _run() -> void:
 		var want := Vector2(300.0, MapLayout.H * 300.0 / MapLayout.W) * s
 		_expect(mm.size.is_equal_approx(want) or (mm.size - want).length() < 1.0, "%d%%: the minimap is %.0f x %.0f (%s)" % [pct, want.x, want.y, str(mm.size)])
 		var layers_ok := true
-		for c in mm.get_children():
-			if c is MinimapStill and ((c as MinimapStill).size - mm.size).length() > 1.0:
-				layers_ok = false
-		_expect(layers_ok, "%d%%: the layers under the minimap are as big as it" % pct)
+		var layers := 0
+		# The layers sit in the minimap's kept picture: look through everything under it.
+		for c in mm.find_children("*", "Control", true, false):
+			if c is MinimapStill:
+				layers += 1
+				if ((c as MinimapStill).size - mm.size).length() > 1.0:
+					layers_ok = false
+		_expect(layers_ok and layers > 0, "%d%%: the layers under the minimap are as big as it" % pct)
 		_expect(Vector2(mm.size_scale(), mm.size_scale()).is_equal_approx(Vector2(s, s)), "%d%%: the size factor is %.1f" % [pct, s])
 		_expect(float(maxi(8, int(ceil(8.0 / s)))) * s >= 8.0 - 0.001, "%d%%: the words under the shared points are at least 8 pixels" % pct)
 		# Clicks: the four corners and the centre.
+		var under_chips := floorf((2.0 + Minimap.CHIP_H + Minimap.CHIP_GAP) * s) + 1.0
 		var spots := {
-			"top left": [Vector2.ZERO, Vector2(0.0, 0.0)],
+			# The pixel just below the rectangle round the layer buttons (they take the corner itself); the map point is the
+			# pixel's share of the minimap.
+			"top left": [Vector2(0.0, under_chips), Vector2(0.0, MapLayout.H * under_chips / mm.size.y)],
 			"top right": [Vector2(mm.size.x, 0.0), Vector2(MapLayout.W, 0.0)],
 			"bottom left": [Vector2(0.0, mm.size.y), Vector2(0.0, MapLayout.H)],
 			"bottom right": [mm.size, Vector2(MapLayout.W, MapLayout.H)],

@@ -35,6 +35,12 @@ extends RefCounted
 ## after drawing it; MapBuilderNodes applies it). Any other kind, an entry that is not
 ## four numbers and more than ORE_MOVES_MAX entries are refused, naming the node.
 ##
+## A node that has a "gate" may carry the optional key "via": [[x, y], ...] (whole numbers,
+## one to VIA_MAX points inside the map): the points its road passes through, in order,
+## between the gate's inside point and the node's centre (MapBuilderPlan makes the road).
+## A node with no gate, an empty list, more than VIA_MAX points, a point that is not two
+## whole numbers inside the map and a via that is not a list are refused, naming the node.
+##
 ## Four optional keys serve the gate walls of a half_turn map: each entrance may
 ## carry "size" ("small" or "large") and "width" (the gate's gap, in whole units),
 ## and the top level may carry "level3_roads" (the ids of the nodes whose roads
@@ -89,6 +95,8 @@ const SCALE_MAX_MILLI := 5000
 ## The most entries a node's optional "ore_moves" may list (a sanity cap; the
 ## map maker checks the count against the node's ore rocks).
 const ORE_MOVES_MAX := 12
+## The most points a node's optional "via" may list (a sanity cap).
+const VIA_MAX := 3
 ## The most entries the optional "pebbles" list may hold.
 const PEBBLES_MAX := 2000
 ## The smallest radius a pebble may have (world units).
@@ -137,7 +145,8 @@ var stations: Array = []
 ## "pos", "kind", "lane", "value", "slots", "ore" (only if the file has it),
 ## "gate" (the index of the entrance, only if the file has it), "slot_dir" (a
 ## Vector2, only if the file has it), "quad" (only if the file has it) and
-## "ore_moves" (only if the file has it: [[Vector2 old, Vector2 new]]).
+## "ore_moves" (only if the file has it: [[Vector2 old, Vector2 new]]) and
+## "via" (only if the file has it: [Vector2], the points its road passes through).
 var nodes: Array = []
 ## Aurelian's monster camps, as [{"id", "type", "pos", "quad"}].
 var camps: Array = []
@@ -489,6 +498,8 @@ func _read_nodes(d: Dictionary) -> void:
 			if _why == "" and at < 0:
 				_fail("%s gate %s is not an entrance" % [where, gate])
 			node["gate"] = at
+		if n.has("via"):
+			node["via"] = _read_via(n["via"], n.has("gate"), "%s (%s)" % [where, nid])
 		if n.has("slot_dir"):
 			node["slot_dir"] = _to_dir(n["slot_dir"], where + ".slot_dir")
 		if n.has("quad"):
@@ -526,6 +537,29 @@ func _read_ore_moves(v: Variant, kind: String, where: String) -> Array:
 		if _why != "":
 			return []
 		out.append([old_p, new_p])
+	return out
+
+
+## The optional "via" of the node record `where`: a list of [x, y] points (whole numbers
+## inside the map), returned as [Vector2] in the order given. `has_gate` is whether the node
+## has a "gate". Refused (`_fail`, naming the node) on a node with no gate, on an empty list,
+## on more than VIA_MAX points and on a point that is not [x, y] inside the map.
+func _read_via(v: Variant, has_gate: bool, where: String) -> Array:
+	if _why != "":
+		return []
+	if not has_gate:
+		_fail("%s has via but no gate" % where)
+		return []
+	var list := _as_arr(v, where + ".via")
+	if _why == "" and (list.is_empty() or list.size() > VIA_MAX):
+		_fail("%s.via must list 1 to %d points" % [where, VIA_MAX])
+	var out: Array = []
+	for k in list.size():
+		if _why != "":
+			return []
+		out.append(_to_point(list[k], "%s.via[%d]" % [where, k]))
+	if _why != "":
+		return []
 	return out
 
 

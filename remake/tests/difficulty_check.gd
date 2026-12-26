@@ -55,13 +55,13 @@ extends Node
 ## credits of the match it builds, so it is only for this check.
 
 ## The enemy income multiplier of each level, as the check expects it.
-const EXPECTED := {"easy": 0.75, "medium": 1.0, "hard": 1.25, "very_hard": 1.5, "extreme": 2.0}
+const EXPECTED := {"easy": 1.0, "medium": 1.0, "hard": 1.0, "very_hard": 1.5, "extreme": 2.0}
 ## The top bar's tag of each level, written out here again (not copied from Difficulty).
 const TAGS := {"easy": "Easy", "medium": "Medium", "hard": "Hard", "very_hard": "Very hard", "extreme": "Extreme"}
 ## What the scoreboard's enemy heading ends with, after "  ·  ".
-const HEADS := {"easy": "Easy: earns 75%", "medium": "Medium: normal income", "hard": "Hard: earns 125%", "very_hard": "Very hard: earns 150%", "extreme": "Extreme: earns 200%"}
+const HEADS := {"easy": "Easy: normal income", "medium": "Medium: normal income", "hard": "Hard: normal income", "very_hard": "Very hard: earns 150%", "extreme": "Extreme: earns 200%"}
 ## The end screen's difficulty line.
-const LINES := {"easy": "Difficulty: Easy. The enemy earned 75% of its normal income.", "medium": "Difficulty: Medium. The enemy earned its normal income.", "hard": "Difficulty: Hard. The enemy earned 125% of its normal income.", "very_hard": "Difficulty: Very hard. The enemy earned 150% of its normal income.", "extreme": "Difficulty: Extreme. The enemy earned 200% of its normal income."}
+const LINES := {"easy": "Difficulty: Easy. The enemy earned its normal income.", "medium": "Difficulty: Medium. The enemy earned its normal income.", "hard": "Difficulty: Hard. The enemy earned its normal income.", "very_hard": "Difficulty: Very hard. The enemy earned 150% of its normal income.", "extreme": "Difficulty: Extreme. The enemy earned 200% of its normal income."}
 ## The credits paid through each gate.
 const AMOUNT := 100.0
 ## The ore of the test delivery (1 ore is worth 1 credit).
@@ -75,6 +75,8 @@ var world: World
 var fails := 0
 ## The amounts of the credits_earned messages the check itself caused.
 var _heard: Array = []
+## How many levels _check_income_gate() ran its asserts for (5 of 5 when it reached every level).
+var _reached := 0
 
 
 ## main.gd calls this once, right after the World is built. Run every check and
@@ -92,11 +94,13 @@ func setup(w: World) -> void:
 		_check_team(t, mult)
 	_check_not_income()
 	_check_tag_texts()
+	_check_income_gate()
 	if Game.opt("force-hud", false):
 		_check_screens()
 	var marker := str(Game.opt("settings-check", ""))
 	if marker != "":
 		_check_settings(marker)
+	print("difficulty_check REACHED income_gate: %d of 5" % _reached)
 	print("difficulty_check: %d failures" % fails)
 	var shots := str(Game.opt("shots", ""))
 	if shots != "" and DisplayServer.get_name() != "headless":
@@ -192,19 +196,24 @@ func _check_tag_texts() -> void:
 	for level: String in EXPECTED:
 		var mult: float = EXPECTED[level]
 		var tag := "tag text, " + level
-		_check(tag + ": short_tag(level) and short_tag_for(multiplier) read '%s'" % TAGS[level], Difficulty.short_tag(level) == TAGS[level] and Difficulty.short_tag_for(mult) == TAGS[level], "'%s' / '%s'" % [Difficulty.short_tag(level), Difficulty.short_tag_for(mult)])
-		_check(tag + ": the scoreboard heading ends '%s'" % HEADS[level], Difficulty.heading_tag(mult) == HEADS[level], Difficulty.heading_tag(mult))
-		_check(tag + ": the end screen line reads '%s'" % LINES[level], Difficulty.result_line(mult) == LINES[level], Difficulty.result_line(mult))
-		_check(tag + ": the multiplier finds its level and the hover sentence is blurb()", Difficulty.level_of(mult) == level and Difficulty.blurb_for(mult) == Difficulty.blurb(level), "level_of %s" % Difficulty.level_of(mult))
+		_check(tag + ": short_tag(level) and short_tag_for(multiplier, level) read '%s'" % TAGS[level], Difficulty.short_tag(level) == TAGS[level] and Difficulty.short_tag_for(mult, level) == TAGS[level], "'%s' / '%s'" % [Difficulty.short_tag(level), Difficulty.short_tag_for(mult, level)])
+		_check(tag + ": the scoreboard heading ends '%s'" % HEADS[level], Difficulty.heading_tag(mult, level) == HEADS[level], Difficulty.heading_tag(mult, level))
+		_check(tag + ": the end screen line reads '%s'" % LINES[level], Difficulty.result_line(mult, level) == LINES[level], Difficulty.result_line(mult, level))
+		_check(tag + ": the multiplier finds its level and the hover sentence is blurb()", (Difficulty.level_of(mult) == level or level in ["easy", "hard"]) and Difficulty.blurb_for(mult, level) == Difficulty.blurb(level), "level_of %s" % Difficulty.level_of(mult))
 	_check("tag text: a multiplier that is none of the five reads Custom", Difficulty.level_of(1.4) == "" and Difficulty.short_tag_for(1.4) == "Custom" and Difficulty.heading_tag(1.4) == "Custom: earns 140%" and Difficulty.result_line(1.4) == "Difficulty: Custom. The enemy earned 140% of its normal income." and Difficulty.blurb_for(1.4).begins_with("Custom: the enemy earns 140%"), Difficulty.short_tag_for(1.4))
 	var help := Difficulty.help_text()
 	var listed := true
-	for part in ["Easy 75%", "Medium 100%", "Hard 125%", "Very hard 150%", "Extreme 200%", "break away when a small ship sits on their tail"]:
+	for part in ["Easy 100%", "Medium 100%", "Hard 100%", "Very hard 150%", "Extreme 200%", "break away when a small ship sits on their tail"]:
 		listed = listed and help.contains(part)
 	_check("tag text: help_text() lists the five levels and says the computer pilots break away", listed, help)
+	# Only the break-away sentence is read: the first sentence names Very hard and Extreme for the income and would satisfy the test by accident.
+	var marker := "single player only. "
+	var cut := Difficulty.SCOPE_NOTE.find(marker)
+	_check("tag text: SCOPE_NOTE has a break-away sentence after '%s'" % marker.strip_edges(), cut >= 0, Difficulty.SCOPE_NOTE)
+	var away := Difficulty.SCOPE_NOTE.substr(cut + marker.length()) if cut >= 0 else ""
 	var drift := PackedStringArray()
 	for id: String in Difficulty.ORDER:
-		if Difficulty.SCOPE_NOTE.contains(String(Difficulty.LABELS[id])) != bool(Difficulty.BREAK_TURN[id]):
+		if away.contains(String(Difficulty.LABELS[id])) != bool(Difficulty.BREAK_TURN[id]):
 			drift.append(id)
 	_check("tag text: SCOPE_NOTE names exactly the levels of BREAK_TURN", drift.is_empty(), "levels that differ: %s" % ", ".join(drift))
 	var panel := (load("res://scenes/ui/help_panel.tscn") as PackedScene).instantiate() as HelpPanel
@@ -213,8 +222,42 @@ func _check_tag_texts() -> void:
 	for row in panel._body.get_children():
 		if row.get_child_count() == 2 and (row.get_child(0) as Label).text == "Difficulty":
 			entry = (row.get_child(1) as Label).text
-	_check("How to play: the match page has the Difficulty entry, made from Difficulty's data", entry == help, entry)
+	var shown := ""
+	for e: Array in HelpPanel.page_entries("The match"):
+		if str(e[0]) == "Difficulty":
+			shown = str(e[1])
+	var raise := "Very hard adds %d%%" % roundi((Difficulty.VERY_HARD_INCOME - 1.0) * 100.0)
+	_check("How to play: the match page has the Difficulty entry, its number from Difficulty's data", entry == shown and shown.contains(raise), entry)
 	panel.free()
+
+
+## The income gate (needs no scene): the enemy earns more only on Very hard (x1.50) and Extreme
+## (x2.00); on Easy, Medium and Hard it earns its normal income (x1.00); the human's team and a
+## match with no human seat stay at x1.00 on every level; the break turn is its own table. Every
+## level is run with Game.difficulty set to it (restored at the end), and `_reached` counts the
+## levels whose asserts ran.
+func _check_income_gate() -> void:
+	var saved := Game.difficulty
+	var breaks := {"easy": false, "medium": false, "hard": true, "very_hard": true, "extreme": true}
+	for level: String in Difficulty.ORDER:
+		Game.difficulty = level
+		match level:
+			"very_hard":
+				_near("very_hard: the enemy keeps x1.50", Difficulty.team_income_mult(0, 1), 1.5)
+			"extreme":
+				_near("extreme: the enemy keeps x2.00", Difficulty.team_income_mult(0, 1), 2.0)
+				_near("extreme: the human's team is still x1.00", Difficulty.team_income_mult(0, 0), 1.0)
+				_near("extreme: no human seat, team 0 is x1.00", Difficulty.team_income_mult(-1, 0), 1.0)
+				_near("extreme: no human seat, team 1 is x1.00", Difficulty.team_income_mult(-1, 1), 1.0)
+			_:
+				_near("%s: the enemy earns its normal income (x1.00)" % level, Difficulty.team_income_mult(0, 1), 1.0)
+		_check("%s: the break turn is unchanged (%s)" % [level, str(breaks[level])], Difficulty.break_turn(level) == breaks[level])
+		# The Admiral's click text (TopStrip._diff_pressed) is blurb_for(mult, level): it names the stored level, not the number's first match.
+		var clicked := Difficulty.blurb_for(Difficulty.income_mult(level), level)
+		_check("%s: the Admiral's click text begins '%s:'" % [level, TAGS[level]], clicked.begins_with(String(TAGS[level]) + ":"), clicked)
+		_reached += 1
+	Game.difficulty = saved
+	_near("a word that is not a level gives x1.00", Difficulty.income_mult("banana"), 1.0)
 
 
 ## The difficulty tag on the screens (needs --force-hud), for the level this run built
@@ -383,7 +426,7 @@ func _check_settings(marker: String) -> void:
 	(screen._difficulty_buttons["hard"] as Button).pressed.emit()
 	_check("settings: pressing Hard sets Game.difficulty", Game.difficulty == "hard", Game.difficulty)
 	_check("settings: Hard is the pressed button", _pressed_level(screen) == "hard", "pressed: " + _pressed_level(screen))
-	_check("settings: the text names Hard, 125%, single player only and the break away", screen._difficulty_blurb.text.begins_with("Hard:") and screen._difficulty_blurb.text.contains("125%") and screen._difficulty_blurb.text.contains("single player only") and screen._difficulty_blurb.text.contains("break away"), screen._difficulty_blurb.text)
+	_check("settings: the text names Hard, normal income, single player only and the break away", screen._difficulty_blurb.text.begins_with("Hard:") and screen._difficulty_blurb.text.contains("normal income") and not screen._difficulty_blurb.text.contains("125%") and screen._difficulty_blurb.text.contains("single player only") and screen._difficulty_blurb.text.contains("break away"), screen._difficulty_blurb.text)
 	var cfg := ConfigFile.new()
 	_check("settings: the file was written", cfg.load(Game.SETTINGS_FILE) == OK and str(cfg.get_value("game", "difficulty", "")) == "hard")
 	screen.free()

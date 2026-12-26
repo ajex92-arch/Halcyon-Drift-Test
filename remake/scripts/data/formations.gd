@@ -64,6 +64,7 @@ const HULL_SHORT := {
 	"scout": "Scout", "fighter": "Fighter", "lance": "Lance", "bomber": "Bomber",
 	"logistics": "Logistics", "support": "Support", "flak": "Flak", "ion": "Ion",
 	"destroyer": "Destroyer", "battlecruiser": "Battlecruiser",
+	"bomber_light": "Light Bomber", "bomber_heavy": "Heavy Bomber",
 }
 
 

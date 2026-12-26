@@ -4,8 +4,14 @@ extends Control
 ## of the HUD: shields, hull, energy, energy routing, the ship's special
 ## ability, boost and speed. DESIGN.md A15.
 ##
-## HOW IT WORKS: it draws itself with lines, arcs and text every frame
-## while it is visible (its only child is the WingStrip, added by the HUD).
+## HOW IT WORKS: it draws itself with lines, arcs and text (its only child is
+## the WingStrip, added by the HUD). A drawing is not made every frame: the
+## numbers that run (shields, hull, energy, speed, timers) are renewed when the
+## HUD calls set_ship(), 10 times a second. _process() asks for one more, in the
+## very picture, when something of _watch() differs (a key, a click, a death,
+## the danger edge, the damage model's readings), when a first hit lands after
+## HIT_GAP_S of quiet, and in every frame of the two short fades (a broken
+## zone's red flash, the pulse of a section turned black).
 ##   Left: the "shield diamond", four arcs around a small ship icon (nose
 ##   up), one arc per shield zone: front (top), rear (bottom), left, right.
 ##   An arc's thickness is the share of the shield that the current focus
@@ -31,7 +37,8 @@ extends Control
 ## guns; the wheel still passes through to the camera's zoom. The right button
 ## over the readout no longer uses the ability (as over the wing strip).
 ## RT7: while the Admiral's ship is under fire (a hull hit under 3 seconds ago, FIRE_EDGE_S) the readout wears a steady 2 pixel
-## edge in the danger colour, the mark of the "Under Fire!" alert (set from state in _process(); no blink, nothing times it).
+## edge in the danger colour, the mark of the "Under Fire!" alert (set from state in _process(); no blink, nothing times it). The same
+## edge shows while a torpedo is coming at the ship and the Admiral is away from its controls (the ring is hidden then).
 ##
 ## WHO USES IT: Hud makes it from scenes/ui/ship_status.tscn, gives it
 ## `hud` and calls
@@ -43,6 +50,9 @@ extends Control
 ## and the edge's width (pixels).
 const FIRE_EDGE_S := 3.0
 const FIRE_EDGE_W := 2.0  # the edge's width (pixels)
+## A hit draws the readout at once when the ship was not hit for longer than this (seconds of match time) before it;
+## under steady fire the readout keeps its 10 drawings a second (DRAFT).
+const HIT_GAP_S := 0.5
 ## Width of the readout (pixels).
 const W := 430.0
 ## Height of the readout (pixels).
@@ -55,6 +65,8 @@ const DIAMOND_C := Vector2(66, 54)
 const DIAMOND_SCALE := 0.8
 ## Radius of the shield arcs (pixels).
 const DIAMOND_R := 46.0 * DIAMOND_SCALE
+## How strong a shield arc's full track is (alpha), and the fill of the shield bar while the shields are dark.
+const FAINT := 0.16
 ## The most of the whole shield one zone can hold in any focus (Rules.FOCUS_WEIGHTS and the hulls' own rows): half.
 ## The widest arc is drawn for this share (arc_thick()).
 const MAX_ZONE_SHARE := 0.5
@@ -108,6 +120,10 @@ const ARMOUR_PULSE := 0.4
 const PIP_SPAN := 14.0 * DIAMOND_SCALE
 ## The radius (pixels) of a part pip.
 const PIP_R := 1.8
+## The arc round a part that is offline (it grows as the part climbs back): its radius and width (pixels). It ends within
+## PIP_MIN_GAP of a neighbour's dot.
+const CLIMB_R := PIP_R + 0.4
+const CLIMB_W := 1.0
 ## The colour of the hard part of the energy bar (blocked shield damage the battery holds):
 ## teal, which is neither the bar's amber nor a team colour.
 const HARD_COLOUR := Palette.VEIL
@@ -126,12 +142,31 @@ const STATE_W := 100.0
 const STATE_BACK := 104.0
 ## Where the ability line starts, from the readout's top edge (pixels): under the routing buttons' thin cooldown bar.
 const ABILITY_Y := 84.0
+## The Lance's recharge bar in the ability band starts at this x (after the gun's name), 10 tall (y 86 to 96).
+const RECHARGE_BAR_X0 := 230.0
+## ... and ends at this x.
+const RECHARGE_BAR_X1 := 420.0
 ## The ability line's text size (pixels).
 const ABILITY_SIZE := 12
 ## Where the speed line starts, from the readout's top edge (pixels).
 const SPEED_Y := 100.0
 ## The speed line's text size (pixels).
 const SPEED_SIZE := 11
+## THE SHIP FUNCTION METER (only with damage_model "on": ShipMeter.shown()). The hull bar's width beside it, the function bar's left
+## edge and width, the strip at the bottom for the three readings, and how long a reading that fell stays boxed (match seconds).
+const METER_HULL_W := 136.0
+const METER_X := 282.0
+const METER_W := 138.0
+const METER_STRIP := Rect2(134.0, H - 17.0, 204.0, 14.0)
+const METER_SIZE := 10
+const METER_FELL_SECS := 3.0
+## The readings in the order they are followed.
+const METER_KEYS := ["function", "mobility", "firepower", "survival"]
+## The part pips while the damage model is on: their span over the hull's length, the least distance between two of them along x or
+## along y, and how far from the diamond's middle a pip's centre may sit (so that its mark ends inside the armour ring).
+const WIDE_PIP_SPAN := 26.0
+const PIP_MIN_GAP := 4.5
+const PIP_FIT_R := ARMOUR_R - ARMOUR_W * 0.5 - PIP_R - 0.5
 ## The ship we show, or null (then only the empty background is drawn).
 var ship: Ship = null
 ## The font for all our text (Godot's built-in default font).
@@ -140,8 +175,16 @@ var font: Font
 var hud: Hud = null
 ## The part a left press started on ("" when none): the release acts only on the same part.
 var _press_part := ""
-## RT7: is the danger edge on now (set from the ship's state in _process(): a hull hit under FIRE_EDGE_S seconds ago)?
+## RT7: is the danger edge on now (set in _process(): a hull hit under FIRE_EDGE_S seconds ago, or a torpedo coming while away)?
 var _fire := false
+## What _watch() gave at the last frame, the ship's last_damage_time seen then, and whether a short fade ran then.
+var _watched: Array = []
+var _hit_at := -999.0
+var _was_fading := false
+## The last percent of each reading of the ship shown, when each last fell (match time), and that ship's uid.
+var _meter_seen := {}
+var _meter_fell := {}
+var _meter_uid := -1
 
 
 ## Called once when the node joins the scene: fix our size, take the mouse (a press on the
@@ -167,6 +210,12 @@ func set_ship(s: Ship) -> void:
 ## ZONE_HALF_DEG of a zone's direction is that zone; anything else (the diagonal gaps, the ring between) is
 ## nothing. The zones end above the "Focus" line, so a click on those words picks nothing.
 func part_at(p: Vector2) -> String:
+	# The cells of the top row (the damage model on): hover only, a click does nothing there.
+	var life := life_now()
+	if not life.is_empty():
+		var cell := LifePanel.part_at(life, p)
+		if cell != "":
+			return cell
 	var w := W - ROUTE_X - 10.0
 	var bw := (w - 9.0) / 4.0
 	for i in 4:
@@ -223,6 +272,8 @@ func _gui_input(event: InputEvent) -> void:
 ## The words of the tooltip over a part (Godot asks with the pointer's place in our pixels).
 func _get_tooltip(at_position: Vector2) -> String:
 	var part := part_at(at_position)
+	if part.begins_with("life_"):
+		return LifePanel.hover(part, ship)
 	if part.begins_with("energy_"):
 		var i := int(part.substr(7))
 		return "Route energy: %s (%s)" % [String(ROUTE_SHORT[ROUTE_ORDER[i]]).substr(2).to_lower(), KeyMapText.key_of(String(ROUTE_ACTIONS[i]))]
@@ -237,11 +288,81 @@ func _get_tooltip(at_position: Vector2) -> String:
 
 
 ## Every frame, set the danger edge from the ship's state and, while visible, ask Godot to redraw us (queue_redraw makes
-## Godot call _draw() again).
+## Godot call _draw() again) only when something must show in this very picture: see the top of the file. set_ship() asks
+## for the rest.
 func _process(_dt: float) -> void:
-	_fire = under_fire()
-	if visible:
+	_fire = under_fire() or torpedo_coming()
+	if not visible:
+		return
+	var seen := _watch()
+	var struck := _struck()
+	var fading := _fading_now()
+	# One drawing more after a fade has ended, so its last trace is wiped at once.
+	if seen != _watched or struck or fading or _was_fading:
 		queue_redraw()
+	_watched = seen
+	_was_fading = fading
+
+
+## What a key, a click or a blow changes at once, as a list _process() compares with the frame before. The numbers that
+## run are left out. caps_stamp moves only while the zones' caps do (a focus change, every tick of a capital ship's 3 s
+## swing, so the arcs stay smooth), and the special is watched as its states (charging, active, cooling down, ready: the
+## battery holds enough for it), not its seconds. The main gun of the recharge row is watched as knocked out or not. With
+## damage_model on, the readings of the life row, the meter, the part marks and the open breaches are in it too. The energy
+## pools' readout must add its priorities and the picked system here.
+func _watch() -> Array:
+	var s := ship
+	if s == null or not is_instance_valid(s):
+		return [0, _fire]
+	var gun := ShipVisual.bolt_mount(s)
+	var out: Array = [s.get_instance_id(), s.alive, _fire, s.shields.focus, s.shields.dark, s.shields.caps_stamp, s.energy.mode,
+		s.venting, s.overload_left > 0.0, s.boosting, s.drifting, s.assist, s.charge_t > 0.0, s.special_t > 0.0, s.special_cd > 0.0,
+		s.special_ready(), gun != null and s.gun_is_out(gun)]
+	var life := life_now()
+	if not life.is_empty():
+		out.append_array(life.values())
+		if s.air_crew != null:
+			out.append(s.air_crew.open.duplicate())
+	# The meter's history is taken here, at every picture, not by the drawing: a reading that fell and was mended between
+	# two drawings must still get its METER_FELL_SECS of warning. It is the tick's one shared reading, and {} with the
+	# damage model off.
+	var meter := meter_step()
+	if not meter.is_empty():
+		out.append_array(meter.values())
+		for i in s.parts.count():
+			out.append(s.parts.state(i))
+	# The countdown of leaving a big ship starts or is called off.
+	out.append(s.abandon_at)
+	return out
+
+
+## Has the ship just been hit for the first time in over HIT_GAP_S? Under steady fire the answer stays no.
+func _struck() -> bool:
+	if ship == null or not is_instance_valid(ship):
+		return false
+	var at := ship.last_damage_time
+	var first := at != _hit_at and at - _hit_at > HIT_GAP_S
+	_hit_at = at
+	return first
+
+
+## Is one of the two short fades running: a broken zone's red flash, or the pulse of an armour section that turned black
+## under ARMOUR_PULSE seconds ago? Drawn 10 times a second they would step.
+func _fading_now() -> bool:
+	if ship == null or not is_instance_valid(ship) or not ship.alive:
+		return false
+	var sh := ship.shields
+	for z in 4:
+		if flash_strength(sh.flash[z], sh.dark) > 0.0:
+			return true
+	var a := ship.armour
+	if a != null and ship.world != null:
+		var now: float = ship.world.time
+		for i in a.count:
+			var since := now - a.breach_time[i]
+			if since >= 0.0 and since < ARMOUR_PULSE:
+				return true
+	return false
 
 
 ## RT7: did the ship take a hull hit under FIRE_EDGE_S seconds of match time ago (the readout's danger edge is on)? A shield hit
@@ -255,12 +376,17 @@ func under_fire() -> bool:
 	return ship.world.time - ship.last_hull_damage_time < FIRE_EDGE_S
 
 
+## Is a torpedo coming at the Admiral's ship while they are away from its controls (the hidden ring still works it out)?
+func torpedo_coming() -> bool:
+	return hud != null and hud.ship_ring != null and hud.ship_ring.away_warning
+
+
 ## RT7: is the danger edge on (the check reads it)?
 func fire_edge_on() -> bool:
 	return _fire
 
 
-## Draw the readout: the background box, the danger edge while the ship is under fire, then (with a live ship) the
+## Draw the readout: the background box, the danger edge while the ship is under fire or warned of a torpedo, then (with a live ship) the
 ## shield diamond and the bars.
 func _draw() -> void:
 	draw_style_box(UiKit.box(Palette.with_alpha(Palette.PANEL, 0.9), Palette.LINE, 0), Rect2(Vector2.ZERO, size))
@@ -272,6 +398,19 @@ func _draw() -> void:
 	_draw_diamond()
 	_draw_bars()
 	RoleHud.draw(self, ship)
+	# The leak marks on the ship picture, last, so nothing covers them.
+	if not life_now().is_empty():
+		var leaks := LifePanel.leak_lines(ship, DIAMOND_C)
+		if not leaks.is_empty():
+			draw_multiline(leaks, Palette.ICE, 1.0, true)
+
+
+## What the top row and the ship picture show of the ship's life (LifePanel.read()), {} with the damage model off, with no ship
+## and for a ship whose inside the viewer may not know.
+func life_now() -> Dictionary:
+	if ship == null or not is_instance_valid(ship) or not ship.by_function or not PartRings.known_to(viewer_team(), ship):
+		return LifePanel.NONE
+	return LifePanel.read(ship)
 
 
 ## Draw the left half: four shield arcs, the ship icon and the focus line.
@@ -288,15 +427,16 @@ func _draw_diamond() -> void:
 		var half := deg_to_rad(38.0)
 		var r := DIAMOND_R
 		# Step 2: a faint full arc, then the filled part, grown from the
-		# middle outward by how full the zone is (0..1).
-		draw_arc(c, r, mid - half, mid + half, 18, Palette.with_alpha(Palette.SHIELD, 0.16), thick, true)
-		var frac := clampf(sh.values[z] / sh.cap(z), 0.0, 1.0) if sh.cap(z) > 0.0 else 0.0
+		# middle outward by how full the zone is (0..1); none while the shields are dark.
+		draw_arc(c, r, mid - half, mid + half, 18, Palette.with_alpha(Palette.SHIELD, FAINT), thick, true)
+		var frac := zone_fill(sh.values[z], sh.cap(z), sh.dark)
 		if frac > 0.0:
 			var col := Palette.SHIELD.lerp(Palette.ICE, 0.15)
 			draw_arc(c, r, mid - half * frac, mid + half * frac, 18, col, thick, true)
 		# Step 3: a red flash on a zone that just broke (flash fades to 0).
-		if sh.flash[z] > 0.0:
-			draw_arc(c, r, mid - half, mid + half, 18, Palette.with_alpha(Palette.CINDER, sh.flash[z] * 2.0), thick + 2.0, true)
+		var flash := flash_strength(sh.flash[z], sh.dark)
+		if flash > 0.0:
+			draw_arc(c, r, mid - half, mid + half, 18, Palette.with_alpha(Palette.CINDER, flash * 2.0), thick + 2.0, true)
 		# Step 4: an outline in the highlight colour on the focused zone. Focus
 		# numbers are zone + 1 (Rules.FOCUS_FRONT = 1 ... FOCUS_RIGHT = 4; 0 =
 		# balanced).
@@ -357,21 +497,181 @@ func _armour_colour(frac: float) -> Color:
 	return red.darkened(0.55 * (1.0 - frac / ARMOUR_LOW))
 
 
-## Draw one small pip on the ship icon for each part of a big ship that has parts (PartRings, the own ship: always
-## visible): placed by the part's offset over the hull's length, green when working, dark red when hurt, black when
-## offline; an offline part has a light arc round its pip that grows to a full circle as it climbs back to its
-## 15 percent line. No number and no text.
+## Draw one small pip on the ship icon for each part of the ship shown, of any hull that has parts (pip_list()): where
+## the pips sit is pip_points(), their shapes pip_shape() and how far each paints pip_extent(). They are green when
+## working, dark red when hurt, black when offline; an offline part has a light arc round its pip that grows to a full
+## circle as it climbs back to its 15 percent line. No number and no text.
 func _draw_part_pips(c: Vector2) -> void:
-	var list := PartRings.rings(ship, ship.team)
+	var list := pip_list()
 	if list.is_empty():
 		return
-	var k := PIP_SPAN / maxf(1.0, float(ship.def.get("length", 26.0)))
+	var model_on := ShipMeter.on_for(ship)
+	var at := pip_points(list, float(ship.def.get("length", 26.0)), model_on)
+	for i in list.size():
+		var r: Dictionary = list[i]
+		var p := c + at[i]
+		var shape := pip_shape(int(r["state"]), model_on)
+		if shape == "ring":
+			draw_arc(p, PIP_R - 0.6, 0.0, TAU, 12, r["colour"], 1.2, true)
+		else:
+			draw_circle(p, PIP_R, r["colour"])
+		if shape == "cross":
+			draw_line(p + Vector2(-PIP_R, -PIP_R), p + Vector2(PIP_R, PIP_R), Palette.ICE, 1.0, true)
+			draw_line(p + Vector2(-PIP_R, PIP_R), p + Vector2(PIP_R, -PIP_R), Palette.ICE, 1.0, true)
+		if int(r["state"]) == ShipSystems.OFF:
+			draw_arc(p, CLIMB_R, -PI * 0.5, -PI * 0.5 + TAU * float(r["climb"]), 10, Palette.with_alpha(Palette.ICE, 0.8), CLIMB_W, true)
+
+
+## The team the readout reads for: the human's; the shown ship's own where there is no HUD (a check's bare readout).
+func viewer_team() -> int:
+	if hud != null and hud.world != null:
+		return hud.world.human_team
+	return ship.team if ship != null and is_instance_valid(ship) else -1
+
+
+## The readings to draw now:{} with no ship or with damage_model off, else "function", "mobility", "firepower", "survival" in whole
+## percent and "fell", the names of those that went down in the last METER_FELL_SECS of match time. Also remembers what it saw. It
+## is asked at every picture while the readout is visible (_watch()) and by its drawing, so a fall while the readout is hidden is
+## dated from the moment the readout shows it.
+func meter_step() -> Dictionary:
+	var m := {}
+	if ship != null and is_instance_valid(ship) and PartRings.known_to(viewer_team(), ship):
+		# What ShipMeter.shown() gives, but the tick's one reading, shared with the top row and the ring.
+		m = LifePanel.meter(ship) if ShipMeter.on_for(ship) else {}
+	if m.is_empty():
+		_meter_uid = -1
+		return {}
+	if ship.uid != _meter_uid:
+		_meter_uid = ship.uid
+		_meter_seen.clear()
+		_meter_fell.clear()
+	var now: float = ship.world.time
+	var out := {}
+	var fell := PackedStringArray()
+	for k: String in METER_KEYS:
+		var p := ShipMeter.pct(float(m[k]))
+		if _meter_seen.has(k) and p < int(_meter_seen[k]):
+			_meter_fell[k] = now
+		_meter_seen[k] = p
+		out[k] = p
+		if _meter_fell.has(k) and now - float(_meter_fell[k]) < METER_FELL_SECS:
+			fell.append(k)
+	out["fell"] = fell
+	return out
+
+
+## The words on the shield bar: the number now and at most, or that the shields are offline while they are dark.
+static func shields_words(sh: ShieldZones) -> String:
+	return "Shields offline" if sh.dark else "Shields %d / %d" % [int(sh.total()), int(sh.max_total)]
+
+
+## The three words before the readings: the full words when "100" beside each of them still fits METER_STRIP, else the short ones.
+static func meter_words(f: Font) -> PackedStringArray:
+	var full := PackedStringArray(["Mobility", "Firepower", "Survival"])
+	var wide := 0.0
+	for w: String in full:
+		wide += f.get_string_size("%s 100" % w, HORIZONTAL_ALIGNMENT_LEFT, -1, METER_SIZE).x
+	return full if wide + 12.0 <= METER_STRIP.size.x else PackedStringArray(["Move", "Fire", "Surv"])
+
+
+## Where the three texts go in METER_STRIP: the first at its left end, the last at its right end, the middle one halfway between
+## them, 2 px inside each end so a box round a text stays in the strip.
+static func meter_rects(texts: PackedStringArray, f: Font) -> Array[Rect2]:
+	var wide: Array[float] = []
+	for t: String in texts:
+		wide.append(f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, METER_SIZE).x)
+	var y := METER_STRIP.position.y
+	var left := METER_STRIP.position.x + 2.0
+	var right := METER_STRIP.end.x - 2.0
+	var mid := (left + wide[0] + right - wide[2]) * 0.5
+	var out: Array[Rect2] = [
+		Rect2(left, y, wide[0], METER_STRIP.size.y),
+		Rect2(mid - wide[1] * 0.5, y, wide[1], METER_STRIP.size.y),
+		Rect2(right - wide[2], y, wide[2], METER_STRIP.size.y)]
+	return out
+
+
+## Is the bottom strip free for the readings? It is not in a match where RoleHud writes there.
+static func meter_strip_free(features: Dictionary) -> bool:
+	return not features.has(EscortPdFeature.KEY) and not features.has(RoutingPayoffFeature.KEY)
+
+
+## Draw the meter: the function bar beside the hull bar (the row at `y`) and the three readings at the bottom. A reading that fell
+## in the last METER_FELL_SECS has a box round it (a shape, not only a colour). `with_bar` is false where the top row
+## (LifePanel.draw_row()) already shows the function.
+func _draw_meter(m: Dictionary, y: float, with_bar := true) -> void:
+	var fell: PackedStringArray = m["fell"]
+	if with_bar:
+		var bar := Rect2(METER_X, y, METER_W, 14)
+		_bar(bar, float(m["function"]) / 100.0, Palette.MIST.darkened(0.45))
+		_text(Vector2(METER_X + 4, y + 11), "Ship function %d%%" % int(m["function"]), 11, Palette.ICE, true)
+		if fell.has("function"):
+			draw_rect(bar.grow(1.0), Palette.ICE, false, 2.0)
+	if not meter_strip_free(ship.world.features):
+		return
+	var words := meter_words(font)
+	var texts := PackedStringArray()
+	for i in 3:
+		texts.append("%s %d" % [words[i], int(m[METER_KEYS[i + 1]])])
+	var rects := meter_rects(texts, font)
+	for i in 3:
+		var down := fell.has(String(METER_KEYS[i + 1]))
+		_text(Vector2(rects[i].position.x, H - 6.0), texts[i], METER_SIZE, Palette.ICE if down else Palette.MIST)
+		if down:
+			draw_rect(rects[i].grow(1.0), Palette.ICE, false, 1.0)
+
+
+## The shape of a part's mark on the readout. With the damage model off it is always "dot": the mark as it always was, told apart by
+## colour. With it on a working part is a "dot", a hurt one a hollow "ring" and one that is out a "cross" (a dot with a cross over it),
+## so the state never rests on colour alone.
+static func pip_shape(state: int, model_on: bool) -> String:
+	if not model_on or state == ShipSystems.WORKING:
+		return "dot"
+	return "ring" if state == ShipSystems.DEGRADED else "cross"
+
+
+## How far from its centre a mark of `shape` paints along x or along y (pixels): the dot and the ring end at PIP_R (the ring is
+## drawn inside the dot's edge); the cross's arms end PIP_R out, and its 1 px line adds 0.36.
+static func pip_extent(shape: String) -> float:
+	return PIP_R + 0.36 if shape == "cross" else PIP_R
+
+
+## The part marks the readout draws now: PartRings.pips() of the ship shown, but none for a ship whose parts are not a big ship's
+## while the damage model is off (a small ship launched with the switch on keeps its parts when the switch is turned off; with the
+## switch off the readout must look as it always did).
+func pip_list() -> Array:
+	var list := PartRings.pips(ship, viewer_team())
+	if list.is_empty() or ship.parts.big or ShipMeter.on_for(ship):
+		return list
+	return []
+
+
+## Where the pips of `list` (PartRings entries) sit from the diamond's middle, nose up. Without `spread` (the damage model is off)
+## they are where they always were. With it the span is wider (WIDE_PIP_SPAN) and two pips that would lie on each other are stepped
+## apart, nose first, PIP_MIN_GAP between them; a hull whose pips then leave the armour ring (PIP_FIT_R) keeps the old places.
+static func pip_points(list: Array, length: float, spread: bool) -> Array[Vector2]:
+	var k := PIP_SPAN / maxf(1.0, length)
+	var today: Array[Vector2] = []
 	for r: Dictionary in list:
 		var off: Vector2 = r["off"]
-		var p := c + Vector2(off.y, -off.x) * k
-		draw_circle(p, PIP_R, r["colour"])
-		if int(r["state"]) == ShipSystems.OFF:
-			draw_arc(p, PIP_R + 1.5, -PI * 0.5, -PI * 0.5 + TAU * float(r["climb"]), 10, Palette.with_alpha(Palette.ICE, 0.8), 1.0, true)
+		today.append(Vector2(off.y, -off.x) * k)
+	if not spread:
+		return today
+	var out: Array[Vector2] = []
+	for t: Vector2 in today:
+		out.append(t * (WIDE_PIP_SPAN / PIP_SPAN))
+	var order: Array = range(out.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return out[a].y < out[b].y or (out[a].y == out[b].y and a < b))
+	for i in order.size():
+		for j in i:
+			var p: Vector2 = out[order[i]]
+			var q: Vector2 = out[order[j]]
+			if absf(p.x - q.x) < PIP_MIN_GAP and p.y < q.y + PIP_MIN_GAP:
+				out[order[i]] = Vector2(p.x, q.y + PIP_MIN_GAP)
+	for z: Vector2 in out:
+		if z.length() > PIP_FIT_R:
+			return today
+	return out
 
 
 ## Draw the right half, top to bottom: three bars, the energy routing
@@ -385,12 +685,21 @@ func _draw_bars() -> void:
 	var y := 6.0
 	# Step 1: hull bar. It is green from 62.5% hull up (1 / 1.6 = 0.625)
 	# and slides to red as the hull drops toward 0.
-	_bar(Rect2(x, y, w, 14), ship.hull_frac(), Palette.REPAIR.lerp(Palette.CINDER, clampf(1.0 - ship.hull_frac() * 1.6, 0.0, 1.0)))
-	_text(Vector2(x + 4, y + 11), "Hull %d / %d" % [int(ship.hull), int(ship.hull_max)], 11, Palette.ICE, true)
+	var meter := meter_step()
+	var life := life_now()
+	if life.is_empty():
+		var hull_w := w if meter.is_empty() else METER_HULL_W
+		_bar(Rect2(x, y, hull_w, 14), ship.hull_frac(), Palette.REPAIR.lerp(Palette.CINDER, clampf(1.0 - ship.hull_frac() * 1.6, 0.0, 1.0)))
+		_text(Vector2(x + 4, y + 11), "Hull %d / %d" % [int(ship.hull), int(ship.hull_max)], 11, Palette.ICE, true)
+	else:
+		# The hull is the picture of the function for such a ship: one row says it once, with what else can kill.
+		LifePanel.draw_row(self, font, life, not meter.is_empty() and (meter["fell"] as PackedStringArray).has("function"))
+	if not meter.is_empty():
+		_draw_meter(meter, y, life.is_empty())
 	y += 16.0
 	# Step 2: shield and energy bars.
-	_bar(Rect2(x, y, w, 13), ship.shields.fraction(), Palette.SHIELD)
-	_text(Vector2(x + 4, y + 10), "Shields %d / %d" % [int(ship.shields.total()), int(ship.shields.max_total)], 10, Palette.ICE, true)
+	_bar(Rect2(x, y, w, 13), ship.shields.fraction(), bar_colour(ship.shields.dark))
+	_text(Vector2(x + 4, y + 10), shields_words(ship.shields), 10, Palette.ICE, true)
 	y += 15.0
 	# The energy bar is amber for both teams: amber means energy here, it is not
 	# the interface's highlight colour.
@@ -401,10 +710,7 @@ func _draw_bars() -> void:
 		var hw := w * clampf(ship.energy.hard / ship.energy.max_value, 0.0, 1.0)
 		draw_rect(Rect2(x + w - hw, y, hw, 13), HARD_COLOUR)
 		draw_rect(Rect2(x, y, w, 13), Palette.LINE, false, 1.0)
-	var energy_text := "Energy %d / %d" % [int(ship.energy.value), int(ship.energy.max_value)]
-	if ship.energy.hard > 0.0:
-		energy_text += "  held %d" % int(ship.energy.hard)
-	_text(Vector2(x + 4, y + 10), energy_text, 10, Palette.ICE, true)
+	_text(Vector2(x + 4, y + 10), energy_line(ship), 10, Palette.ICE, true)
 	var state := state_text(ship)
 	if state != "":
 		var box := state_box(x, y, w)
@@ -433,25 +739,54 @@ func _draw_bars() -> void:
 	# not enough energy, or ready (see ability_line()).
 	var line := ability_line(ship)
 	_text(Vector2(x, y + 10), String(line["text"]), ABILITY_SIZE, line["col"] as Color)
+	# A ship with no ability but a Lance bolt shows the gun's name and its recharge in that band instead.
+	var rr := recharge_row(ship)
+	if not rr.is_empty():
+		var name_col: Color = Palette.with_alpha(Palette.ICE, 0.45) if rr.has("out") else Palette.ICE
+		_text(Vector2(x, y + 10), String(rr["label"]), ABILITY_SIZE, name_col)
+		_bar(Rect2(RECHARGE_BAR_X0, y + 2.0, RECHARGE_BAR_X1 - RECHARGE_BAR_X0, 10.0), float(rr["frac"]), Palette.AMBER)
 	y = SPEED_Y
 	# Step 5: speed (world units per second, now / top speed), then boost,
 	# flight assist off, the ACE bonus timer and an EMP stall warning.
 	var spd := "Speed %d / %d" % [int(ship.velocity.length()), int(ship.f_max)]
-	var boost := ""
-	if ship.boosting:
-		boost = "  ·  BOOST"
-	elif ship.can_boost:
-		boost = "  ·  Shift boost"
+	var boost := boost_hint(ship)
 	var extra := ""
 	if not ship.assist:
 		extra += "  ·  Assist OFF (V)"
 	if ship.ace_t > 0.0:
 		extra += "  ·  ACE %ds" % int(ship.ace_t)
-	if ship.emp_t > 0.0:
-		extra += "  ·  ENGINES STALLED"
+	extra += emp_words(ship)
 	if ship.slip:
-		extra += "  ·  SLIPSTREAM"
+		extra += "  ·  LANE SPEED"
 	_text(Vector2(x, y + 10), spd + boost + extra, SPEED_SIZE, Palette.MIST)
+
+
+## The energy bar's words: the energy left and its cap, and the part locked by blocked shield damage when there is one.
+static func energy_line(s: Ship) -> String:
+	var out := "Energy %d / %d" % [int(s.energy.value), int(s.energy.max_value)]
+	if s.energy.hard > 0.0:
+		out += "  %d locked" % int(s.energy.hard)
+	return out
+
+
+## The words for an engine hit by an EMP, with the seconds left ("" when there is none).
+static func emp_words(s: Ship) -> String:
+	if s.emp_t <= 0.0:
+		return ""
+	return "  ·  THRUST REDUCED %ds" % int(ceil(s.emp_t))
+
+
+## The words after the speed: "BOOST" while boosting, "drifting" while a drift runs (a DRAFT word for the designer),
+## "<the boost key> boost" (the key map's: "Shift boost" as standard) on a ship that can boost and is not in the wait after a
+## drift, else "". A static function so a check can call it.
+static func boost_hint(s: Ship) -> String:
+	if s.boosting:
+		return "  ·  BOOST"
+	if s.drifting:
+		return "  ·  drifting"
+	if s.can_boost and s.drift_wait_t <= 0.0005:
+		return "  ·  %s boost" % KeyMapText.key_of("boost")
+	return ""
 
 
 ## The words for the state of ship `s`'s systems: "Overloaded 4.2 s" in a lockout, "Venting"
@@ -472,6 +807,24 @@ static func state_text(s: Ship) -> String:
 ## the drawing and a check use one number.
 static func state_box(x: float, y: float, w: float) -> Rect2:
 	return Rect2(Vector2(x + w - STATE_BACK, y), Vector2(STATE_W, 13.0))
+
+
+## How much of a shield arc is filled (0 to 1) for a zone holding `value` of `cap` points: nothing while the shields are
+## dark (the ring at the ship shows only its track then, ShipRing.zone_look()).
+static func zone_fill(value: float, cap: float, dark: bool) -> float:
+	if dark or cap <= 0.0:
+		return 0.0
+	return clampf(value / cap, 0.0, 1.0)
+
+
+## How strong a zone's break flash is drawn: not at all while the shields are dark.
+static func flash_strength(flash: float, dark: bool) -> float:
+	return 0.0 if dark else flash
+
+
+## The colour of the shield bar's fill: faint while the shields are dark.
+static func bar_colour(dark: bool) -> Color:
+	return Palette.with_alpha(Palette.SHIELD, FAINT) if dark else Palette.SHIELD
 
 
 ## The ability line of ship `s`: {"text": the words, "col": their colour}. A charge (the Broadside's, the
@@ -536,16 +889,37 @@ static func vent_rect() -> Rect2:
 	return Rect2(VENT_X, VENT_Y, VENT_W, VENT_H)
 
 
+## Can ship `s` start a Vent now: no lockout, no Vent running, something to clear and a battery that recharges? The same test
+## Ship makes when the key is pressed. A static function so a check can call it.
+static func can_vent(s: Ship) -> bool:
+	return s.overload_left <= 0.0 and not s.venting and s.energy.load_frac() > 0.0 and s.energy.regen > 0.0
+
+
 ## Draw the Vent button (a click part, see part_at()): filled in the highlight colour while
-## the Vent runs, plain while a Vent can start, dim when it cannot (a lockout, or nothing to
-## clear). The key shows in brackets.
+## the Vent runs, plain while a Vent can start, dim when it cannot (a lockout, nothing to
+## clear, or no recharge). The key shows in brackets.
 func _draw_vent_button() -> void:
 	var r := vent_rect()
-	var can := not ship.systems_off() and ship.energy.load_frac() > 0.0
+	var can := can_vent(ship)
 	draw_rect(r, UiKit.accent() if ship.venting else Palette.INK)
 	draw_rect(r, Palette.LINE, false, 1.0)
 	var col := Palette.VOID if ship.venting else (Palette.ICE if can else Palette.MIST)
 	_text(r.position + Vector2(5, 12), "Vent (%s)" % KeyMapText.key_of("vent"), 10, col)
+
+
+## The ability band's row for a ship with no ability line but a Lance bolt gun: {"label": the gun's name from its weapon
+## definition, "frac": how much of the recharge has run, 0.0 right after the shot and 1.0 when the gun is ready}; {} for any other
+## ship. A static function so a check can call it.
+static func recharge_row(s: Ship) -> Dictionary:
+	if String(ability_line(s).get("text", "")) != "":
+		return {}
+	var m := ShipVisual.bolt_mount(s)
+	if m == null:
+		return {}
+	# A knocked-out gun shows an empty bar; "out" tells the drawing to dim it.
+	if s.gun_is_out(m):
+		return {"label": String(m.def.get("label", "")), "frac": 0.0, "out": true}
+	return {"label": String(m.def.get("label", "")), "frac": 1.0 - m.recharge_frac()}
 
 
 ## Draw one bar in rectangle `r`: a dark background, the filled part

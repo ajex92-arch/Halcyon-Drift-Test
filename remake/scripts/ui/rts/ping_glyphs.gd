@@ -35,9 +35,21 @@ const ATTACK_PX := 2.5
 ## cross as a plain X once the 1.5-pixel outline is round them.
 const ATTACK_MINI_PX := 2.0
 ## The sizes (screen pixels at 1280x720) of the kinds on the map, as the side of the mark.
-const WORLD_SIZES := {"look": 16.0, "attack": 20.0, "defend": 20.0, "retreat": 20.0, "danger": 22.0}
+const WORLD_SIZES := {"look": 16.0, "attack": 20.0, "defend": 20.0, "retreat": 20.0, "danger": 22.0, "warn": 26.0}
 ## The sizes of the kinds on the minimap (the danger sign is the side of its triangle, never under 14).
-const MINI_SIZES := {"look": 8.0, "attack": 8.0, "defend": 9.0, "retreat": 9.0, "danger": 14.0}
+const MINI_SIZES := {"look": 8.0, "attack": 8.0, "defend": 9.0, "retreat": 9.0, "danger": 14.0, "warn": 13.0}
+## The kind word of the first-loss warning mark (PingWarn): not a ping, a ring with a missing piece round a squadron that lost a ship.
+const WARN_KIND := "warn"
+## The colour of the warning mark (VEIL, the teal): the one non-danger kind that is not white.
+const WARN_INK := Palette.VEIL
+## Where the right arc of the warning ring starts, in degrees (0 is straight right, 90 straight down; GUESS: the designer's -12).
+const WARN_ARC_START_DEG := -12.0
+## The degrees between two points of an arc (GUESS: the designer's 14, so an arc of 7 points covers 84 degrees).
+const WARN_ARC_STEP_DEG := 14.0
+## The points of each of the two arcs (GUESS: the designer's 7).
+const WARN_ARC_POINTS := 7
+## The radius of the ring as a share of the mark's side (GUESS: the designer's 0.5).
+const WARN_RADIUS := 0.5
 ## How many ticks the placing pulse lasts (0.3 seconds at 60 ticks to the second).
 const PULSE_TICKS := 18
 ## The size factor of a mark at birth (it shrinks to 1 over PULSE_TICKS).
@@ -70,6 +82,8 @@ static func shape(kind: String, size: float, on_minimap: bool) -> Array:
 			return [{"pts": _shield(size), "closed": true, "fill": on_minimap}]
 		"retreat":
 			return _dots(size, on_minimap)
+		"warn":
+			return _warn_arcs(size)
 	return []
 
 
@@ -82,6 +96,17 @@ static func _brackets(size: float) -> Array:
 		for sy: float in [-1.0, 1.0]:
 			out.append({"pts": PackedVector2Array([Vector2(sx * h, sy * (h - arm)), Vector2(sx * h, sy * h), Vector2(sx * (h - arm), sy * h)]), "closed": false, "fill": false})
 	return out
+
+
+## The two open arcs of the warning ring of side `size`: a ring of two thirds with the top third gone, a right arc and its mirror.
+static func _warn_arcs(size: float) -> Array:
+	var right := PackedVector2Array()
+	var left := PackedVector2Array()
+	for i in WARN_ARC_POINTS:
+		var at := Vector2.from_angle(deg_to_rad(WARN_ARC_START_DEG + WARN_ARC_STEP_DEG * float(i))) * (size * WARN_RADIUS)
+		right.append(at)
+		left.insert(0, Vector2(-at.x, at.y))
+	return [{"pts": right, "closed": false, "fill": false}, {"pts": left, "closed": false, "fill": false}]
 
 
 ## The two strokes of the X of a square of side `size`.
@@ -163,7 +188,7 @@ static func draw_mark(ci: CanvasItem, kind: String, centre: Vector2, size: float
 			Glyphs.danger(ci, Vector2.ZERO, size, alpha)
 			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
-	var ink := Palette.with_alpha(INK, alpha)
+	var ink := Palette.with_alpha(WARN_INK if kind == WARN_KIND else INK, alpha)
 	var edge := Palette.with_alpha(OUTLINE, alpha)
 	var w := stroke_px(kind, on_minimap)
 	for s: Dictionary in shape(kind, size, on_minimap):

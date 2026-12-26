@@ -62,6 +62,8 @@ const PULSE_RATE := 0.0045
 
 ## The prepared pilot hulls: hull id -> prepared shape (see prepare()).
 static var _hulls := {}
+## NEW (CD1b-ii): the prepared hulls that wear fitted parts: "<hull id>|<fit key>|<state>" (DrawCache.fit_cache_key) -> prepared hull (see fitted_hull()). Nothing is stored for a hull that wears nothing. This is the red team's own store: AurelianPaint keeps another with the same key texts.
+static var _fitted := {}
 ## The prepared minions, drones, wards, turrets and bays, by name.
 static var _units := {}
 ## The prepared mothership (an empty dictionary until first wanted).
@@ -190,6 +192,87 @@ static func jets(id: String) -> Array:
 ## for a hull that keeps one stream (the small craft and the Bomber).
 static func nozzles(id: String) -> Array:
 	return hull(id)["nozzles"]
+
+
+## NEW (CD1b-ii): the prepared shape of the pilot hull table `raw` with the pieces `extras` added (each a piece in the shape of the pieces
+## of AurelianShapes: id, kind, shade, attach, mirror, pts; its points are measured from `attach`, and a mirrored piece is placed twice, the
+## port copy with y turned over and the points in the other order). Each placed copy is merged into the outline "sil" and into the simple
+## outline "lo" when it touches them (a copy that lies apart leaves them as they were) and is added as one more plate of its shade, after the
+## table's own plates. The table `raw` is never changed. With no extra piece it is prepare(raw) itself, so a hull that wears nothing is drawn as it always was.
+static func compose(raw: Dictionary, extras: Array) -> Dictionary:
+	if extras.is_empty():
+		return prepare(raw)
+	var sil := PackedVector2Array(raw["sil"])
+	var lo := PackedVector2Array(raw["lo"])
+	var plates: Array = (raw["parts"] as Array).duplicate()
+	for pc: Dictionary in extras:
+		var at: Vector2 = pc["attach"]
+		var local: Array = pc["pts"]
+		for copy in (2 if bool(pc["mirror"]) else 1):
+			var flip := copy == 1
+			var poly := PackedVector2Array()
+			for p: Vector2 in local:
+				var q := at + p
+				poly.append(Vector2(q.x, -q.y) if flip else q)
+			if flip:
+				poly.reverse()
+			sil = _joined(sil, poly)
+			lo = _joined(lo, poly)
+			plates.append({"shade": int(pc["shade"]), "pts": poly})
+	var joined := raw.duplicate()
+	joined["sil"] = sil
+	joined["lo"] = lo
+	joined["parts"] = plates
+	return prepare(joined)
+
+
+## NEW (CD1b-ii): the prepared pilot hull `id` wearing the fit named `fit` (DrawCache.fit_key) in state `st` (DrawCache.STATE_FIT by default).
+## It is composed once and kept in this painter's own store (AurelianPaint.fitted_hull keeps the amber team's, with the same key texts):
+## `make` is a Callable that returns the extra pieces (an Array) and is called only when the store has no record for hull id, fit key and
+## state. An empty `fit` is the plain hull: hull(id) itself, nothing stored, `make` not called.
+static func fitted_hull(id: String, fit: String, make: Callable, st: int = DrawCache.STATE_FIT) -> Dictionary:
+	if fit == "":
+		return hull(id)
+	var key := DrawCache.fit_cache_key(id, fit, st)
+	var rec = _fitted.get(key)
+	if rec == null:
+		rec = compose(CinderShapes.HULLS.get(id, CinderShapes.HULLS[Ships.DEFAULT_HULL]), make.call())
+		_fitted[key] = rec
+	return rec
+
+
+## NEW (CD1b-ii): how many fitted hulls this painter's store holds (a test reads it).
+static func fit_cache_size() -> int:
+	return _fitted.size()
+
+
+## NEW (CD1b-ii): outline `a` with polygon `b` merged in: the biggest polygon of the union (a hole the merge leaves is not part of it). It is
+## `a` itself when the two lie apart (the union is two separate polygons) or the merge gives nothing.
+static func _joined(a: PackedVector2Array, b: PackedVector2Array) -> PackedVector2Array:
+	var results: Array = Geometry2D.merge_polygons(a, b)
+	var best := PackedVector2Array()
+	var best_area := 0.0
+	for r: PackedVector2Array in results:
+		var area := _area(r)
+		if absf(area) > absf(best_area):
+			best_area = area
+			best = r
+	if best.size() < 3:
+		return a
+	for r: PackedVector2Array in results:
+		if r != best and (_area(r) > 0.0) == (best_area > 0.0):
+			return a
+	return best
+
+
+## NEW (CD1b-ii): the area of a polygon (negative when it runs clockwise).
+static func _area(poly: PackedVector2Array) -> float:
+	var total := 0.0
+	for i in poly.size():
+		var p := poly[i]
+		var q := poly[(i + 1) % poly.size()]
+		total += p.x * q.y - q.x * p.y
+	return total * 0.5
 
 
 # --- drawing -------------------------------------------------------------------------------------------

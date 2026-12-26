@@ -386,18 +386,11 @@ func _check_browser_files() -> void:
 	_expect(NoteWriter.browser_files(stem, text, Image.new()).size() == 1, "browser files", "an empty picture is left out too")
 
 
-## The help page's notes paragraph (the Windows text) still ends with the
-## sentence the browser build swaps for its own, and the browser's sentence
-## tells the player about the two downloads, the browser's question and what
-## to do after answering Block.
+## The short help page "The match" has no notes paragraph: no heading of it
+## begins with "Notes" (the browser's advice is a line of the note box).
 func _check_help_text() -> void:
-	var paragraph := ""
-	for entry: Array in HelpPanel.PAGES["The match"]:
-		if entry[0] == "Notes (F9)":
-			paragraph = str(entry[1])
-	_expect(paragraph.ends_with(" " + HelpPanel.NOTES_WHERE) and HelpPanel.NOTES_WHERE == "Notes stay on this computer.", "help text", "the notes paragraph ends with: %s" % HelpPanel.NOTES_WHERE)
-	var browser := HelpPanel.NOTES_WHERE_BROWSER
-	_expect(browser.contains("two downloads") and browser.contains("several files") and browser.contains("allow it") and browser.contains("Block"), "help text", "the browser's sentence names the two downloads, the question to allow and what to do after a Block")
+	var headings := HelpPanel.page_entries("The match").map(func(e: Array) -> String: return str(e[0]))
+	_expect(headings.filter(func(h: String) -> bool: return h.begins_with("Notes")).is_empty(), "help text", "The match has a notes paragraph: %s" % str(headings))
 
 
 ## Events.toast: remember the pop-up text.

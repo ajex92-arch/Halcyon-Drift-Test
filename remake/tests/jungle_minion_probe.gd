@@ -1,7 +1,7 @@
 extends Node
 ## WHAT THIS IS: the jungle-minion probe. It plays an AI-vs-AI match and, once a second, looks at every lane minion
-## of both teams: how far it is from the three lanes and what it is doing. The numbers it exists for (a player's F9
-## note: "a minion shouldnt be in the jungle like this"): per match, the minion-seconds spent more than OFF_MARGIN
+## of both teams: how far it is from the three lanes and what it is doing. The numbers it exists for (a reported
+## fault, a minion far inside the jungle): per match, the minion-seconds spent more than OFF_MARGIN
 ## world units outside every lane's corridor, and the most any minion strays, with what it was doing then. It
 ## changes nothing in the match; it only reads.
 ##

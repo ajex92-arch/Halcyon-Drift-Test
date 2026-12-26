@@ -34,12 +34,16 @@ const SECOND_HALF_FRAME := 900
 ## Two sums closer than this count as equal (float noise).
 const TOLERANCE := 1e-6
 ## The only scripts that may name FogOff or fog_off: the planned places (see the source scan).
+## ship_wreck.gd only draws with it (_look): a wreck shows to its own team and to a team that sees the place;
+## resource_node.gd only shows with it (screen_numbers): a field out of sight shows no figure unless the fog is off.
+## drone_box.gd only writes with it (_warnings): "Enemy turrets here" is not said of an unexplored field with the fog on.
 const ALLOWED := [
+	"scripts/entities/ship_wreck.gd", "scripts/entities/resource_node.gd", "scripts/ui/rts/drone_box.gd",
 	"scripts/autoload/game.gd", "scripts/world/fog_off.gd", "scripts/ui/start_screen.gd", "scripts/ui/hud_top_bar.gd",
 	"scripts/world/fog_view.gd", "scripts/world/world_visibility.gd", "scripts/world/world_registry.gd", "scripts/world/world_setup.gd",
 	"scripts/ui/minimap.gd", "scripts/audio/sfx.gd", "scripts/ui/site_marks.gd", "scripts/ui/scoreboard.gd",
-	"scripts/entities/fan_paint.gd", "scripts/ui/help_panel.gd", "scripts/ui/note_writer.gd", "scripts/entities/unit_visual.gd", "scripts/ui/rts/order_lines.gd",
-	"scripts/features/comeback_bounties.gd"
+	"scripts/entities/fan_paint.gd", "scripts/ui/note_writer.gd", "scripts/entities/unit_visual.gd", "scripts/ui/rts/order_lines.gd",
+	"scripts/features/comeback_bounties.gd", "scripts/ui/hud_alarm.gd", "scripts/ui/rts/order_feedback.gd"
 ]
 
 ## The running match (set by setup()).

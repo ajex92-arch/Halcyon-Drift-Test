@@ -203,7 +203,13 @@ func open_hangar() -> void:
 		if practice != null:
 			practice.beside_opened()
 	hud.hangar.visible = true
+	# It refreshes four times a second while shown: what it shows the moment it opens must not be from last time.
+	if not was_shown:
+		hud.hangar._refresh()
 	close_others(hud.hangar)
+	# The ship readout and the panel's foot follow the HUD's 0.1 s beat: right after a launch they are still the docked ones.
+	if not was_shown:
+		hud._refresh()
 
 
 ## Show the Admiral board if hidden, or hide it if showing (making it first

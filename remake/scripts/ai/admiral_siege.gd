@@ -15,6 +15,8 @@ extends RefCounted
 ##   "gather":  big ships meet at a staging point part-way down the lane,
 ##              so the slow capital ships arrive together.
 ##   "assault": everyone closes on the enemy mothership.
+## The gather also waits for a ship of the line (not a yard crew's) that is
+## still on its way and can reach the staging point before the time limit.
 ## It calls the siege off when no big ships are left, or when the assault
 ## stalls (_run_siege() explains how it decides that). After a call-off it
 ## waits 60 s before it may declare another siege.
@@ -107,6 +109,13 @@ var contact_for := -1.0
 ## True once a big ship has been alive while the deputy watched the human's siege: "no big ships left" ends a human's siege
 ## only after it has had one. Set only inside _run_siege, which runs only while the human is away.
 var big_seen := false
+## Match time (seconds) of the first think of the present run of thinks in an assault in which the enemy mothership was
+## lost (TeamState.known_ems); -1 while it is not lost.
+var lost_t := -1.0
+## True while the contact of this assault was made by a yard crew's ship alone (only with TeamState.siege_fleet, for a
+## computer Admiral): the assault is not stalled before NO_CONTACT_TIME, and a pilot's big ship arriving starts the
+## clock anew.
+var contact_by_crew := false
 
 
 ## Remember the world, our team and the lane helper. AdmiralAI makes this
@@ -214,6 +223,8 @@ func _run_siege(ts: TeamState, bigs: int) -> bool:
 		contact_t = 0.0
 		contact_ms_hp = 1.0
 		big_seen = false
+		lost_t = -1.0
+		contact_by_crew = false
 		contact_for = ts.siege_t
 	if ts.siege_by == "human" and bigs >= 1:
 		big_seen = true
@@ -224,23 +235,47 @@ func _run_siege(ts: TeamState, bigs: int) -> bool:
 	# of it, or nobody got there at all in 300 s (NO_CONTACT_TIME). (When
 	# this was timed from the assault order instead, slow capital ships
 	# arrived with about 30 s left, and every siege was called off right at
-	# the enemy hull.)
+	# the enemy hull.) While the mothership is lost (we looked where we knew it and it was not there) nobody can
+	# make contact, and an assault lost for NO_CONTACT_TIME is stalled, whatever the hull has taken.
 	var stalled := false
+	var lost := view.enabled() and bool(ts.known_ems()["lost"])
 	if ts.siege_phase == "assault" and ems_present:
-		# Note the moment our first big ship gets close, and the enemy hull then.
-		if contact_t <= 0.0:
+		if not lost:
+			lost_t = -1.0
+		elif lost_t < 0.0:
+			lost_t = world.time
+		# Note the moment our first big ship gets close, and the enemy hull then. With the fleet's big ships in the
+		# assault, a yard crew's ship arriving alone counts, but see contact_by_crew.
+		var crews := ts.siege_fleet and str(ts.admiral) != "human"
+		if not lost and (contact_t <= 0.0 or (crews and contact_by_crew)):
 			var contact_dist := float(Rules.tune("siege_contact_dist", prof.f("siege_contact_dist")))
+			var pilot_there := false
+			var crew_there := false
 			for s: Ship in view.own_bigs():
 				if view.enemy_ms_hull_dist(s.global_position) < contact_dist:
-					contact_t = world.time
-					contact_ms_hp = view.enemy_ms_hull()
-					break
+					if crews and s.profile != null and s.profile.is_crew:
+						crew_there = true
+					else:
+						pilot_there = true
+						break
+			if contact_t <= 0.0 and (pilot_there or crew_there):
+				contact_t = world.time
+				contact_ms_hp = view.enemy_ms_hull()
+				contact_by_crew = not pilot_there
+			elif contact_by_crew and pilot_there:
+				# (The hull reading of the first contact is kept.)
+				contact_t = world.time
+				contact_by_crew = false
 		if contact_t > 0.0:
 			var stall_time := float(Rules.tune("siege_stall_time", prof.f("siege_stall_time_s")))
 			var stall_frac := float(Rules.tune("siege_stall_frac", prof.f("siege_stall_frac")))
 			stalled = world.time - contact_t > stall_time and view.enemy_ms_hull() > contact_ms_hp - stall_frac
+			if crews and contact_by_crew:
+				stalled = stalled and world.time - ts.siege_t > float(Rules.tune("siege_no_contact_time", prof.f("siege_no_contact_s")))
 		else:
 			stalled = world.time - ts.siege_t > float(Rules.tune("siege_no_contact_time", prof.f("siege_no_contact_s")))
+		if lost_t >= 0.0 and world.time - lost_t > float(Rules.tune("siege_no_contact_time", prof.f("siege_no_contact_s"))):
+			stalled = true
 	# Step 2: call it off: no big ships left, or stalled. No new siege for
 	# 60 s (COOLDOWN).
 	if (bigs < 1 and (ts.siege_by != "human" or big_seen)) or stalled:
@@ -266,13 +301,23 @@ func _run_siege(ts: TeamState, bigs: int) -> bool:
 		var stage := view.stage_point(ts.siege_lane)
 		var radius := float(Rules.tune("siege_gather_radius", prof.f("siege_gather_radius")))
 		var massed := 0
+		# The seconds of gathering left, and whether a ship of the line is still on its way that can
+		# arrive in them (its distance to the stage point over its ordinary top speed, on the road too, which
+		# ends at the lane's middle): the assault waits for it.
+		var time_left := float(Rules.tune("siege_gather_time", prof.f("siege_gather_time_s"))) - (world.time - ts.siege_t)
+		var straggler := false
 		for s: Ship in view.own_bigs():
-			if s.global_position.distance_to(stage) < radius:
+			var gap := s.global_position.distance_to(stage)
+			if gap < radius:
 				massed += 1
-		if massed >= int(Rules.tune("siege_gather_count", prof.i("siege_gather_count"))) or world.time - ts.siege_t > float(Rules.tune("siege_gather_time", prof.f("siege_gather_time_s"))):
+			elif PilotCombat.is_line(s, s.profile) and gap / maxf(1.0, s.f_max_plain if s.slip else s.f_max) <= time_left:
+				straggler = true
+		if (massed >= int(Rules.tune("siege_gather_count", prof.i("siege_gather_count"))) and not straggler) or world.time - ts.siege_t > float(Rules.tune("siege_gather_time", prof.f("siege_gather_time_s"))):
 			AdmiralLog.of(world).expect(team, "SIEGE", "siege.assault", "starts the assault on the %s lane" % ts.siege_lane, "waiting for more big ships", "%d massed of %d needed, and %d seconds of gathering" % [massed, int(Rules.tune("siege_gather_count", prof.i("siege_gather_count"))), roundi(world.time - ts.siege_t)])
 			world.command.set_siege(team, ts.siege_lane, "assault")
 			contact_t = 0.0
 			contact_ms_hp = view.enemy_ms_hull() if ems_present else 1.0
+			lost_t = -1.0
+			contact_by_crew = false
 			move_waypoint = true
 	return move_waypoint

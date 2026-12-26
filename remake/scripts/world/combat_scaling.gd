@@ -11,7 +11,7 @@ extends RefCounted
 ## multiplier for who hits what (minions, turrets, the mothership), no bonus
 ## against painted ships. What still changes a hit comes from elsewhere: the
 ## damage a weapon is fired with (specials, gear, research, ace, support
-## aura, energy routing, the turret ramp), then the target's own defences
+## aura, energy routing), then the target's own defences
 ## (feature multipliers in Unit.incoming_mults, shield zones, resistances;
 ## see Combat.apply_damage). Feature modules can plug more rules in on top
 ## (RoleScaling).
@@ -101,8 +101,12 @@ func final_amount(target: Unit, info: DamageInfo) -> float:
 
 ## True if a live minion of team `team` is within
 ## TurretData.BACKDOOR_RADIUS (1800 world units) of point `pos`.
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 func friendly_minion_near(pos: Vector2, team: int) -> bool:
-	for u: Unit in world.unit_hash.query(pos, TurretData.BACKDOOR_RADIUS, _scratch_backdoor):
+	for mv: Variant in world.unit_hash.query(pos, TurretData.BACKDOOR_RADIUS, _scratch_backdoor):
+		if mv == null or not is_instance_valid(mv):
+			continue
+		var u := mv as Unit
 		if u.kind == Unit.K_MINION and u.team == team and u.alive and u.global_position.distance_to(pos) < TurretData.BACKDOOR_RADIUS:
 			return true
 	return false

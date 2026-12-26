@@ -76,6 +76,11 @@ extends Control
 ## Game.choose_practice() with the picked choice and then sends the seat as the seat cards do; the two
 ## seat cards call Game.clear_practice() first, so a normal match never inherits an earlier range. The
 ## choice is not remembered, and the buttons wait while a launch option was not understood.
+## Under the COMPUTER row's error line, _build_map() adds the MAP row: two toggle buttons, Standard and Halcyon Trace
+## (MAP_LABELS). A button calls Game.choose_map(), which sets the launch option --map exactly as the launch
+## line does ("trace" for Halcyon Trace; no option for Standard); WorldSetup.build() reads it when the match
+## starts. The row starts on what the launch line gave (Halcyon Trace without --map, as Game.fill_default_map() sets it; Standard with --map=standard). Not remembered: a launch
+## starts on Halcyon Trace by default.
 ##
 ## WHO USES IT: main.gd shows it from scenes/ui/start_screen.tscn and
 ## connects `chosen` to its start(role). The launch line reads
@@ -158,6 +163,16 @@ var _practice_start_buttons := {}
 var _practice_pick := PracticeRange.OTHERS_DEFAULT
 ## The line under the practice row that says what the picked choice means.
 var _practice_blurb: Label = null
+## The MAP row's two choices, by map id (the standard map, then "trace", Halcyon Trace), with the words their
+## buttons show. The map id is the value the launch option --map takes.
+const MAP_LABELS := {"standard": "Standard", "trace": "Halcyon Trace (default)"}
+## The tooltip of each MAP row button, by map id.
+const MAP_TIPS := {
+	"standard": "The standard map. Pick it to play it instead of Halcyon Trace. Not remembered: a launch starts on Halcyon Trace by default.",
+	"trace": "Halcyon Trace, the half-turn map, still being finished. Not remembered: a launch starts on it by default.",
+}
+## The MAP row's buttons, by map id. Made by _build_map().
+var _map_buttons := {}
 
 
 ## Called once when the node joins the scene: take up the difficulty, the team, the
@@ -216,7 +231,7 @@ func _build_launch_note() -> void:
 		text = "The launch option --preset was not understood: %s. Relaunch the game without it, or with one of those names. " % Game.preset_error
 	if Game.variant_error != "":
 		text += "The launch option --variant was not understood: %s. Relaunch the game without it, or with names the game knows. " % Game.variant_error
-	_launch_note = UiKit.label(text + "The seat buttons stay off until you do.", 13, UiKit.accent(), true)
+	_launch_note = UiKit.label(text + "The role buttons stay off until you do.", 13, UiKit.accent(), true)
 	col.add_child(_launch_note)
 	col.move_child(_launch_note, $Scroll/Center/Card/Col/Rules.get_index() + 1)
 	_wide_texts.append(_launch_note)
@@ -269,7 +284,7 @@ func _build_difficulty() -> void:
 	row.add_child(_fog_button)
 	_unlock_button = UiKit.button("", func() -> void: _toggle_unlock())
 	_unlock_button.toggle_mode = true
-	_unlock_button.tooltip_text = "A test option. On: you can buy anything at once and for nothing (every ship, module and research; as Admiral, everything from the treasury). Computer pilots, the other team and the computer Admirals play normally. It is remembered for the next run."
+	_unlock_button.tooltip_text = "A test option. On: you can buy anything at once and for nothing (every ship, part and research; as Admiral, everything from team funds). Computer pilots, the other team and the computer Admirals play normally. It is remembered for the next run."
 	row.add_child(_unlock_button)
 	_show_difficulty()
 	_show_unlock()
@@ -303,6 +318,8 @@ func _build_difficulty() -> void:
 	# its error line wraps, so it joins _wide_texts.
 	_build_computer(col, at + 1)
 	_wide_texts.append(_profile_note)
+	# Step 6: the MAP row (the standard map or the new map) right under the COMPUTER row's error line.
+	_build_map(col, _profile_note.get_index() + 1)
 
 
 ## Add the COMPUTER row to the column `col` at place `at`, and its error line under it: the heading, one
@@ -339,6 +356,51 @@ func _build_computer(col: VBoxContainer, at: int) -> void:
 		at += 1
 	_show_computer()
 	_show_break_turn()
+
+
+## Add the MAP row to the column `col` at place `at`: the heading MAP and one toggle button per choice of
+## MAP_LABELS (the chosen one pressed). A button calls Game.choose_map(), which sets the launch option --map
+## exactly as the launch line does. It uses nothing else of the screen, so a check can build it alone.
+func _build_map(col: VBoxContainer, at: int) -> void:
+	var row := UiKit.hbox(8)
+	var heading := UiKit.label("MAP", 12, Palette.MIST)
+	heading.custom_minimum_size = Vector2(100, 0)
+	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(heading)
+	for map_id: String in MAP_LABELS:
+		var mid := map_id
+		var b := UiKit.button(String(MAP_LABELS[mid]), func() -> void: _choose_map(mid))
+		b.toggle_mode = true
+		b.tooltip_text = String(MAP_TIPS[mid])
+		row.add_child(b)
+		_map_buttons[mid] = b
+	col.add_child(row)
+	col.move_child(row, at)
+	_show_map()
+
+
+## The map id the options ask for, as the MAP row shows it: "standard" for no map option (the pick of Standard takes it out), "" or
+## "standard"; a MAP_LABELS id for that id; "other" for any other value (then no button shows pressed).
+static func map_choice(options: Dictionary) -> String:
+	var text: String = str(options.get("map", ""))
+	if text == "" or text == "standard":
+		return "standard"
+	if MAP_LABELS.has(text):
+		return text
+	return "other"
+
+
+## Map `map_id` was picked: use it for the coming match (Game.choose_map()), and show it.
+func _choose_map(map_id: String) -> void:
+	Game.choose_map(map_id)
+	_show_map()
+
+
+## Show the MAP row as Game.options holds it: the chosen map's button pressed (none for another id).
+func _show_map() -> void:
+	var chosen_id: String = map_choice(Game.options)
+	for map_id: String in _map_buttons:
+		(_map_buttons[map_id] as Button).set_pressed_no_signal(map_id == chosen_id)
 
 
 ## The word a profile button shows for the profile `p_name`: its name with a capital ("Standard", "V0", "Weak").
@@ -381,7 +443,7 @@ func _show_computer() -> void:
 	_memory_button.set_pressed_no_signal(Game.show_ai_memory)
 	_memory_button.text = "Show the computer's memory (test): %s" % ("ON" if Game.show_ai_memory else "off")
 	_profile_note.visible = Game.admiral_profile_error != ""
-	_profile_note.text = ("The computer Admiral's options cannot be used: %s. Pick a profile above before you choose a seat." % Game.admiral_profile_error) if _profile_note.visible else ""
+	_profile_note.text = ("The computer Admiral's options cannot be used: %s. Pick a profile above before you choose a role." % Game.admiral_profile_error) if _profile_note.visible else ""
 	_refresh_seats()
 
 
@@ -502,7 +564,7 @@ func _show_difficulty() -> void:
 		(_difficulty_buttons[lv] as Button).set_pressed_no_signal(lv == Game.difficulty and Game.difficulty_error == "")
 	_refresh_seats()
 	if Game.difficulty_error != "":
-		_difficulty_blurb.text = "The launch option --difficulty was not understood: %s. Pick a level above before you choose a seat." % Game.difficulty_error
+		_difficulty_blurb.text = "The launch option --difficulty was not understood: %s. Pick a level above before you choose a role." % Game.difficulty_error
 	else:
 		_difficulty_blurb.text = Difficulty.blurb(Game.difficulty)
 
@@ -570,7 +632,7 @@ func _show_team() -> void:
 		(_team_buttons[side] as Button).set_pressed_no_signal(side == Game.human_team and Game.team_error == "")
 	_refresh_seats()
 	if Game.team_error != "":
-		_team_blurb.text = "The launch option --team was not understood: %s. Pick a team above before you choose a seat." % Game.team_error
+		_team_blurb.text = "The launch option --team was not understood: %s. Pick a team above before you choose a role." % Game.team_error
 	else:
 		_team_blurb.text = String(TEAM_BLURBS[Game.human_team])
 
@@ -609,7 +671,7 @@ func _build_practice() -> void:
 	for seat: String in ["pilot", "admiral"]:
 		var role := seat
 		var b := UiKit.button("Practice range: %s" % ("Pilot" if role == "pilot" else "Admiral"), func() -> void: _start_practice(role))
-		b.tooltip_text = "Starts a practice match on the real map, in the %s seat, with the choice picked to the left. It is not remembered: every range starts from this button." % ("pilot" if role == "pilot" else "Admiral")
+		b.tooltip_text = "Starts a practice match on the real map, in the %s role, with the choice picked to the left. It is not remembered: every range starts from this button." % ("pilot" if role == "pilot" else "Admiral")
 		row.add_child(b)
 		_practice_start_buttons[role] = b
 	_practice_blurb = UiKit.label("", 13, Palette.MIST, true)

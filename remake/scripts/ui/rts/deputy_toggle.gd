@@ -75,7 +75,7 @@ static func cell(d: Deputy, cell_id: String, out: Dictionary) -> void:
 	if cell_id == "deputy":
 		out["picked"] = d.preset != "off"
 		out["sub"] = Deputy.word(d.preset)
-		out["tip"] = "The deputy: a computer Admiral that builds and researches with you and takes over the fleet when you leave the keys for 30 seconds. A press switches it %s." % ("off" if d.preset != "off" else "on (%s)" % Deputy.word(d.remembered))
+		out["tip"] = "The deputy: a computer Admiral that builds and researches with you and takes over the fleet after %d seconds without orders or flight input, even with help switched off. A press switches it %s." % [int(Absence.AWAY_TICKS / 60.0), "off" if d.preset != "off" else "on (%s)" % Deputy.word(d.remembered)]
 	else:
 		var shown := d.preset if d.preset != "off" else d.remembered
 		out["sub"] = Deputy.word(shown)

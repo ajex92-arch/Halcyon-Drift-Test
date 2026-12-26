@@ -1,6 +1,6 @@
 extends Node
 ## WHAT THIS IS: the check of the weak back and the turn cost: the Scout, Fighter and Lance Fighter
-## carry their own shield-share table (a thin rear) and a hard turn costs them speed. It prints one
+## carry their own shield-share table (a thin rear) and a hard turn costs them, and the Bomber, speed. It prints one
 ## "dogfight_tail_check: PASS <name>" or "dogfight_tail_check: FAIL <name>: <what>" line per case,
 ## PROBE lines (the speed kept by turns, never a failure), then "dogfight_tail_check: N checks, K
 ## failures" and, only when K is 0, "dogfight_tail_check: 0 failures".
@@ -17,9 +17,9 @@ extends Node
 ##     the front leaves the front at 16;
 ##   - (d) a U-turn from top speed costs speed by the rule, and the share kept is 0.74 to 0.84;
 ##   - (e) a gentle turn (0.4 of the turning speed) is free and really turns the nose;
-##   - (f) the Bomber's U-turn is free, and a Fighter at rest pays nothing;
+##   - (f) the Bomber's U-turn costs speed by the same rule (0.74 to 0.84 kept), and a Fighter at rest pays nothing;
 ##   - (g) a Snap turn costs more than a plain one;
-##   - (h) the hull stats: f_turn_cost is 0.15 on the three and 0.0 on the Bomber.
+##   - (h) the hull stats: f_turn_cost is 0.15 on the three and on the Bomber.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=dogfight_tail_check
@@ -29,7 +29,7 @@ extends Node
 
 ## One physics tick, in seconds.
 const DT := 1.0 / 60.0
-## The three small hulls that carry the thin rear and the turn cost.
+## The three small hulls that carry the thin rear (the turn cost is on the Bomber too).
 const SMALL := ["scout", "fighter", "lance"]
 ## The shield table of the three, written out (never read from the hull rows): rows Balanced,
 ## Front, Rear, Left, Right, each [front, rear, left, right].
@@ -300,12 +300,13 @@ func _case_gentle() -> void:
 		_put(s)
 
 
-## (f) The Bomber's U-turn is free (240 ticks, its turn is slow), and a Fighter at rest pays nothing.
+## (f) The Bomber's U-turn costs speed by the rule (240 ticks, its turn is slow), and a Fighter at rest pays nothing.
 func _case_free() -> void:
 	var b := _ship("bomber")
 	var r := _turn_run(b, b.f_max, 180.0, 240, false)
-	var drag_only := exp(-DRAG * DT * float(r["ticks"]))
-	_check("f bomber u-turn is free", float(r["turned"]) >= 2.5 and absf(float(r["kept"]) - drag_only) < 1.0e-4, "the nose turned %.3f rad (wanted at least 2.5), kept %.5f (the drag alone over %d ticks: %.5f)" % [r["turned"], r["kept"], r["ticks"], drag_only])
+	var ok_speed: bool = absf(float(r["final"]) - float(r["want"])) < 0.001 * float(r["start"])
+	var kept: float = r["kept"]
+	_check("f bomber u-turn costs speed", float(r["turned"]) >= 2.5 and ok_speed and kept >= 0.74 and kept <= 0.84, "the nose turned %.3f rad (wanted at least 2.5), speed %.2f of %.2f (the rule says %.2f), kept %.4f (wanted 0.74 to 0.84), %d ticks" % [r["turned"], r["final"], r["start"], r["want"], kept, r["ticks"]])
 	_put(b)
 	var s := _ship("fighter")
 	var z := _turn_run(s, 0.0, 180.0, 180, false)
@@ -322,13 +323,13 @@ func _case_snap() -> void:
 	_put(s)
 
 
-## (h) The hull stats: the turn cost is 0.15 on the three and 0.0 on the Bomber. The value is
+## (h) The hull stats: the turn cost is 0.15 on the three and on the Bomber. The value is
 ## tested for null first, so a build without the member prints FAIL and goes on.
 func _case_stats() -> void:
 	for hid: String in ["scout", "fighter", "lance", "bomber"]:
 		var s := _ship(hid)
 		var v: Variant = s.get("f_turn_cost")
-		var want := 0.0 if hid == "bomber" else TURN_COST
+		var want := TURN_COST
 		if v == null:
 			_check("h stats %s" % hid, false, "Ship has no f_turn_cost (wanted %s)" % want)
 		else:

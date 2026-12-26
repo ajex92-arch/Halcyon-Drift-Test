@@ -9,6 +9,7 @@ extends Node
 ##   1. the ring: it draws once with no script error and writes no field of the ship; it draws nothing for another ship, a dead or docked
 ##      human or a spectator; each preset draws exactly its parts and a single switched-off part is missing; a broken zone shows its caps
 ##      for one second of match time and its recovery arc; a quiet Full frame is at most 14 drawing commands;
+##      dark shields (the systems are off) draw thin tracks only, with no regrowth and no lit bracket;
 ##      then the small shield arcs on the ship's own picture (left out on the human's own ship while the ring's arcs show, back with that
 ##      part off or the command view open, kept on an enemy ship) and the ring's centre against the camera's own transform after a
 ##      teleport and at 2,000 units a second;
@@ -47,6 +48,36 @@ var _ring: ShipRing
 var _slots: Array[int] = []
 ## How many "torp_warn" cues the ring sent while the check listened.
 var _cue_count := 0
+## Where the render pose layer lives (the camera's own script holds its static functions), the script once loaded (null when the game has
+## none) and the names of its functions.
+const LAYER_PATH := "res://scripts/camera/camera_rig.gd"
+var _layer_script: Script = null
+var _layer_names := {}
+var _layer_tried := false
+
+
+## Call the render pose layer's static function `fn` with `args`, by name. Returns null when the game has no layer or the layer has no
+## such function (so this check also runs on a game without one). The answer is a Variant: test it for null before any typed use.
+func _layer(fn: String, args: Array) -> Variant:
+	if not _layer_tried:
+		_layer_tried = true
+		if ResourceLoader.exists(LAYER_PATH):
+			_layer_script = load(LAYER_PATH) as Script
+		if _layer_script != null:
+			for m: Dictionary in _layer_script.get_script_method_list():
+				_layer_names[str(m["name"])] = true
+	if _layer_script == null or not _layer_names.has(fn):
+		return null
+	return _layer_script.callv(fn, args)
+
+
+## The place the picture of `u` is drawn at: the layer's pose when the game has one, else the simulation place.
+func _drawn(u: Node2D) -> Vector2:
+	var r: Variant = _layer("pos", [u])
+	if r == null:
+		return u.global_position
+	var out: Vector2 = r
+	return out
 
 
 ## main.gd calls this once, right after the World is built.
@@ -96,6 +127,7 @@ func _run() -> void:
 	get_tree().paused = true
 	await _frames(3)
 	await _ring_part()
+	await _dark_part()
 	await _small_arcs_part()
 	await _camera_part()
 	await _warning_part()
@@ -227,6 +259,43 @@ func _ring_part() -> void:
 	_ship.energy.mode = was_mode
 
 
+## Dark shields draw thin tracks only. With full zones the drawing count cannot tell a track from a lit bracket (four either way),
+## so the ring's own choice for a zone is asked too; with empty zones the count shows it (no regrowth arc).
+func _dark_part() -> void:
+	var sh := _ship.shields
+	var was_dark := sh.dark
+	var saved_values := sh.values.duplicate()
+	var saved_since := sh.since_hit
+	var drew := {}
+	var looks := {}
+	for dark: bool in [false, true]:
+		for full: bool in [true, false]:
+			sh.dark = dark
+			sh.since_hit = sh.delay * 0.5
+			for k in 4:
+				sh.values[k] = sh.cap(k) if full else 0.0
+				_ring._broke_at[k] = -99.0
+			await _frames(2)
+			drew[[dark, full]] = _ring.drawn
+			var seen: Array[String] = []
+			for k in 4:
+				seen.append(_look(sh.values[k], dark))
+			looks[[dark, full]] = seen
+	sh.dark = was_dark
+	sh.values = saved_values
+	sh.since_hit = saved_since
+	await _frames(2)
+	var all_dark: Array[String] = ["dark", "dark", "dark", "dark"]
+	_expect(drew[[true, true]] == 6 and drew[[true, false]] == 6 and looks[[true, true]] == all_dark and looks[[true, false]] == all_dark, "F3a dark shields: four tracks and no lit bracket, no regrowth (%d commands full and %d empty, wanted 6 and 6; choice %s)" % [drew[[true, true]], drew[[true, false]], looks[[true, true]]])
+	var lit_ok: bool = looks[[false, true]].all(func(v: String) -> bool: return v == "" or v == "lit") and looks[[false, false]].all(func(v: String) -> bool: return v == "" or v == "broken")
+	_expect(drew[[false, true]] == 6 and drew[[false, false]] == 10 and lit_ok, "F3b lit shields draw as before (%d commands full and %d empty, wanted 6 and 10)" % [drew[[false, true]], drew[[false, false]]])
+
+
+## The ring's choice for a zone holding `value` points on shields that are `dark`, or "" when the ring has no such choice.
+func _look(value: float, dark: bool) -> String:
+	return String(_ring.call("zone_look", value, dark)) if _ring.has_method("zone_look") else ""
+
+
 ## Make ship picture `v` draw its shield arcs' kept picture again (a new picture key: DrawParts.version moves one, and stays there) and say how many times its
 ## small arcs (ShieldArcs.draw) were drawn in the frames that follow. `in_mode3` holds the command view open only while the picture is told
 ## what it looks like (the decision is kept for the drawing), and shuts it before any frame passes, as the other cases here do.
@@ -300,19 +369,34 @@ func _camera_part() -> void:
 	for cs: Array in cases:
 		var bad := 0
 		var worst := 0.0
+		var bad_v := 0
+		var worst_v := 0.0
+		var vis := _ship.get_node_or_null("Visual") as ShipVisual
 		for i: int in int(cs[2]):
 			cam._free_pos += cs[1] as Vector2
 			cam.global_position += cs[1] as Vector2
 			cam._process(0.016)
+			if vis != null:
+				vis._process(0.016)
 			_ring.queue_redraw()
 			await _frames(1)
-			var want := get_viewport().get_canvas_transform() * _ship.global_position
+			var want := get_viewport().get_canvas_transform() * _drawn(_ship)
 			var off := _ring.last_c.distance_to(want)
 			worst = maxf(worst, off)
+			# The ring's centre against the ship picture's own place (the place the picture is drawn at, read after the camera and the picture ran).
+			if vis == null:
+				bad_v += 1
+			else:
+				var off_v: float = _ring.last_c.distance_to(get_viewport().get_canvas_transform() * vis.global_position)
+				worst_v = maxf(worst_v, off_v)
+				if off_v > 0.01:
+					bad_v += 1
 			if off > 0.5:
 				bad += 1
 		print("PROBE ship_ring_check: %s: %d of %d frames off by more than half a pixel, worst %.2f px" % [str(cs[0]), bad, int(cs[2]), worst])
 		_expect(bad == 0, "the ring's centre is the frame's own camera transform times the ship's place after %s (%d frames off, worst %.2f px)" % [str(cs[0]), bad, worst])
+		print("PROBE ship_ring_check: %s: the ring centre is %.4f px from the ship picture's place at worst (%d frames above 0.01 px); the drawn place is %s, the simulation place %s" % [str(cs[0]), worst_v, bad_v, str(_drawn(_ship)), str(_ship.global_position)])
+		_expect(bad_v == 0, "the ring's centre is 0 px from the ship picture's own place after %s (%d frames off, worst %.4f px)" % [str(cs[0]), bad_v, worst_v])
 	await _park()
 
 
@@ -437,7 +521,7 @@ func _warning_part() -> void:
 	Game.ring_parts_off = PackedStringArray(["warning_marks"])
 	world.time = t0 + 2.0
 	await _frames(3)
-	_expect(_cue_count == 2 and _ring.marks.is_empty(), "with the torpedo warning switched off there are no marks and no beep")
+	_expect(_cue_count == 3 and _ring.marks.size() == 1, "with the torpedo warning switched off the marks are worked out and the beep goes on")
 	Game.ring_parts_off = PackedStringArray()
 	Events.cue.disconnect(_on_cue)
 	world.time = t0
@@ -804,6 +888,9 @@ func _find_button(node: Node, text: String) -> Button:
 
 ## The pause menu's words for ring part `id`.
 func _label_of(id: String) -> String:
+	# With damage_model on the hull arc shows the ship's function, and its switch says so.
+	if id == "hull_arc" and Game.variant_for(Game.human_team, "damage_model") == "on":
+		return "Ship function arc"
 	for p: Dictionary in ShipRingParts.PARTS:
 		if String(p["id"]) == id:
 			return String(p["label"])

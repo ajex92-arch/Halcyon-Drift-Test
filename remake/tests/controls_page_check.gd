@@ -138,7 +138,7 @@ func _speed() -> void:
 	_check("the 0.75x button sets 0.75x", world.speed.factor == 0.75)
 	for f: int in [150, 200]:
 		_check("the row has %d only if the faster list has it" % f, row._buttons.has(f) == fast.has(f))
-	_check("with no faster speeds the row says so", not fast.is_empty() or row._note.text == "faster: with the orders stage", row._note.text)
+	_check("with no faster speeds the row says so", not fast.is_empty() or row._note.text == "Fast play unavailable", row._note.text)
 	row.show_blocked(SpeedControl.ONLINE)
 	var all_off := true
 	for b: Button in row._buttons.values():
@@ -233,7 +233,7 @@ func _page() -> void:
 		page.show_mode(m)
 		_check("tab %s lists rows" % m, page.rows_part.buttons.size() >= 20, str(page.rows_part.buttons.size()))
 	page.show_mode("home")
-	_check("the Home tab has the layout picker", page._pickers.visible and page._pickers.get_child_count() >= 3)
+	_check("the Home tab has the layout picker", page._pickers.visible and page._pickers.get_child_count() >= 2)
 	page.show_mode("flying")
 	_check("the Flying tab has only the wing commands picker (no layout picker)", page._pickers.visible and page._pickers.get_child_count() >= 2)
 	# Step 2: capture and Esc.

@@ -45,6 +45,10 @@ var source_size := Rules.SIZE_SMALL
 var source_is_minion := false
 ## True when a pilot ship (human or AI pilot) dealt the hit.
 var source_is_pilot := false
+## True for the note of a slow death (ShipLife.slow_note()): no hit, the drain took the last of the crew.
+var slow := false
+## True for the end of an abandoned ship's wreck (ShipWreck.finish()): its captain left alive, so it is no pilot's death.
+var wreck := false
 ## The PilotProfile of that pilot, if any (for bounties and assists).
 var source_profile: RefCounted = null
 ## Where the hit came from (world position). The shield zone facing this

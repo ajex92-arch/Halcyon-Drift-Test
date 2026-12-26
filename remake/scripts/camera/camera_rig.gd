@@ -190,6 +190,9 @@ func setup(w: World) -> void:
 	# Step 0: the camera keeps working while the match is paused, so a paused
 	# match can be looked around (the rest of the match stops, as before).
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# The camera's picture runs before every other node's _process, so the render pose layer's clock (advance()) is current before any ship
+	# picture reads the drawn places.
+	process_priority = -100
 	# Step 1: the starting spot (also the free camera's goal): in front of the
 	# human's own mothership, toward the middle of the map.
 	var home: Vector2 = w.map.mothership_pos[w.human_team]
@@ -422,6 +425,10 @@ func _notification(what: int) -> void:
 ## (plus look-ahead and edge peek), or toward the mothership when there is
 ## no ship. It also runs while the match is paused (see the top of the file).
 func _process(dt: float) -> void:
+	# The render pose layer's clock first: it stamps this frame's picture time before anything below can return (a text box with the keyboard does).
+	if not pause_hold(get_tree().paused): advance()
+	# Once the match is over no tick comes: from this picture on nothing is drawn by the tick fraction (asked before the return and the move below).
+	set_over(world != null and world.phase != "play")
 	_end_stale_drag()
 	if world == null or _typing():
 		return
@@ -453,6 +460,11 @@ func _redraw_if_paused() -> void:
 	world.effects.queue_redraw()
 	for u: Unit in world.units:
 		var v := u.get_node_or_null("Visual") as CanvasItem
+		if v != null:
+			v.queue_redraw()
+	# A lying wreck is in no list of units, and its seconds are written at one size on screen.
+	for s: Ship in world.wrecks:
+		var v := s.get_node_or_null("Visual") as CanvasItem
 		if v != null:
 			v.queue_redraw()
 	for n in world.get_children():
@@ -492,7 +504,7 @@ func _move(dt: float) -> void:
 	# camera where it is (they are still commanding the map).
 	var s := followed()
 	if s != null and not _was_flying and world.human_role == "pilot":
-		_free_pos = s.global_position
+		_free_pos = CameraRig.pos(s)
 		pulse_return()
 	# A ship of the pilot's own ends a teammate watch, and a follow camera that the watch made free comes back.
 	if s != null:
@@ -565,9 +577,9 @@ func _move(dt: float) -> void:
 	# moving, plus the edge peek.
 	var want: Vector2
 	if s != null:
-		var aim := (world.mouse_world() - s.global_position)
+		var aim := (world.mouse_world() - CameraRig.pos(s))
 		var look := aim.limit_length(view.x * 0.12)
-		want = s.global_position + look + s.velocity * 0.25
+		want = CameraRig.pos(s) + look + s.velocity * 0.25
 		_edge_peek(dt, view)
 		want += peek
 	else:
@@ -635,7 +647,7 @@ func _home_spot() -> Vector2:
 	var ms := world.mothership(world.human_team)
 	if ms == null or not is_instance_valid(ms):
 		return global_position
-	return ms.global_position + Vector2.from_angle(ms.rotation) * 900.0
+	return CameraRig.pos(ms) + Vector2.from_angle(CameraRig.rot(ms)) * 900.0
 
 
 ## Is the Space key ("center_on_ship") down, or was it pressed this frame, or
@@ -659,15 +671,15 @@ func _center_goal(s: Ship) -> Vector2:
 		if world.human_role == "pilot":
 			var view := get_viewport_rect().size / maxf(0.02, zoom.x)
 			var grow := clampf((_hold_t - PILOT_HOLD_DELAY) / PILOT_HOLD_RAMP, 0.0, 1.0)
-			return s.global_position + _cap_offset(off + pilot_lean(s, view) * grow, s, view)
-		return s.global_position + off
+			return CameraRig.pos(s) + _cap_offset(off + pilot_lean(s, view) * grow, s, view)
+		return CameraRig.pos(s) + off
 	return _home_spot()
 
 
 ## S1: the lean of a pilot's camera for ship `s`: PILOT_LEAN of the way from the ship to the mouse pointer, at most PILOT_LEAN_CAP of
 ## half of the view's width (`view` is the view size in world units).
 func pilot_lean(s: Ship, view: Vector2) -> Vector2:
-	return ((world.mouse_world() - s.global_position) * PILOT_LEAN).limit_length(view.x * 0.5 * PILOT_LEAN_CAP)
+	return ((world.mouse_world() - CameraRig.pos(s)) * PILOT_LEAN).limit_length(view.x * 0.5 * PILOT_LEAN_CAP)
 
 
 ## S1: where a pilot's follow camera aims for ship `s`: the ship plus the lean plus a look-ahead along the velocity (the camera rests
@@ -681,7 +693,7 @@ func pilot_goal(s: Ship, view: Vector2) -> Vector2:
 		var idx := Rules.size_index(s.size_class)
 		var ahead := s.velocity * float(PILOT_AHEAD[idx])
 		off += ahead.limit_length(view.x * PILOT_AHEAD_CAP) + s.velocity * float(PILOT_SETTLE[idx])
-	return s.global_position + _cap_offset(off, s, view)
+	return CameraRig.pos(s) + _cap_offset(off, s, view)
 
 
 ## S1: `off` (the camera's offset from the ship) kept short enough that the ship stays on screen (PILOT_OFFSET_CAP of the view's
@@ -806,3 +818,175 @@ func _home_key(id: String) -> float:
 ## would count as "at the edge" and pan the camera without end.
 func _pointer_inside(mp: Vector2, vs: Vector2) -> bool:
 	return Rect2(Vector2.ZERO, vs).has_point(mp)
+
+
+# --- the render pose layer -----------------------------------------------------------------------------------------------
+# WHAT THIS IS: the picture's own place and heading of every unit, a value between where the unit stood at the start of the last
+# world tick (Unit.prev_pos, prev_rot) and where it stands now. The simulation takes a tick 60 times a second and moves a ship up to
+# about 15 units across one tick, while the pictures come at the screen's rate: drawn at the simulation place a fast ship steps in the
+# picture, and the camera that follows it steps with it. Everything that is drawn in world space reads pos(), rot() or lerp_shot()
+# here; the simulation never does (it reads Unit.global_position and rotation as always), so no tick is changed by this layer.
+# HOW IT WORKS: World calls mark_tick() at the start of every tick (after it has had every unit remember its place); the camera calls
+# advance() at the start of every picture. alpha() is the share of one tick that has passed at the picture's time, from absolute time:
+# (picture time - the last tick's time) / the tick's length. The tick's time is its scheduled time (the last one plus one period), not
+# the wall time its step happens to run at: Godot runs a frame's physics steps back to back at the frame's start, so a wall-time stamp
+# would be quantized to whole pictures. The picture is one tick behind the simulation (up to about 17 ms at normal speed).
+# A unit that jumped farther than a ship can fly in two ticks (a launch, a teleport) is drawn at its new place at once, not gliding.
+# The tick's length is kept as a fraction of a microsecond (a tick is 16666.67 us, and a whole number would drift 0.67 us a tick, a tick's
+# worth of phase in half a minute). The stamp follows the EARLIEST tick: it is the last stamp plus one period, but never later than the
+# clock's time at the tick, so a tick that came sooner than scheduled pulls the phase back to it and no stamp stands in the future (two ticks
+# in one frame would otherwise leave one). A run with no window (a headless check is not paced, so a picture's time says nothing about the
+# tick) draws every picture on the simulation place: alpha is 1, unless a test supplies the clock. While the match is paused the camera
+# does not advance the picture clock, so alpha and every drawn place hold still; at the first picture after the pause the stamp moves on by
+# the time that passed while paused, so the picture goes on from the share it held and does not jump to the end of a tick.
+# WHICH CLOCK IS LIVE: in a window on the real clock, at normal world speed or faster, alpha() is the engine's physics interpolation
+# fraction. Measured in real windowed runs at 144 pictures a second, the stamp rule above still let the ship's drawn step swing by about
+# 11 px from picture to picture, while the drawn step under the engine's fraction swung by under 0.1 px, so the fraction is live. The
+# stamp rule serves a slowed world and the tests that supply their own clock.
+# WHEN THE MATCH IS OVER (the world's phase is no longer "play") no tick comes any more while the engine's fraction keeps cycling, so
+# alpha() is 1 and nothing that is drawn moves from the tick fraction. The camera says so each picture (set_over); a tick clears it.
+# WHO USES IT: World (mark_tick), CameraRig (advance), the pictures of ships and units, the ring, the cues, the cards, the shots'
+# drawing and the world-space marks. The test hooks now_usec() and set_test_clock() let a check drive time by hand.
+
+## The largest distance a unit may move across one tick and still be drawn gliding: twice the speed of the fastest craft (900 units a
+## second) over a tick (60 a second). Farther than this is a jump (launch, teleport) and is drawn at the new place at once.
+const POSE_SNAP_UNITS := 30.0
+## The same for the heading: a turn of more than this many radians across one tick is a jump.
+const POSE_SNAP_RAD := 0.5
+## Unit.prev_pos holds this until the first tick has run, and the layer then draws the unit where it is.
+const POSE_UNSET := 1.0e12
+
+## The test clock (microseconds) or -1 for the real clock.
+static var _test_clock: int = -1
+## The picture time stamped by advance().
+static var _pic_usec: int = 0
+## The scheduled time of the last world tick (microseconds, a fraction is kept), and whether there was one since the clock last changed.
+static var _last_tick_usec: float = 0.0
+static var _has_tick: bool = false
+## The nominal real length of one world tick (microseconds, a fraction is kept), as World last said.
+static var _tick_period_usec: float = 16667.0
+## Whether this run has no window: 1 yes, 0 no, -1 not asked yet (asked once, by _headless_pin()).
+static var _headless: int = -1
+## The picture time of the last advance() before a pause, while the match is paused; -1 when it is not (see pause_hold()).
+static var _paused_at_usec: int = -1
+## The world speed factor World last said (1.0 is normal speed). alpha() uses the engine's fraction only at normal speed or faster.
+static var _world_factor: float = 1.0
+## The last alpha the engine's fraction gave, held while the match is paused.
+static var _last_alpha: float = 1.0
+## Is the match over? CameraRig._process says so each picture and mark_tick() clears it; while it is true alpha() is 1. One flag: one world is drawn at a time.
+static var _over: bool = false
+
+
+## The layer's one time source: the test clock's value when a test set one, else the engine's microsecond clock.
+static func now_usec() -> int:
+	if _test_clock >= 0:
+		return _test_clock
+	return Time.get_ticks_usec()
+
+
+## Test hook: use `t_usec` microseconds as the layer's time (-1 gives the real clock back). A check that runs ticks and pictures inside
+## one call has no real time passing, so it supplies the time by hand. The tick stamps are cleared when the clock changes between the
+## real and a test one (the next tick is a first tick). Game code never calls this.
+static func set_test_clock(t_usec: int) -> void:
+	var was_test: bool = _test_clock >= 0
+	var is_test: bool = t_usec >= 0
+	if was_test != is_test:
+		_has_tick = false
+	_test_clock = t_usec if is_test else -1
+
+
+## Stamp the picture time. CameraRig._process calls it once per frame, first.
+static func advance() -> void:
+	_pic_usec = now_usec()
+
+
+## Is this a run with no window? Asked of the engine once and remembered. A headless run is not paced to the screen, so the time of a
+## picture says nothing about the tick: alpha() then draws on the simulation place (a test clock still works as set).
+static func _headless_pin() -> bool:
+	if _headless < 0:
+		_headless = 1 if DisplayServer.get_name() == "headless" else 0
+	return _headless == 1
+
+
+## World calls this at the start of every tick, after the units have remembered their places. `period_usec` is the nominal real length of
+## one tick (the tick's length over the engine's time scale and the world speed below 1), a fraction of a microsecond kept. The stamp is
+## the tick's scheduled time and follows the earliest tick: the last stamp plus one period, but never later than the clock's time now; it
+## is reset to the clock's time when it and the schedule are more than one period apart (the first tick, a pause, a hitch, a speed change,
+## a test clock set or given back). `factor` is the world speed factor: alpha() takes the engine's fraction only at normal speed or faster.
+static func mark_tick(period_usec: float, factor: float = 1.0) -> void:
+	var now: float = float(now_usec())
+	_world_factor = factor
+	_tick_period_usec = maxf(period_usec, 1.0)
+	if not _has_tick or absf(now - (_last_tick_usec + _tick_period_usec)) > _tick_period_usec:
+		_last_tick_usec = now
+	else:
+		_last_tick_usec = minf(_last_tick_usec + _tick_period_usec, now)
+	_has_tick = true
+	# A tick ran, so a match runs.
+	_over = false
+
+
+## Say whether the match is over: while it is, alpha() is 1. CameraRig._process says so every picture; a check calls it by name.
+static func set_over(over: bool) -> void:
+	_over = over
+
+
+## The pause hold. CameraRig._process asks it with the tree's pause flag before it stamps a picture: while the match is paused it returns
+## true (the picture clock stands still, so alpha and every drawn place hold), remembering the picture time of the last advance() before
+## the pause. At the first call after the pause it moves the tick stamp on by the time that passed while paused, so alpha goes on from the
+## value it held, and returns false. With no pause it returns false and changes nothing.
+static func pause_hold(paused: bool) -> bool:
+	if paused:
+		if _paused_at_usec < 0:
+			_paused_at_usec = _pic_usec
+		return true
+	if _paused_at_usec >= 0:
+		_last_tick_usec += float(now_usec() - _paused_at_usec)
+		_paused_at_usec = -1
+	return false
+
+
+## How far through the current tick the picture is, 0 to 1: (picture time - the last tick's time) / the tick's length. 1 before the
+## first tick, in a headless run with the real clock (the pin), and while the world takes no ticks (a pause): the picture then stands on
+## the current place. In a window on the real clock, at normal world speed or faster, alpha is the engine's own physics interpolation
+## fraction (held while paused): it is the share of the tick the engine has run since its last step, so it needs no clock of ours. Below
+## normal speed, and on a test clock, the stamp rule above gives alpha.
+## Once the match is over (set_over) alpha is 1, in every case above.
+static func alpha() -> float:
+	if _over:
+		return 1.0
+	if _headless_pin() and _test_clock < 0:
+		return 1.0
+	if _test_clock < 0 and _world_factor >= 1.0:
+		if _paused_at_usec < 0:
+			_last_alpha = clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+		return _last_alpha
+	if not _has_tick:
+		return 1.0
+	return clampf((float(_pic_usec) - _last_tick_usec) / _tick_period_usec, 0.0, 1.0)
+
+
+## The place the picture of `u` is drawn at: a unit's place between its last tick's start and now; any other node's place as it is.
+static func pos(u: Node2D) -> Vector2:
+	var un: Unit = u as Unit
+	if un == null:
+		return u.global_position
+	var cur: Vector2 = un.global_position
+	if un.prev_pos.x > POSE_UNSET * 0.5 or cur.distance_to(un.prev_pos) > POSE_SNAP_UNITS:
+		return cur
+	return un.prev_pos.lerp(cur, alpha())
+
+
+## The heading the picture of `u` is drawn at (radians), the same way.
+static func rot(u: Node2D) -> float:
+	var un: Unit = u as Unit
+	if un == null:
+		return u.rotation
+	if un.prev_pos.x > POSE_UNSET * 0.5 or absf(angle_difference(un.prev_rot, un.rotation)) > POSE_SNAP_RAD:
+		return un.rotation
+	return lerp_angle(un.prev_rot, un.rotation, alpha())
+
+
+## A shot's drawn place: between where it was one tick ago (`a`) and where it is (`b`).
+static func lerp_shot(a: Vector2, b: Vector2) -> Vector2:
+	return a.lerp(b, alpha())

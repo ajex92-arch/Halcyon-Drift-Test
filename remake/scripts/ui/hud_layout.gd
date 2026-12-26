@@ -124,11 +124,15 @@ func apply() -> void:
 
 
 ## The y position (pixels from the top) where a big panel whose left edge is
-## at x = `left` starts: GAP under the top bar, and also under the "me" panel
+## at x = `left` starts: GAP under the top bar (and a pilot's strip below it), and also under the "me" panel
 ## if the panel reaches over it. The "me" panel is measured without its
 ## earnings log, which is hidden while a panel is open.
 func panel_top(left: float) -> float:
 	var top := hud.top_bar.offset_top + hud.top_bar.get_combined_minimum_size().y
+	# A pilot's strip sits right under the bar (PilotStrip._place()): a big panel starts under the strip. The pause card
+	# keeps the room it has without the strip (it is drawn over the strip), so the strip is not counted while it shows.
+	if hud.pilot_strip != null and hud.pilot_strip.will_show() and not (hud.pause_menu != null and hud.pause_menu.visible):
+		top += PilotStrip.GAP + hud.pilot_strip.get_combined_minimum_size().y
 	if left < hud.me_panel.offset_left + hud.me_panel.get_combined_minimum_size().x + GAP:
 		top = maxf(top, hud.me_panel.offset_top + hud.me_panel.base_height())
 	return top + GAP

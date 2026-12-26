@@ -106,6 +106,15 @@ func _ally_of(mine: Ship) -> Ship:
 	return null
 
 
+## Make ship `s` whole again. With damage_model on a small craft dies by its cockpit, not by its hull number, so the
+## parts are mended too (with damage_model off it has none and the hull is all there is).
+func _make_whole(s: Ship) -> void:
+	s.hull = s.hull_max
+	if s.parts != null:
+		for i in s.parts.count():
+			s.parts.mend(i, int(s.parts.rows[i]["hp_max"]))
+
+
 ## The whole check, then the summary lines and quit.
 func _run() -> void:
 	_me = world.human.ship if world.human != null else null
@@ -264,12 +273,12 @@ func _chain() -> void:
 	# B2: the hull takes damage.
 	_set_zones(_foe, 0.0)
 	_foe.armour = null
-	_foe.hull = _foe.hull_max
+	_make_whole(_foe)
 	_reset()
 	ret = world.combat.apply_damage(_foe, _hit_of(_me, 30.0, from))
 	_check("chain: own shot on the hull plays shot_hull once", ret > 0.0 and _same(_heard(), {"shot_hull": 1}), "hull %s, heard %s" % [str(ret), str(_heard())])
 	_foe.armour = armour_was
-	_foe.hull = _foe.hull_max
+	_make_whole(_foe)
 	# B3: the hit empties a zone.
 	_set_zones(_foe, 1.0)
 	_reset()
@@ -283,7 +292,7 @@ func _chain() -> void:
 	_reset()
 	var t0 := Time.get_ticks_msec()
 	for i in 30:
-		_foe.hull = _foe.hull_max
+		_make_whole(_foe)
 		world.combat.apply_damage(_foe, _hit_of(_me, 30.0, from))
 	var loop_ms := Time.get_ticks_msec() - t0
 	var burst: Variant = _heard()
@@ -295,7 +304,7 @@ func _chain() -> void:
 	else:
 		_check("chain: 30 own hull hits in one frame play shot_hull once", _same(burst, {"shot_hull": 1}), "heard %s, loop %d ms" % [str(burst), loop_ms])
 	_foe.armour = armour_was
-	_foe.hull = _foe.hull_max
+	_make_whole(_foe)
 	# B5: an enemy hit on your ship (the old sound, at your ship).
 	var me_saved := _save_shields(_me)
 	var me_hull := _me.hull
@@ -349,6 +358,11 @@ func _chain() -> void:
 	_set_zones(_foe, 0.0)
 	_foe.armour = null
 	_foe.hull = 1.0
+	if _foe.by_function and _foe.parts != null and _foe.parts.cockpit >= 0:
+		# Its death is its cockpit's: one unit of it left.
+		_make_whole(_foe)
+		_foe.parts.hp[_foe.parts.cockpit] = 1
+		_foe.follow_meter()
 	_reset()
 	world.combat.apply_damage(_foe, _hit_of(_me, 30.0, from))
 	var dead := not is_instance_valid(_foe) or not _foe.alive

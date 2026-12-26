@@ -113,13 +113,21 @@ func _pct(u: Variant) -> int:
 	return 0 if (not is_instance_valid(u) or not (u as Unit).alive) else int((u as Unit).total_frac() * 100.0)
 
 
-## Let `n` ticks pass (the enemies stay visible).
+## Let `n` ticks pass (the enemies stay visible). They are marked seen before every tick and once more after the last
+## one: a sight refresh in that tick clears the mark of an enemy past our ships' sight, and an order given next would be
+## refused as not in sight.
 func _ticks(n: int) -> void:
 	for i in n:
-		for e: Variant in _enemies:
-			if is_instance_valid(e):
-				(e as Ship).visible_mask |= 1
+		_show_enemies()
 		await get_tree().physics_frame
+	_show_enemies()
+
+
+## Mark every enemy of the case as seen by team 0.
+func _show_enemies() -> void:
+	for e: Variant in _enemies:
+		if is_instance_valid(e):
+			(e as Ship).visible_mask |= 1
 
 
 ## Team `t`'s production.
@@ -361,6 +369,7 @@ func _route_far(point: Vector2, squad_brain: bool) -> float:
 ## Fighting: the idle rule, the leashes and the fire stances.
 func _cases_item1_fight() -> void:
 	await _attack_under_hold_fire()
+	await _hold_fire_on_move()
 	if not _built():
 		for n in ["idle rule: a squadron with no order fights what comes into the scan radius and returns to its anchor",
 				"leash: the chase numbers of hold, manoeuvre and roam", "leash: a hold squadron picks inside the scan radius and not outside it",
@@ -452,9 +461,58 @@ func _attack_under_hold_fire() -> void:
 	sq.fire_stance = 2
 	var tgt := _enemy(spot + Vector2(2500.0, 0.0), "logistics")
 	await _ticks(5)
-	await _order(OrderKinds.ATTACK, [sq.id], "unit", tgt.uid)
+	var r := await _order(OrderKinds.ATTACK, [sq.id], "unit", tgt.uid)
 	await _ticks(1500)
-	_check("item1 fire stance: a direct Attack beats hold fire", _hurt(tgt), "enemy at %d" % _pct(tgt))
+	_check("item1 fire stance: a direct Attack beats hold fire", r == "" and _hurt(tgt), "refusal '%s', enemy at %d" % [r, _pct(tgt)])
+
+
+## Hold fire set in the middle of a fight holds on a Move too: from the next think on the squadron has no target and no
+## ship of it fires. At will (the control) the leading ship still takes its shots on the way.
+func _hold_fire_on_move() -> void:
+	for fire: int in [2, 0]:
+		_reset()
+		var spot := _lane_start()
+		var sq := _spawn(0, "flak", 3, spot)
+		var foe := _enemy(spot + Vector2(0.0, -500.0), "battlecruiser")
+		await _ticks(5)
+		var before := await _shots(sq, foe, 180)
+		await _order(OrderKinds.SET_STANCE, [sq.id], "none", 0, {"fire": fire})
+		await _order(OrderKinds.MOVE, [sq.id], "point", Vector2i(spot + Vector2(3000.0, 0.0)))
+		await _ticks(SquadronRules.THINK_EVERY)
+		var after := await _shots(sq, foe, 120)
+		var detail := "in the fight before: shots %d; after the order: shots %d, of the leading ship %d, ticks with a target %d" % [before[0], after[0], after[1], after[2]]
+		if fire == 2:
+			_check("item1 fire stance: hold fire set in a fight empties the target on a Move", before[0] > 0 and after[2] == 0, detail)
+			_check("item1 fire stance: hold fire set in a fight silences every ship on a Move", before[0] > 0 and after[0] == 0, detail)
+		else:
+			_check("item1 fire stance: at will the leading ship still shoots on a Move (control)", before[0] > 0 and after[1] > 0, detail)
+
+
+## Run `ticks` ticks with `foe` kept whole and count: [shots of the ships of `sq`, shots of its leading ship, ticks on
+## which the squadron had a target]. Automatic guns (point defence) pick their own targets whatever the stance and are
+## not counted.
+func _shots(sq: Squad, foe: Ship, ticks: int) -> Array[int]:
+	var out: Array[int] = [0, 0, 0]
+	for i in ticks:
+		foe.hull = foe.hull_max
+		foe.shields.fill()
+		var cds: Array = []
+		var ships := _ships(sq)
+		for s in ships:
+			for m: WeaponMount in s.mounts:
+				cds.append(m.cd)
+		await _ticks(1)
+		var k := 0
+		for s in ships:
+			for m: WeaponMount in s.mounts:
+				if m.mount_type != WeaponMount.AUTO and m.cd > float(cds[k]) + 0.001:
+					out[0] += 1
+					if s.uid == int(sq.engine.get("guide", -1)):
+						out[1] += 1
+				k += 1
+		if int(sq.engine.get("target", 0)) != 0:
+			out[2] += 1
+	return out
 
 ## Put one hunting turret and a held ship together as standin_hold_check does and return the farthest the ship got from its
 ## place in 600 ticks (-1 when the scenario cannot be made). `kind` is the order ("" for none).
@@ -812,7 +870,7 @@ func _cases_item3() -> void:
 	if not _built():
 		_fail_all(["item3 stop: clears a goal and its one-off", "item3 hold: pauses the goal and a later Move returns to it", "item3 hold: a new goal after a Hold replaces it",
 			"item3 stance: SET_STANCE and SET_FORMATION change the record and the brain obeys at the next think", "item3 stance: a Move no longer resets a Roam squadron's stance",
-			"item3 stance: nine fire and move stance pairs each keep the current target when changed", "item3 stance: Hold keeps the hold leash by the order, not by the stored stance"])
+			"item3 stance: nine fire and move stance pairs keep the current target when changed, hold fire drops it", "item3 stance: Hold keeps the hold leash by the order, not by the stored stance"])
 		return
 	var P := _lane_start()
 	_reset()
@@ -864,9 +922,9 @@ func _cases_item3() -> void:
 			sq.fire_stance = f
 			sq.move_stance = m
 			TH.think(world, sq)
-			if first != foe.uid or int(sq.engine.get("target", 0)) != foe.uid:
+			if first != foe.uid or int(sq.engine.get("target", 0)) != (0 if f == 2 else foe.uid):
 				bad += "(%d,%d) " % [f, m]
-	_check("item3 stance: nine fire and move stance pairs each keep the current target when changed", bad == "", "lost at " + bad)
+	_check("item3 stance: nine fire and move stance pairs keep the current target when changed, hold fire drops it", bad == "", "wrong at " + bad)
 
 
 ## Merge: two short squadrons, a leftover, the refusals, the host's goal, the emptied donor, and the replay.
@@ -1002,7 +1060,7 @@ func _cases_item5() -> void:
 	var before := str(sq.goal)
 	var why: String = RSO.goal_at(ov, enemy.global_position)
 	await _ticks(3)
-	_check("item5 cells: Goal on an enemy ship is refused with the Harass text", why == "Harass: comes with a later stage" and str(sq.goal) == before, why)
+	_check("item5 cells: Goal on an enemy ship is refused with the Harass text", why == "Right-click ends Goal; right-click again to attack." and str(sq.goal) == before, why)
 	RSO.goal_at(ov, friend.global_position)
 	await _ticks(3)
 	var g_escort := str(sq.goal.get("kind", "")) == OrderKinds.ESCORT

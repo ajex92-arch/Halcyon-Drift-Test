@@ -12,7 +12,7 @@ extends Node
 ##   - Slots: a squadron's ships stand at the mothership's launch spots numbered from the
 ##     record's id modulo 5, wrapping, one spot each; a corvette takes the first one.
 ##   - One tick: the ships of a squadron appear on one tick, one "ship_built" each.
-##   - States: "waiting: ore (needs N)", "building N%", "waiting: mothership" and gone.
+##   - States: "waiting: funds (needs N)", "building N%", "waiting: mothership" and gone.
 ##   - Warp: the streak starts for the last 240 ticks ("launching"), the spot is the first free
 ##     one of the seven angles, found again after the mothership moved and skipping what
 ##     stands there; the ship is not in the game until the last tick.
@@ -22,6 +22,9 @@ extends Node
 ##     back into the lane job, no dock.
 ##   - Bought orders: the Admiral's Move, Hold and Stop for a bought squadron go through the order queue,
 ##     every named squadron is checked and written, the stand-in holds the point, and Guard is refused.
+##   - Freed units: a ship that died and was freed since the hashes were filled is still in them; it blocks no warp spot and raises no error.
+##   - Freed units in the reticle pick: a ship that died and was freed since the hash was filled is still in it; the pick (SquadOrders.candidates_at) skips it, lists the live ones and raises no error.
+##   - Freed units in the fog and the aura: a unit that died and was freed since the hash was filled is still in it; WorldVisibility.touching and WorldSupport.support_pass skip it, act on the live ones and raise no error.
 ##   - Fleet limit: reserved at the start, the living ships count, a dead ship gives its place
 ##     back, a repeat stops at the limit and at the list depth.
 ##
@@ -46,6 +49,12 @@ var fails := 0
 var checks := 0
 ## True once the cases have run (they all run in the first tick).
 var _ran := false
+## How many of the two freed-hash scenes reached their point (printed before the end line).
+var _freed_reached := 0
+## How many of the freed-pick scenes reached their point (printed before the end line).
+var _pick_reached := 0
+## How many of the two W2 freed-unit scenes reached their point (printed before the end line).
+var _w2_reached := 0
 
 
 ## main.gd calls this once, right after the World is built.
@@ -67,7 +76,13 @@ func _physics_process(_dt: float) -> void:
 	_stand_in_cases()
 	_bought_order_cases()
 	_limit_cases()
+	_freed_hash_cases()
+	_freed_pick_cases()
+	_freed_w2_cases()
 	_reset(0.0)
+	print("arrival_check REACHED freed_hash: %d of 2" % _freed_reached)
+	print("arrival_check REACHED freed_pick: %d of 1" % _pick_reached)
+	print("arrival_check REACHED freed_w2: %d of 2" % _w2_reached)
 	print("arrival_check: %d failures (%d checks)" % [fails, checks])
 	get_tree().quit()
 
@@ -190,7 +205,7 @@ func _state_cases() -> void:
 	var cur: int = world.events_rts.next_index(0)
 	var it := p.add_ship("fighter", 3)
 	_run(2)
-	_check("states: waiting for ore says what it needs", p.state_text(it) == "waiting: ore (needs 350)", p.state_text(it))
+	_check("states: waiting for ore says what it needs", p.state_text(it) == "waiting: funds (needs 350)", p.state_text(it))
 	_ts().treasury = 5000.0
 	_run(1)
 	_check("states: started it says building 0%", p.state_text(it) == "building 0%", p.state_text(it))
@@ -284,6 +299,286 @@ func _crew_ship_at(at: Vector2) -> Ship:
 	return s
 
 
+## How many entries of spatial hash `h` within `rad` of `p` are freed instances.
+func _stale_in(h: SpatialHash, p: Vector2, rad: float) -> int:
+	var found: Array = []
+	h.query(p, rad, found)
+	var n := 0
+	for v: Variant in found:
+		if not is_instance_valid(v):
+			n += 1
+	return n
+
+
+## A crew Destroyer of team 0 standing at `at`, made through the yard, still; null when the fleet limit has no room.
+func _crew_destroyer_at(at: Vector2) -> Ship:
+	var it := _prod().spawn_now("destroyer", 1)
+	if it.is_empty():
+		return null
+	var sq: Squad = world.squads.get(int(it["squad"])) as Squad
+	var s := _ships_of(sq)[0] as Ship
+	s.global_position = at
+	s.velocity = Vector2.ZERO
+	s.controller = null
+	return s
+
+
+## A unit that died and was freed after the spatial hashes were filled is still in them until the next rebuild: it must not block a warp spot and must raise no error. The units are freed by hand (Node.free), because a queue_free would act only after this first tick.
+func _freed_hash_cases() -> void:
+	_reset(9000.0)
+	_unlock_capital()
+	var ms := _ms()
+	var r := float(Ships.get_def("destroyer")["radius"])
+	var clear := r + RtsHulls.WARP_CLEAR
+	var dist := ms.half_len + ms.beam * 0.5 + r + 200.0
+	var first_at := ms.global_position + Vector2.from_angle(ms.rotation + deg_to_rad(90.0)) * dist
+	var second_at := ms.global_position + Vector2.from_angle(ms.rotation + deg_to_rad(-90.0)) * dist
+	# Scene one: a small ship (in unit_hash only) stands on the first spot, then dies and is freed.
+	world.registry.rebuild_hashes()
+	var first := Vector2(Arrivals.warp_spot(world, ms, "destroyer"))
+	_check("freed: the first spot is free before", first.distance_to(first_at) < 1.5, "%s" % str(first))
+	var small: Ship = _crew_ship_at(first)
+	world.registry.rebuild_hashes()
+	var taken := Vector2(Arrivals.warp_spot(world, ms, "destroyer"))
+	_check("freed: a ship on the first spot makes it take the second", taken.distance_to(second_at) < 1.5, "%s" % str(taken))
+	world.combat.kill_silently(small)
+	small.free()
+	var stale := _stale_in(world.unit_hash, first, clear + 80.0)
+	var small_gone := not is_instance_valid(small)
+	_check("freed: the freed ship is still in the hash", small_gone and stale >= 1, "%d stale" % stale)
+	var ok: Variant = Arrivals._is_clear(world, first, clear)
+	_check("freed: _is_clear is true with a freed ship in unit_hash", ok == true, str(ok))
+	var again := Vector2(Arrivals.warp_spot(world, ms, "destroyer"))
+	_check("freed: the first spot is taken with a freed ship in unit_hash", again.distance_to(first) < 1.5, "%s" % str(again))
+	if small_gone and stale >= 1 and taken.distance_to(second_at) < 1.5:
+		_freed_reached += 1
+	# Scene two: a Destroyer (in unit_hash and in big_hash) stands on the first spot, then dies and is freed.
+	_reset(9000.0)
+	_unlock_capital()
+	world.registry.rebuild_hashes()
+	var big: Ship = _crew_destroyer_at(first)
+	if big == null:
+		_check("freed big: a destroyer is made", false, "the fleet limit has no room")
+		return
+	world.registry.rebuild_hashes()
+	var taken2 := Vector2(Arrivals.warp_spot(world, ms, "destroyer"))
+	_check("freed big: a destroyer on the first spot makes it take the second", taken2.distance_to(second_at) < 1.5, "%s" % str(taken2))
+	world.combat.kill_silently(big)
+	big.free()
+	var stale_big := _stale_in(world.big_hash, first, clear + 400.0)
+	var big_gone := not is_instance_valid(big)
+	_check("freed big: the freed destroyer is still in big_hash", big_gone and stale_big >= 1, "%d stale" % stale_big)
+	var ok2: Variant = Arrivals._is_clear(world, first, clear)
+	_check("freed big: _is_clear is true with a freed ship in big_hash", ok2 == true, str(ok2))
+	var again2 := Vector2(Arrivals.warp_spot(world, ms, "destroyer"))
+	_check("freed big: the first spot is taken with a freed ship in big_hash", again2.distance_to(first) < 1.5, "%s" % str(again2))
+	if big_gone and stale_big >= 1 and taken2.distance_to(second_at) < 1.5:
+		_freed_reached += 1
+	# The freed Destroyer must not stay in the hashes for the rest of the frame.
+	world.registry.rebuild_hashes()
+
+
+## How many entries of spatial hash `h` within `rad` of `p` are freed instances.
+func _pick_stale_in(h: SpatialHash, p: Vector2, rad: float) -> int:
+	var found: Array = []
+	h.query(p, rad, found)
+	var n := 0
+	for v: Variant in found:
+		if not is_instance_valid(v):
+			n += 1
+	return n
+
+
+## A crew Destroyer of team 0 standing at `at`, made through the yard, still; null when the fleet limit has no room or no ship came into the squad.
+func _pick_destroyer_at(at: Vector2) -> Ship:
+	var it := _prod().spawn_now("destroyer", 1)
+	if it.is_empty():
+		return null
+	var sq: Squad = world.squads.get(int(it["squad"])) as Squad
+	var members := _ships_of(sq)
+	if members.is_empty():
+		return null
+	var s := members[0] as Ship
+	s.global_position = at
+	s.velocity = Vector2.ZERO
+	s.controller = null
+	return s
+
+
+## A crew Fighter of team 1 (an enemy team 0 always sees) standing at `at`, made through the yard, still; null when it could not be made or no ship came into the squad.
+func _pick_enemy_at(at: Vector2) -> Ship:
+	var it := world.teams[1].production.spawn_now("fighter", 1)
+	if it.is_empty():
+		return null
+	var sq: Squad = world.squads.get(int(it["squad"])) as Squad
+	var members := _ships_of(sq)
+	if members.is_empty():
+		return null
+	var s := members[0] as Ship
+	s.global_position = at
+	s.velocity = Vector2.ZERO
+	s.controller = null
+	s.visible_mask |= 1
+	return s
+
+
+## Whether list `key` ("enemies" or "bigs") of the pick candidates `c` holds the unit number `uid` (false when `c` is no Dictionary or has no such list).
+func _pick_listed(c: Variant, key: String, uid: int) -> bool:
+	if not (c is Dictionary) or not (c as Dictionary).has(key):
+		return false
+	var lst: Array = (c as Dictionary)[key]
+	for e: Dictionary in lst:
+		if int(e["uid"]) == uid:
+			return true
+	return false
+
+
+## A unit that died and was freed after the spatial hash was filled is still in it until the next rebuild: the reticle pick (SquadOrders.candidates_at) must skip it, raise no error and still list the live ones. The units are freed by hand (Node.free), because a queue_free would act only after this first tick.
+func _freed_pick_cases() -> void:
+	_reset(9000.0)
+	_unlock_capital()
+	var ms := _ms()
+	var aim := ms.global_position + Vector2.from_angle(ms.rotation + deg_to_rad(90.0)) * (ms.half_len + ms.beam * 0.5 + 600.0)
+	var live := _pick_enemy_at(aim + Vector2(-40.0, 0.0))
+	var gone := _pick_enemy_at(aim + Vector2(40.0, 0.0))
+	var big := _pick_destroyer_at(aim + Vector2(0.0, 120.0))
+	if live == null or gone == null or big == null:
+		_check("freed pick: the three ships are made", false, "live %s gone %s big %s" % [str(live != null), str(gone != null), str(big != null)])
+		_reset(0.0)
+		world.registry.rebuild_hashes()
+		return
+	var live_uid := live.uid
+	var gone_uid := gone.uid
+	var big_uid := big.uid
+	# The controls: everything alive, the hash filled.
+	world.registry.rebuild_hashes()
+	var c0: Variant = SquadOrders.candidates_at(world, 0, aim, null)
+	var before_enemies := _pick_listed(c0, "enemies", live_uid) and _pick_listed(c0, "enemies", gone_uid)
+	var before_big := _pick_listed(c0, "bigs", big_uid)
+	_check("freed pick: before, both enemies are listed", before_enemies, str(c0))
+	_check("freed pick: before, the destroyer is listed as a big ship", before_big, str(c0))
+	# The second enemy and the Destroyer die and are freed; the hash is not rebuilt.
+	world.combat.kill_silently(gone)
+	world.combat.kill_silently(big)
+	gone.free()
+	big.free()
+	var stale := _pick_stale_in(world.unit_hash, aim, SquadOrders.PICK_BIG_RADIUS)
+	var both_gone := not is_instance_valid(gone) and not is_instance_valid(big)
+	_check("freed pick: the freed ships are still in the hash", both_gone and stale >= 2, "%d stale" % stale)
+	# The proof: the pick skips them, lists the live enemy and raises no error.
+	var c: Variant = SquadOrders.candidates_at(world, 0, aim, null)
+	var has_lists := c is Dictionary and (c as Dictionary).has("enemies") and (c as Dictionary).has("bigs")
+	_check("freed pick: candidates_at gives both lists with freed ships in the hash", has_lists, str(c))
+	_check("freed pick: the live enemy is still listed", _pick_listed(c, "enemies", live_uid), str(c))
+	_check("freed pick: the freed enemy is not listed", has_lists and not _pick_listed(c, "enemies", gone_uid), str(c))
+	_check("freed pick: the freed destroyer is not listed as a big ship", has_lists and not _pick_listed(c, "bigs", big_uid), str(c))
+	var pick: Variant = SquadOrders.pick_under_reticle(world, 0, aim, null)
+	_check("freed pick: the tap's pick takes the live enemy", pick is Dictionary and str((pick as Dictionary).get("kind", "")) == "attack" and int((pick as Dictionary).get("uid", 0)) == live_uid, str(pick))
+	if before_enemies and before_big and both_gone and stale >= 2:
+		_pick_reached += 1
+	# The live enemy goes and the freed ships must not stay in the hash for the rest of the frame.
+	world.combat.kill_silently(live)
+	world.registry.rebuild_hashes()
+
+
+## Launch a pilot ship of hull `hid` for team 0 at `at`, with no brain, standing still (as support_probe does). Null if the launch fails.
+func _w2_ship(hid: String, at: Vector2) -> Ship:
+	var p: PilotProfile = PilotProfile.new("Test-" + hid, 0, 40 + world.profiles.size(), false)
+	p.hull_id = hid
+	world.profiles.append(p)
+	var s: Ship = world.launch(p)
+	if s == null:
+		return null
+	s.global_position = at
+	s.velocity = Vector2.ZERO
+	s.controller = null
+	return s
+
+
+## The fog's touch test (WorldVisibility.touching) and the support corvette's aura pass (WorldSupport.support_pass) read the spatial hash too. A unit freed after the hash was filled stays in it until the next rebuild: both must skip it, raise no error and still act on the live unit filed after it, and do nothing for a dead one. No tick is stepped: the hash is filled and the first unit freed by hand (Node.free). Every unit of a scene stands in one hash cell, so the freed one is read first.
+func _freed_w2_cases() -> void:
+	var cs: float = SpatialHash.CELL
+	var spot: Vector2 = Vector2.ZERO
+	var found_spot: bool = false
+	var best_near: float = 0.0
+	for k in 9:
+		if found_spot:
+			break
+		var raw: Vector2 = Vector2(MapLayout.CX, MapLayout.CY) + Vector2(-2000.0 + 500.0 * float(k), 600.0)
+		var cand: Vector2 = Vector2(floorf(raw.x / cs) * cs + cs * 0.5, floorf(raw.y / cs) * cs + cs * 0.5)
+		var nearest: float = 1.0e9
+		for uv: Variant in world.units:
+			if uv == null or not is_instance_valid(uv):
+				continue
+			var u: Unit = uv as Unit
+			if u.alive:
+				nearest = minf(nearest, u.global_position.distance_to(cand))
+		best_near = maxf(best_near, nearest)
+		if nearest >= 1000.0:
+			spot = cand
+			found_spot = true
+	_check("(freed w2) the test found a spot with no live unit within 1000", found_spot, "nearest live unit %d" % int(best_near))
+	if not found_spot:
+		return
+	# Scene one, touching: two team-0 minions (the first one made is filed first and is freed), then the team-1 minion that is asked about.
+	var gone: Minion = world.spawn_minion(0, "fighter", "mid", spot)
+	var live: Minion = world.spawn_minion(0, "fighter", "mid", spot)
+	var seen: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	gone.global_position = spot
+	live.global_position = spot
+	seen.global_position = spot
+	world.registry.rebuild_hashes()
+	var t0: Variant = world.visibility.touching(seen, 0, 350.0)
+	_check("(freed w2) before: touching sees a team-0 minion next to the unit", t0 == true, str(t0))
+	world.combat.kill_silently(gone)
+	gone.free()
+	var stale: int = _stale_in(world.unit_hash, spot, 100.0)
+	var gone_freed: bool = not is_instance_valid(gone)
+	_check("(freed w2) the freed minion is still in the hash", gone_freed and stale >= 1, "%d stale" % stale)
+	var t1: Variant = world.visibility.touching(seen, 0, 350.0)
+	_check("(freed w2) touching sees the live minion filed after a freed one", t1 == true, str(t1))
+	world.combat.kill_silently(live)
+	var t2: Variant = world.visibility.touching(seen, 0, 350.0)
+	_check("(freed w2) with only a dead minion left touching sees none", t2 == false, str(t2))
+	if t0 == true and gone_freed and stale >= 1:
+		_w2_reached += 1
+	world.combat.kill_silently(seen)
+	world.registry.rebuild_hashes()
+	# Scene two, the aura: a team-0 minion is made first at the fighter's place, then the support corvette and the fighter are launched; the minion and the fighter share one cell, so the minion is read first.
+	var east: Vector2 = spot + Vector2(cs, 0.0)
+	var gone2: Minion = world.spawn_minion(0, "fighter", "mid", east)
+	gone2.global_position = east
+	var sup: Ship = _w2_ship("support", spot)
+	var mate: Ship = _w2_ship("fighter", east)
+	var ships_ok: bool = sup != null and mate != null
+	_check("(freed w2) a support corvette and a fighter of team 0 were launched", ships_ok)
+	if not ships_ok:
+		return
+	world.registry.rebuild_hashes()
+	mate.support_t = 0.0
+	world.support.support_pass()
+	var s0: float = mate.support_t
+	_check("(freed w2) before: support_pass gives the fighter the aura", s0 > 0.5, "%f" % s0)
+	world.combat.kill_silently(gone2)
+	gone2.free()
+	var stale2: int = _stale_in(world.unit_hash, east, 100.0)
+	var gone2_freed: bool = not is_instance_valid(gone2)
+	_check("(freed w2) the freed minion is still in the hash at the fighter", gone2_freed and stale2 >= 1, "%d stale" % stale2)
+	mate.support_t = 0.0
+	world.support.support_pass()
+	var s1: float = mate.support_t
+	_check("(freed w2) support_pass gives the aura to the fighter filed after a freed one", s1 > 0.5, "%f" % s1)
+	world.combat.kill_silently(mate)
+	mate.support_t = 0.0
+	world.support.support_pass()
+	var s2: float = mate.support_t
+	_check("(freed w2) a dead fighter gets no aura", s2 == 0.0, "%f" % s2)
+	if s0 > 0.5 and gone2_freed and stale2 >= 1:
+		_w2_reached += 1
+	world.combat.kill_silently(sup)
+	world.registry.rebuild_hashes()
+
+
 ## An outage of the mothership holds the arrivals until it ends.
 func _outage_cases() -> void:
 	_reset(9000.0)
@@ -365,7 +660,7 @@ func _stand_in_cases() -> void:
 
 
 ## The Admiral's Move, Hold and Stop for bought squadrons (RT4 step H): they go through the order queue, every
-## subject is checked and written, the stand-in's hold point follows, and every other verb is "Comes with a later stage".
+## subject is checked and written, the stand-in's hold point follows, and every other verb is "Unavailable".
 func _bought_order_cases() -> void:
 	_reset(0.0)
 	var p := _prod()
@@ -400,7 +695,7 @@ func _bought_order_cases() -> void:
 	Standin._think(world, ship, ai)
 	_check("bought orders: Stop holds where the ship is", str(sq.order.get("kind", "")) == OrderKinds.STOP and ai.hold_point.distance_to(Vector2(77, 88)) < 0.01)
 	r = q.submit(Order.make(OrderKinds.GUARD, 0, seat, true, {}, [sq.id], "unit", ship.uid))
-	_check("bought orders: Guard is refused 'Comes with a later stage'", r == OrderKinds.TEXT_UNBUILT, r)
+	_check("bought orders: Guard is refused 'Unavailable'", r == OrderKinds.TEXT_UNBUILT, r)
 	r = q.submit(Order.make(OrderKinds.MOVE, 0, seat, true, {}, [sq.id], "unit", ship.uid))
 	_check("bought orders: Move to a unit is refused for a bought squadron", r == OrderKinds.TEXT_VALUE, r)
 	r = q.submit(Order.make(OrderKinds.MOVE, 1, seat, true, {}, [sq.id], "point", spot))

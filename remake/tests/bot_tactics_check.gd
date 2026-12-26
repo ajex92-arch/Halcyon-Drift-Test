@@ -612,8 +612,9 @@ func _case_i() -> void:
 	_check(label, bad == "", bad if bad != "" else "72 ticks equal under seeds 1 and 2")
 
 
-## One run of case j: a Fighter bot, the variant on, stats held (engine push 0, no recompute), speed 0.8 of
-## its top speed along its nose, with the hull's turn cost or (`no_cost`) none. Returns "ok", "speed" read on
+## One run of case j: a Fighter bot, the variant on, stats held (engine push 0, no recompute), speed 0.75 of
+## its top speed (clearly under the drift's speed: 0.8 of the top speed is the gate itself) along its nose, with the hull's turn cost or
+## (`no_cost`) none. Returns "ok", "speed" read on
 ## the first tick from the break's start on which the nose is within 0.05 rad of the face direction, "cost"
 ## (the hull's turn cost) and "ticks".
 func _run_j(no_cost: bool) -> Dictionary:
@@ -621,7 +622,7 @@ func _run_j(no_cost: bool) -> Dictionary:
 		return {"ok": false, "speed": 0.0, "cost": 0.0, "ticks": 0}
 	var cost := _bot.f_turn_cost
 	_hold_stats = true
-	_bot.velocity = Vector2.from_angle(_bot.rotation) * 0.8 * _bot.f_max
+	_bot.velocity = Vector2.from_angle(_bot.rotation) * 0.75 * _bot.f_max
 	if no_cost:
 		_bot.f_turn_cost = 0.0
 	seed(3)

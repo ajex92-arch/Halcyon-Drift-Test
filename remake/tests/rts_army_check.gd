@@ -80,7 +80,7 @@ func run() -> void:
 		for s: Ship in ships:
 			hull_sum += s.hull_frac()
 	check("groups: the count line is squadrons and ships alive of bought", groups_shown[0].data["count"] == "3 sq · %d/%d" % [ships_a, bought_a], str(groups_shown[0].data["count"]))
-	check("groups: the hull bar is the hull summed over the ships bought", absf(float(groups_shown[0].data["hull"]) - hull_sum / float(bought_a)) < 0.02, str(groups_shown[0].data["hull"]))
+	check("groups: the hull bar is the mean hull of the ships alive", absf(float(groups_shown[0].data["hull"]) - hull_sum / float(maxi(1, ships_a))) < 0.02, str(groups_shown[0].data["hull"]))
 	check("groups: moving squadrons show the moving sign", groups_shown[0].data["state"] == "moving", str(groups_shown[0].data["state"]))
 	# The hull cards: every squadron in no group is counted once.
 	var counted := 0

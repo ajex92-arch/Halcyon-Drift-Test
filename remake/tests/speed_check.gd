@@ -419,11 +419,22 @@ func _process(_dt: float) -> void:
 	if _taps_done >= 3 and not _control:
 		_control = true
 		h.buy_kit()
-	_ship.hull = _ship.hull_max * 0.4
+	_hurt()
 	_kits_before = h.kit_count()
 	Input.action_press("use_kit")
 	_step = 1
 	_step_frames = 0
+
+
+## Make the ship one a repair kit would be spent on (ShipAbilities.use_repair_kit): the hull at 40 percent and, for a small
+## ship with damage_model on (it mends parts, not the hull number), the cockpit at a quarter. An earlier tap's drone is
+## forgotten, or with damage_model on the next kit would be kept while it works.
+func _hurt() -> void:
+	_ship.hull = _ship.hull_max * 0.4
+	_ship.kit_drones.clear()
+	var i := -1 if _ship.parts == null else _ship.parts.index_of("cockpit")
+	if i >= 0:
+		_ship.parts.hp[i] = int(_ship.parts.rows[i]["hp_max"]) / 4
 
 
 ## The mode 3 stage's press, from _process() like the taps above (a frame the World will skip comes next). Phase 0 is the control:
@@ -443,7 +454,7 @@ func _press_m3() -> void:
 		Input.action_press("energy_shields")
 	else:
 		world.view_open = true
-		_ship.hull = _ship.hull_max * 0.4
+		_hurt()
 		if h.kit_count() < 1:
 			h.buy_kit()
 		_kits_before = h.kit_count()

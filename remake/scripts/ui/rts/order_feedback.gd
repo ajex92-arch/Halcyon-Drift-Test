@@ -3,13 +3,13 @@ extends RefCounted
 ## WHAT THIS IS: the answer the map gives to an order click (DESIGN.md section 7, "Order feedback"): a light ring
 ## that shrinks from 10 to 4 screen pixels over 0.25 s at the point of a Move or Attack the moment it is sent, once for
 ## each order; and a grey x (RtsGlyphs.draw_x) at the clicked point when the click did nothing (no squadron
-## selected, or a verb the selection does not take, which the card's result line words as "<Verb>: later stage").
+## selected, or a verb the selection does not take, which the card's result line words as "<Verb>: unavailable").
 ## Nothing blinks: the ring plays once and the x stays steady for X_S seconds. The two other forms of section 7 are here
 ## too: the danger triangle at the point of an order the queue refused at once (steady for BAD_S seconds; the reason is on
 ## the card's result line), and, once an accepted Move or Attack has been carried out, a dashed light line from each
 ## squadron that took it to the point (or the unit attacked) with a dot at the end, steady for LINE_S seconds. (While an
 ## order still waits in the command pause, CommandOverlayDraw draws its dotted "on resume" line; this file takes over
-## when the order applies.)
+## when the order applies.) An attacked unit the team cannot see gives no point, so no ring or triangle (No fog shows all).
 ##
 ## HOW IT WORKS: one OrderFeedback for each map layer (for_overlay() makes it on first use and keeps it in the
 ## overlay's meta, so the overlay's own file is not touched). It listens to the overlay's result_changed, which every
@@ -23,9 +23,10 @@ extends RefCounted
 ## and writes nothing the simulation reads. A refused order is world.orders.last_submitted with id 0 (a record not seen
 ## before, so an answer that is no order, such as a tool's "Outside the map", gives no triangle); a second triangle
 ## within RING_GAP_MS of the last is left out. An accepted order is noted in `lines` and counts as carried out for a
-## squadron when that squadron's standing order (Squad.order) has the order's kind and target and a tick not before the
-## order was sent; the line then stands LINE_S real seconds. An order no squadron took by the tick after its apply tick
-## is dropped; at most LINE_MAX orders are kept.
+## squadron when that squadron's standing order (Squad.order) has the order's kind and the tick it applies at; the line
+## then goes to that order's own target, which for a point in a rock is the free place the squadron was given, and stands
+## LINE_S real seconds. The ring of a Move stands at that place at once (shown_place()). An order no squadron took by the
+## tick after its apply tick is dropped; at most LINE_MAX orders are kept.
 ##
 ## WHO USES IT: CommandOverlayDraw (the draw call); tests/alert_feed_check.gd.
 
@@ -38,9 +39,9 @@ const RING_GAP_MS := 334
 ## Seconds the grey x stays, and its size (screen pixels).
 const X_S := 0.8
 const X_SIZE := 14.0  # X SIZE (pixels or a count)
-## The result lines that say a click did nothing (the second is the end of a "<Verb>: later stage" line).
+## The result lines that say a click did nothing (the second is the end of a "<Verb>: unavailable" line).
 const NOTHING_TEXT := "Select squadrons first"
-const NOTHING_END := ": later stage"
+const NOTHING_END := ": unavailable"
 ## Seconds the refused order's danger triangle stays, and its size (screen pixels).
 const BAD_S := 0.8
 const BAD_SIZE := 14.0  # BAD SIZE (pixels or a count)
@@ -68,6 +69,10 @@ var ov: CommandOverlay
 ## When the last ring began, and the id of the last order that gave one.
 var _last_ring_ms := -100000
 var _last_order := 0
+## The places shown_place() has worked out this tick.
+var _places := {}
+## The tick _places is for.
+var _places_tick := -1
 
 
 ## The feedback of overlay `o`: made on first use and kept in the overlay's meta.
@@ -109,6 +114,9 @@ func _on_result() -> void:
 		if lines.size() > LINE_MAX:
 			lines.pop_front()
 		var p: Variant = _target_point(world, o)
+		var subjects: Array = o.get("subjects", [])
+		if p != null and kind == OrderKinds.MOVE and str(o.get("target_kind", "")) == "point" and not subjects.is_empty():
+			p = shown_place(world, world.squads.get(int(subjects[0])), p)
 		if p != null and now - _last_ring_ms >= RING_GAP_MS:
 			_last_ring_ms = now
 			rings.append({"p": p, "t0": now})
@@ -137,28 +145,49 @@ func _refused(world: World, now: int) -> void:
 		bads = [{"p": p, "t0": now}]
 
 
+## Where `rec` goes for a person's order to the point `p`: the free place the rule takes it to (SquadOrders.free_point()),
+## else `p`. Kept for one tick: the pause's line asks every frame.
+func shown_place(world: World, rec: Squad, p: Vector2) -> Vector2:
+	if rec == null or not SquadronThink.move_rules(world, rec.team):
+		return p
+	if world.tick_count != _places_tick:
+		_places_tick = world.tick_count
+		_places.clear()
+	var key := [p, rec.hull_id, rec.max_members, rec.formation]
+	if not _places.has(key):
+		_places[key] = SquadronThink.point_of(SquadOrders.free_point(world, Order.point(p), rec.hull_id, rec.max_members, rec.formation))
+	return _places[key]
+
+
 ## The centres of the squadrons that carry out noted order `l` now (see the top).
 func line_starts(world: World, l: Dictionary) -> PackedVector2Array:
 	var out := PackedVector2Array()
+	for pair: Array in line_pairs(world, l):
+		out.append(pair[0])
+	return out
+
+
+## For each squadron that carries out noted order `l` now, [its centre, where its own order goes (null when not shown)].
+func line_pairs(world: World, l: Dictionary) -> Array:
+	var out: Array = []
 	for sid in l["subjects"]:
 		var rec: Squad = world.squads.get(int(sid))
 		if rec == null or rec.order.is_empty():
 			continue
-		var t: Variant = rec.order.get("target")
-		if str(rec.order.get("kind", "")) == str(l["kind"]) and typeof(t) == typeof(l["target"]) and t == l["target"] and int(rec.order.get("tick", -1)) >= int(l["tick"]):
-			out.append(RtsSelect.centre_of(world, rec))
+		if str(rec.order.get("kind", "")) == str(l["kind"]) and int(rec.order.get("tick", -1)) == int(l["apply_tick"]):
+			out.append([RtsSelect.centre_of(world, rec), _target_point(world, rec.order)])
 	return out
 
 
-## The world point an order of the human aims at (a point, or the unit it attacks), or null.
+## The world point an order of the human aims at (a point, or the unit it attacks while the team sees it), or null.
 func _target_point(world: World, o: Dictionary) -> Variant:
 	var t: Variant = o.get("target")
 	if str(o.get("target_kind", "")) == "point" and (t is Vector2i or t is Vector2):
 		return Vector2(t)
 	if str(o.get("target_kind", "")) == "unit":
 		var u: Variant = world.by_uid.get(int(t))
-		if u != null and is_instance_valid(u):
-			return (u as Unit).global_position
+		if u != null and is_instance_valid(u) and (u as Unit).alive and (FogOff.is_on() or (u as Unit).visible_to(ov.team)):
+			return CameraRig.pos(u as Unit)
 	return null
 
 
@@ -193,12 +222,10 @@ func draw(canvas: CanvasItem, px: float) -> void:
 	for l: Dictionary in lines:
 		if int(l["t0"]) < 0:
 			continue
-		var to: Variant = _target_point(ov.world, l)
-		if to == null:
-			continue
-		for from in line_starts(ov.world, l):
-			canvas.draw_dashed_line(from, to, Palette.with_alpha(Palette.ICE, 0.8), 1.5 * px, LINE_DASH * px)
-		canvas.draw_circle(to, LINE_DOT * px, Palette.ICE)
+		for pair: Array in line_pairs(ov.world, l):
+			if pair[1] != null:
+				canvas.draw_dashed_line(pair[0], pair[1], Palette.with_alpha(Palette.ICE, 0.8), 1.5 * px, LINE_DASH * px)
+				canvas.draw_circle(pair[1], LINE_DOT * px, Palette.ICE)
 	for b: Dictionary in bads:
 		canvas.draw_set_transform(b["p"], 0.0, Vector2(px, px))
 		Glyphs.danger(canvas, Vector2.ZERO, BAD_SIZE)

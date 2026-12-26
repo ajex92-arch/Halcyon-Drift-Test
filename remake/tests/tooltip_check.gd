@@ -1,7 +1,7 @@
 extends Node
 ## WHAT THIS IS: the tooltip check. It opens every tooltip the game's screens have, the way a player
 ## does (the pointer rests on a control), at three window sizes, and measures the box that Godot shows
-## against the window. A tooltip that leaves the window is a failure (the user's bug of Thu 2026-11-05:
+## against the window. A tooltip that leaves the window is a failure (the reported bug:
 ## the start screen's long toggle texts ran off the right edge at 2560x1440). It prints how many leave
 ## the screen and by how many pixels, so the same run gives the before and the after number of a fix.
 ##

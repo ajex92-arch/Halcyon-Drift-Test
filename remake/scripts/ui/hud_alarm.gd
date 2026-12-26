@@ -1,22 +1,23 @@
 class_name HudAlarm
 extends Control
 ## WHAT THIS IS: the warning for the pilot a Bomber is aiming at: a short alarm
-## sound, and a small triangle at the edge of the screen that points toward the
+## sound, and a small triangle (above the Bomber on the screen, else at the edge of the screen) that points toward the
 ## Bomber while its run is on. Drawing and sound only: it reads the game and
 ## changes nothing in it.
 ##
 ## HOW IT WORKS: it belongs to the HUD and covers the whole screen (the mouse
 ## passes through it; it is hidden whenever there is nothing to show).
 ##   - Ten times a second it looks at every enemy Bomber that is on a torpedo run
-##     (Ship.run_on()) and asks whether any of the three lanes of its fan, as
+##     (Ship.run_on(), its rack whole) and asks whether any of the three lanes of its fan, as
 ##     they would fly if it launched now, will cross the hit circle of the ship
 ##     the human pilot flies, within the torpedoes' reach (a rock in the way
 ##     stops a lane). The first time that is true in a run, the alarm plays once
 ##     ("alarm" cue, two short tones) and the Bomber is marked. A run is told
 ##     from the next by RunGun.serial, so each run alarms at most once.
-##   - A marked Bomber gets the triangle for as long as its run is on (and the pilot flies). It sits at
-##     the edge of the screen on the line from the middle of the screen to the
-##     Bomber, in the Bomber's team colour, with its point toward the Bomber.
+##     Only a Bomber the pilot's side can see counts (_in_sight()), and the marks are built new at each look.
+##   - A marked Bomber gets the triangle while its run is on, its rack whole, its lane crosses and it is in sight (and the pilot
+##     flies). It stands above the Bomber on the screen (below it at the top edge), or at the edge of the screen toward it,
+##     in the Bomber's team colour, with its point toward the Bomber (bomber_mark()).
 ## Only the human's own ship is warned: computer pilots have no ears, and
 ## turrets and motherships do not count as pilot ships. A human who is not
 ## flying (docked, dead, an Admiral with no ship in the field) sees nothing.
@@ -40,6 +41,8 @@ const LOOK_EVERY := 0.1
 const MARGIN := 30.0
 ## How big the triangle is, in pixels from its middle to its point.
 const SIZE := 14.0
+## The Bomber's mark is this far (pixels) above its middle while the Bomber is on the screen.
+const BOMBER_GAP := 16.0
 ## S7A: the seconds an edge wedge stays after its last renewal, which is after the attack call went off (seconds of match time). The
 ## number is the lead's call.
 const WEDGE_LIFE_S := 8.0
@@ -93,7 +96,8 @@ func _exit_tree() -> void:
 
 
 ## Every frame: look again every LOOK_EVERY seconds, drop the marks whose run is
-## over, and redraw while there is a mark (or an edge wedge).
+## over or whose rack is knocked out, and redraw while there is a mark (or an edge wedge).
+## A mark also goes in the frame its Bomber drops out of sight.
 func _process(dt: float) -> void:
 	if world == null:
 		return
@@ -108,7 +112,7 @@ func _process(dt: float) -> void:
 	_renew_while_attacked()
 	for i in range(_marks.size() - 1, -1, -1):
 		var b = _marks[i]
-		if not is_instance_valid(b) or not (b as Ship).alive or not (b as Ship).run_on():
+		if not is_instance_valid(b) or not (b as Ship).alive or not (b as Ship).run_on() or (b as Ship).rack_out() or not _in_sight(b as Ship):
 			_marks.remove_at(i)
 	prune_wedges(world.time)
 	visible = not _marks.is_empty() or not _wedges.is_empty()
@@ -141,7 +145,7 @@ func _renew_while_attacked() -> void:
 	var ms := world.mothership(world.human_team)
 	if ms == null or not is_instance_valid(ms):
 		return
-	add_wedge(Vector2(RtsEvents.point_of(ms.global_position)))
+	add_wedge(Vector2(RtsEvents.point_of(CameraRig.pos(ms))))
 
 
 ## S7A: the World's event stream: a "mothership_under_attack" record of the human's team with a place makes a wedge there. A record
@@ -215,23 +219,31 @@ static func wedge_layout(list: Array, centre: Vector2, room: Vector2) -> Array:
 	return out
 
 
+## Does the pilot's side see Bomber `b` now? With No fog on (FogOff) everything is seen.
+func _in_sight(b: Ship) -> bool:
+	return FogOff.is_on() or b.visible_to(world.human.ship.team)
+
+
 ## Look at every enemy Bomber on a run: the first time a lane of its fan will cross
 ## the hit circle of the human's ship in a run, sound the alarm and mark it.
+## Only Bombers in sight count, and the marks are built new at each look.
 func _look() -> void:
 	var me := world.human
 	if me == null or me.state != "flying" or me.ship == null or not is_instance_valid(me.ship) or not me.ship.alive:
 		return
 	var target: Ship = me.ship
+	var found: Array = []
 	for b: Ship in world.ships:
-		if not b.alive or b.run_mount == null or b.team == target.team or not b.run_on():
+		if not b.alive or b.run_mount == null or b.team == target.team or not b.run_on() or b.rack_out():
 			continue
+		if not _in_sight(b) or not _lane_crosses(b, target):
+			continue
+		found.append(b)
 		var serial := b.run_mount.run.serial
-		if int(_alarmed.get(b.uid, -1)) == serial:
-			continue
-		if _lane_crosses(b, target):
+		if int(_alarmed.get(b.uid, -1)) != serial:
 			_alarmed[b.uid] = serial
-			_marks.append(b)
 			Events.cue.emit("alarm", Vector2.ZERO)
+	_marks = found
 
 
 ## Will a lane of Bomber `b`'s fan, if it launched now, cross `target`'s hit circle
@@ -254,7 +266,23 @@ func _lane_crosses(b: Ship, target: Ship) -> bool:
 	return false
 
 
-## Draw a triangle for each marked Bomber at the edge of the screen, pointing at it.
+## Where the triangle for a Bomber whose middle is at screen place `on_screen` stands, on a screen of size `screen`:
+## {"at" (the triangle's middle), "dir" (the way its point looks)}. A Bomber on the screen: above it, point down (below it, point up,
+## at the top edge). Off it: at the edge of the room inside MARGIN, toward it.
+static func bomber_mark(on_screen: Vector2, screen: Vector2) -> Dictionary:
+	if Rect2(Vector2.ZERO, screen).has_point(on_screen):
+		var above := on_screen - Vector2(0.0, SIZE + BOMBER_GAP)
+		if above.y - SIZE >= 0.0:
+			return {"at": above, "dir": Vector2.DOWN}
+		return {"at": on_screen + Vector2(0.0, SIZE + BOMBER_GAP), "dir": Vector2.UP}
+	var centre := screen * 0.5
+	var dir := (on_screen - centre).normalized()
+	var room := centre - Vector2(MARGIN, MARGIN)
+	var k := minf(room.x / maxf(absf(dir.x), 0.0001), room.y / maxf(absf(dir.y), 0.0001))
+	return {"at": centre + dir * k, "dir": dir}
+
+
+## Draw a triangle for each marked Bomber, where bomber_mark() says, pointing at it.
 func _draw() -> void:
 	var xf := get_viewport().get_canvas_transform()
 	var centre := size * 0.5
@@ -265,16 +293,9 @@ func _draw() -> void:
 	for b: Ship in _marks:
 		if not is_instance_valid(b):
 			continue
-		# The Bomber on the screen, and the direction from the middle to it.
-		var on_screen: Vector2 = xf * b.global_position
-		var dir := on_screen - centre
-		if dir.length() < 1.0:
-			continue
-		dir = dir.normalized()
-		# Walk out along that direction to the edge of the room inside the margin.
-		var room := centre - Vector2(MARGIN, MARGIN)
-		var k := minf(room.x / maxf(absf(dir.x), 0.0001), room.y / maxf(absf(dir.y), 0.0001))
-		var at := centre + dir * k
+		var mark := bomber_mark(xf * CameraRig.pos(b), size)
+		var at: Vector2 = mark["at"]
+		var dir: Vector2 = mark["dir"]
 		var side := dir.orthogonal()
 		var tri := PackedVector2Array([at + dir * SIZE, at - dir * SIZE * 0.6 + side * SIZE * 0.7, at - dir * SIZE * 0.6 - side * SIZE * 0.7])
 		draw_colored_polygon(tri, Palette.with_alpha(Palette.bolt(b.team), 0.9))

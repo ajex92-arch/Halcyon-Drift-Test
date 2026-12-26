@@ -411,6 +411,8 @@ func _scenario() -> void:
 	ems.hull = ems.hull_max * 0.5
 	ems.global_position = home + Vector2(5000.0, 0.0)
 	world.time = t0 + 1.0
+	# The view copies the team's memory of the mothership, which a sight refresh writes: note the sight here.
+	world.teams[0].note_enemy_ms()
 	v3.refresh()
 	_check("ms: seen, it takes the live place and hull", v3.enemy_ms_pos() == ems.global_position and absf(v3.enemy_ms_hull() - 0.5) < 0.001, str(v3.enemy_ms_hull()))
 	var seen_pos := ems.global_position
@@ -423,12 +425,16 @@ func _scenario() -> void:
 	_check("ms: its hull distance and lane maths use the last-seen place", absf(v3.enemy_ms_hull_dist(seen_pos)) <= ems.beam * 0.5 + 1.0 and v3.enemy_ms_on_lane("mid")["point"] == Util.project_on_polyline(seen_pos, MapLayout.lane_points("mid", 0))["point"])
 	ems.visible_mask |= 1
 	world.time = t0 + 251.0
+	world.teams[0].note_enemy_ms()
 	v3.refresh()
 	_check("ms: seen again, it moves to the new place and the full hull", v3.enemy_ms_pos() == ems.global_position and v3.enemy_ms_hull() == 1.0)
 	ems.visible_mask = ms_mask
 	ems.hull = ms_hull
 	ems.global_position = ms_pos
 	world.time = t0
+	# Forget what the team noted above: the later parts start from a mothership never seen.
+	world.teams[0].ems_t = -1.0
+	world.teams[0].ems_lost = false
 
 	# -- a spot seen empty: a gone turret leaves the record only when the team sees its place.
 	var lane_turret: Unit = null

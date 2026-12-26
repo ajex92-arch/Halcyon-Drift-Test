@@ -212,7 +212,7 @@ func sample_strain(world: World) -> void:
 
 
 ## How evenly the hulls were flown (v1): the Shannon entropy of the
-## hull-minutes divided by the most it could be with every hull type flown
+## hull-minutes divided by the most it could be with every listed hull type (Ships.ORDER; a hull outside that list can push it above 1) flown
 ## equally (0 = everyone in one hull, 1 = perfectly varied). (Entropy is a
 ## measure of how evenly something is spread out.)
 func hull_variety() -> float:
@@ -224,7 +224,7 @@ func hull_variety() -> float:
 		var q := float(hull_minutes[k]) / maxf(1.0, total)
 		if q > 0.0:
 			entropy -= q * log(q)
-	return entropy / log(float(Ships.HULLS.size()))
+	return entropy / log(float(Ships.ORDER.size()))
 
 
 ## How many stopwatches are still running: [all, deaths after 30:00].

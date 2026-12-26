@@ -41,7 +41,7 @@ static func draw(ov: CommandOverlay, px: float) -> void:
 		var ships := RtsSelect.ships_of(world, rec)
 		if ships.is_empty():
 			continue
-		_draw_one(ov, world, rec, ships[0].global_position, px)
+		_draw_one(ov, world, rec, CameraRig.pos(ships[0]), px)
 		drawn += 1
 
 
@@ -78,6 +78,6 @@ static func _end_of(rec: Squad, ms: Mothership) -> Vector2:
 	var e := rec.engine
 	if RtsHulls.is_capital(rec.hull_id):
 		if e.has("berth"):
-			return (e["berth"] as Vector2) + (ms.global_position - (e["berth_ms"] as Vector2))
-		return ms.global_position
+			return (e["berth"] as Vector2) + (CameraRig.pos(ms) - (e["berth_ms"] as Vector2))
+		return CameraRig.pos(ms)
 	return DockRefit.dock_point(ms, rec)

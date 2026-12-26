@@ -27,7 +27,7 @@ extends RefCounted
 ##
 ## WHO USES IT: AdmiralAI makes one per team (TeamView.of) and calls think() once per think; AdmiralLanes,
 ## AdmiralSiege, AdmiralWaypoint, AdmiralMothershipMover, AdmiralBuilder, AdmiralProduction and AdmiralField
-## ask it; tests/teamview_check.gd.
+## ask it; AdmiralPlan asks it who sits in the match; tests/teamview_check.gd.
 
 ## The memory's whole-number scale: a hull or a weight is in thousandths.
 const PM := 1000
@@ -49,7 +49,7 @@ var sees_all := false
 var _t := -1.0
 ## True once the starting records are made.
 var _ready := false
-## Enemy ships: instance id -> {"pos": Vector2, "hp": int thousandths, "si": int size index, "seen": float, "vis": bool}.
+## Enemy ships: instance id -> {"pos": Vector2, "hp": int thousandths, "si": int size index, "seen": float, "vis": bool, "hull": String}.
 var _ships := {}
 ## Enemy lane turrets: instance id -> {"lane": String, "pos": Vector2, "vis": bool}.
 var _turrets := {}
@@ -74,6 +74,18 @@ static func of(w: World, t: int, p: AdmiralProfile = null) -> TeamView:
 	return v
 
 
+## True when at least one seat of this match is a human PILOT (a human who is
+## only the Admiral is not one). Read from the seats each time it is asked.
+## Who sits in the match is known to both teams, so it is no scouting.
+static func human_pilot_in_match(w: World) -> bool:
+	if w == null:
+		return false
+	for p: PilotProfile in w.profiles:
+		if p.is_human and p.role != "admiral":
+			return true
+	return false
+
+
 func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	world = w
 	team = t
@@ -81,6 +93,16 @@ func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	prof = p if p != null else AdmiralProfile.for_team(t, Game.options)
 	var all_text := str(Game.opt("team-view-sees-all", "false"))
 	sees_all = all_text != "false" and all_text != "0"
+
+
+## World.remove_unit: a team that sees the leaving enemy ship forgets it at once; an unseen one stays until stale.
+static func note_removed(w: World, u: Unit) -> void:
+	for t in 2:
+		var v: TeamView = w.get_meta("team_view_%d" % t) if w.has_meta("team_view_%d" % t) else null
+		if v != null and v._ships.has(u.get_instance_id()):
+			(v._ships[u.get_instance_id()] as Dictionary)["vis"] = false
+			if v._sees(u):
+				v._ships.erase(u.get_instance_id())
 
 
 ## Is the team view switched on for this team?
@@ -141,6 +163,50 @@ func own_capitals() -> int:
 	return n
 
 
+## How many ships of hull `hull_id` our fleet records hold (flying or aboard; pilot wings do not count). With
+## `with_pilots`, our pilots' own flying ships of that hull too: the enemy's count holds its pilots, so a comparison
+## of the two sides counts them on both. The Scout rule asks without them (a pilot's free Scout is not a squadron).
+func own_hull_count(hull_id: String, with_pilots: bool = false) -> int:
+	var n := 0
+	for rec: Squad in world.squads.values():
+		if rec.team == team and rec.kind != "wing" and rec.hull_id == hull_id:
+			n += rec.member_uids.size() + rec.aboard
+	if with_pilots:
+		for s: Ship in world.ships:
+			if s.team == team and s.alive and s.hull_id == hull_id and s.profile != null and not s.profile.is_crew:
+				n += 1
+	return n
+
+
+## How many enemy ships of hull `hull_id` our team knows: with the view on, the records (seen now, or remembered
+## until stale); with it off, the living ones the team can see now.
+func enemy_hull_count(hull_id: String) -> int:
+	var n := 0
+	if enabled():
+		for id: int in _ships:
+			if str((_ships[id] as Dictionary).get("hull", "")) == hull_id:
+				n += 1
+	else:
+		for s: Ship in world.ships:
+			if s.team == enemy and s.alive and s.hull_id == hull_id and s.visible_to(team):
+				n += 1
+	return n
+
+
+## The percent (0 to 100) of points spread along the three lanes that our team sees now, `samples` points a lane.
+func lane_sight_pct(samples: int) -> float:
+	var seen := 0
+	var all := 0
+	for lane: String in MapLayout.LANE_ORDER:
+		var pts := MapLayout.lane_points(lane, team)
+		var length := Util.polyline_length(pts)
+		for k in samples:
+			all += 1
+			if world.vision.is_visible(team, Util.polyline_at(pts, length * (float(k) + 0.5) / float(samples))):
+				seen += 1
+	return 100.0 * float(seen) / float(maxi(1, all))
+
+
 ## Our live minions, in the world's order.
 func own_minions() -> Array:
 	var out: Array = []
@@ -155,9 +221,10 @@ func own_minions() -> Array:
 ## HOW: ships are read from the records (_ships), only those the team saw at the last sync (vis); a record whose unit is dead or
 ## freed is skipped and the next nearest is tried. Minions are read live from the world, only while the view is on and only
 ## those the team sees now (no minion is recorded). It does not sync: the Admiral's think does that once per think, a test calls
-## refresh(). It draws no random number and writes no game state.
+## refresh(). It draws no random number and writes no game state. With `keep` given, only a unit whose place it says true
+## for counts.
 ## WHO: AdmiralFleet's unpark step.
-func nearest_seen_enemy_unit(p: Vector2, r: float, ships: bool = true, minions: bool = true) -> Unit:
+func nearest_seen_enemy_unit(p: Vector2, r: float, ships: bool = true, minions: bool = true, keep: Callable = Callable()) -> Unit:
 	var best: Unit = null
 	var best_id := 0
 	var best_d := INF
@@ -172,6 +239,8 @@ func nearest_seen_enemy_unit(p: Vector2, r: float, ships: bool = true, minions: 
 			var obj: Object = instance_from_id(id)
 			if obj == null or not (obj is Ship) or not (obj as Ship).alive:
 				continue
+			if keep.is_valid() and not keep.call(rec["pos"]):
+				continue
 			best = obj as Ship
 			best_id = id
 			best_d = d
@@ -182,6 +251,8 @@ func nearest_seen_enemy_unit(p: Vector2, r: float, ships: bool = true, minions: 
 			var md: float = (m as Node2D).global_position.distance_to(p)
 			var m_id: int = m.get_instance_id()
 			if md > r or (best != null and (md > best_d or (md == best_d and m_id > best_id))):
+				continue
+			if keep.is_valid() and not keep.call((m as Node2D).global_position):
 				continue
 			best = m as Unit
 			best_id = m_id
@@ -399,6 +470,13 @@ func enemy_ms_hull_dist(p: Vector2) -> float:
 	return p.distance_to(Util.closest_on_segment(p, c + f, c - f)) - float(_ms["beam"]) * 0.5
 
 
+## The enemy mothership's unit id when the team sees it now, else 0: what an Attack order on it names (the order is
+## refused for a mothership out of sight).
+func enemy_ms_uid_if_seen() -> int:
+	var ms := world.mothership(enemy)
+	return ms.uid if ms != null and ms.alive and _sees(ms) else 0
+
+
 ## The enemy mothership's record (a copy), for tests and the log: {} while the view is off or before the first sync.
 func enemy_ms_record() -> Dictionary:
 	if not enabled():
@@ -496,6 +574,12 @@ func assault_point(lane: String) -> Vector2:
 
 # --- keeping the records -----------------------------------------------------------------------------------------
 
+## Is live unit `u` in our team's sight now: what Unit.visible_to answers for our team, with the view on or off. The fleet
+## layer asks it here, as the Admiral's files read the world only through this view.
+func sees_unit(u: Unit) -> bool:
+	return u.visible_to(team)
+
+
 ## Does the team see this enemy unit now? (A test may make it see everything.)
 func _sees(u: Unit) -> bool:
 	return sees_all or u.visible_to(team)
@@ -556,7 +640,7 @@ func _update_ships(now: float) -> void:
 		live[id] = true
 		var seen := _sees(s)
 		if seen:
-			_ships[id] = {"pos": s.global_position, "hp": _hp(s.hull_frac()), "si": Rules.size_index(s.size_class), "seen": now, "vis": true}
+			_ships[id] = {"pos": s.global_position, "hp": _hp(s.hull_frac()), "si": Rules.size_index(s.size_class), "seen": now, "vis": true, "hull": s.hull_id}
 		elif _ships.has(id):
 			(_ships[id] as Dictionary)["vis"] = false
 	var gone: Array = []
@@ -608,10 +692,20 @@ func _update_defences() -> void:
 			rec["standing"] = false
 
 
-## The enemy mothership: its place, turn and hull change only when the team sees it.
+## The enemy mothership: its place, turn and hull change only when the team sees it. While the team keeps its own
+## memory of it (TeamState.ms_memory), our record is a copy of that one, so that the Admiral and the pilots know the
+## same; it overwrites what _make_start() read from the ship.
 func _update_ms(now: float) -> void:
 	var ms := world.mothership(enemy)
 	if ms == null or _ms.is_empty():
+		return
+	var ts := world.teams[team]
+	if ts.ms_memory and not sees_all:
+		var k := ts.known_ems()
+		_ms["pos"] = k["pos"]
+		_ms["rot"] = k["rot"]
+		_ms["hp"] = _hp(float(k["hp"]))
+		_ms["seen"] = ts.ems_t
 		return
 	if _sees(ms):
 		_ms["pos"] = ms.global_position

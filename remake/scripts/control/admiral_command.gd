@@ -12,7 +12,7 @@ extends RefCounted
 ## pays from the treasury and carries the order out (a drone, a module and a
 ## research pay later, when the build list starts them). It returns "" when the
 ## order worked, or a short message for the player saying why not (for
-## example "Not enough in the team treasury (120 short)"). Every order is one
+## example "Not enough team funds (120 short)"). Every order is one
 ## order record (Order): _order() gets it, either the queued record that the order
 ## queue is carrying out now (`pending`) or, for a direct call, a new one for the
 ## computer Admiral; and every order ends in _done(), which logs it, counts it and
@@ -72,11 +72,11 @@ func _init(w: World) -> void:
 ## finish with `return _done(...)` in one line. `msg` is "" for success, or the
 ## reason it failed.
 func _done(o: Dictionary, msg: String) -> String:
+	var word := OrderKinds.action_word(str(o["kind"]), int(o["seat"]))
 	if world.orders != null:
 		world.orders.log_and_count(o, msg)
-	var word := OrderKinds.action_word(str(o["kind"]), int(o["seat"]))
-	if word != "none":
-		Events.admiral_result.emit(int(o["team"]), word, msg == "", msg)
+		if word != "none":
+			world.orders.tell(o, word, msg)
 	return msg
 
 
@@ -149,14 +149,17 @@ func build_drone(team: int, node_id: String = "") -> String:
 
 ## Why unit `uid` can't be sent to ore node `node_id` by `team`, or "" if it can. The rules, in
 ## this order: the unit is gone; it is not a mining drone of `team`; there is no such node; the node
-## has no ore rocks (a lane turret site). Nothing else is refused: a node the enemy holds, or a node
-## that has run dry, is accepted, as the order for a new drone accepts any node.
+## has no ore rocks (a lane turret site). An empty `node_id` asks for no node (the release) and passes
+## after the first two. Nothing else is refused: a node the enemy holds, or a node that has run dry, is
+## accepted, as the order for a new drone accepts any node.
 func send_drone_blocker(team: int, uid: int, node_id: String) -> String:
 	var u: Variant = world.by_uid.get(uid)
 	if u == null or not is_instance_valid(u) or not (u as Unit).alive:
 		return OrderKinds.TEXT_GONE_UNIT
 	if not (u is MiningDrone) or (u as MiningDrone).team != team:
 		return OrderKinds.TEXT_VALUE
+	if node_id == "":
+		return ""
 	var n := world.node_by_id(node_id)
 	if n == null:
 		return "No such node"
@@ -167,7 +170,9 @@ func send_drone_blocker(team: int, uid: int, node_id: String) -> String:
 
 ## Send mining drone `uid` of team `team` to ore node `node_id`: it takes that node as its own
 ## (MiningDrone.send_to), goes there straight away, keeps the ore it carries and delivers it on
-## its next trip home. Returns "" or the reason it can't (send_drone_blocker).
+## its next trip home. A person's send of a drone that already works that node (mining there, or
+## flying home from it) only gives it the order: it goes on as it was. An empty `node_id` releases the
+## drone (MiningDrone.release). Returns "" or the reason it can't (send_drone_blocker).
 func send_drone(team: int, uid: int, node_id: String) -> String:
 	var o := _order(team, OrderKinds.DRONE_SEND, {"node": node_id}, "unit", uid)
 	if o.is_empty():
@@ -175,7 +180,13 @@ func send_drone(team: int, uid: int, node_id: String) -> String:
 	var blocked := send_drone_blocker(team, uid, node_id)
 	if blocked != "":
 		return _done(o, blocked)
-	(world.by_uid[uid] as MiningDrone).send_to(node_id)
+	var drone := world.by_uid[uid] as MiningDrone
+	if node_id == "":
+		drone.release()
+	elif bool(o["human"]) and drone.node_id == node_id and (drone.state == "mine" or drone.state == "home"):
+		drone.assign = node_id
+	else:
+		drone.send_to(node_id)
 	return _done(o, "")
 
 
@@ -232,7 +243,7 @@ func build_turret(team: int, node_id: String, ttype: String) -> String:
 	var cost: float = float(TurretData.TURRETS[ttype]["cost"])
 	var ts := world.teams[team]
 	if not ts.spend(cost):
-		return _done(o, "Not enough in the team treasury (%d short)" % int(ceil(cost - ts.treasury)))
+		return _done(o, "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury)))
 	# Build it.
 	var n := world.node_by_id(node_id)
 	world.spawn_turret(team, n, n.free_slot(), ttype)
@@ -275,7 +286,7 @@ func rebuild_post(team: int, lane: String) -> String:
 	var cost: float = float(PostData.POST["cost"])
 	var ts := world.teams[team]
 	if not ts.spend(cost):
-		return _done(o, "Not enough in the team treasury (%d short)" % int(ceil(cost - ts.treasury)))
+		return _done(o, "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury)))
 	# Build it.
 	world.defense_posts.rebuild(team, lane)
 	return _done(o, "")
@@ -340,7 +351,7 @@ func deploy_bay(team: int, point: Vector2) -> String:
 	var cost: float = float(Structures.REPAIR_BAY["cost"])
 	var ts := world.teams[team]
 	if not ts.spend(cost):
-		return _done(o, "Not enough in the team treasury (%d short)" % int(ceil(cost - ts.treasury)))
+		return _done(o, "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury)))
 	# Launch it.
 	world.spawn_bay(team, point)
 	return _done(o, "")
@@ -374,7 +385,7 @@ func place_ward(team: int, point: Vector2) -> String:
 	var cost: float = float(Structures.WARD["cost"])
 	var ts := world.teams[team]
 	if not ts.spend(cost):
-		return _done(o, "Not enough in the team treasury (%d short)" % int(ceil(cost - ts.treasury)))
+		return _done(o, "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury)))
 	# Over the cap: the oldest ward (earliest placed_at) shuts down. It is
 	# simply removed, with no bounty (reward) for anyone.
 	var mine: Array = []
@@ -394,7 +405,9 @@ func place_ward(team: int, point: Vector2) -> String:
 ## hull also declares a siege on the nearest lane, already in its "assault"
 ## phase: AI big ships and bombers converge there and attack the enemy
 ## mothership (TeamState.siege_lane). A waypoint anywhere else calls any
-## siege off. With `declare_siege` false (the AI admiral's own waypoint, see
+## siege off. For a human admiral the hull is where the team last saw it
+## (TeamState.known_ems_hull_dist), never where it really is, and there is
+## none to siege once that place has been looked at and found empty. With `declare_siege` false (the AI admiral's own waypoint, see
 ## AdmiralWaypoint) only the marker moves and any siege is left alone: the
 ## AI starts and ends its sieges itself (AdmiralSiege). `by_human` says who
 ## placed it: true for a human admiral (the command overlay passes it), false
@@ -409,7 +422,12 @@ func set_waypoint(team: int, point: Vector2, declare_siege: bool = true, by_huma
 	ts.set_waypoint(point, by_human)
 	if declare_siege:
 		var ems := world.mothership(Rules.enemy_of(team))
-		if ems != null and ems.alive and ems.hull_dist(point) < 6000.0:
+		var near := ems != null and ems.alive
+		if near and by_human:
+			near = not bool(ts.known_ems()["lost"]) and ts.known_ems_hull_dist(point) < 6000.0
+		elif near:
+			near = ems.hull_dist(point) < 6000.0
+		if near:
 			# A new assault starts now (siege_t is when its phase began).
 			ts.siege_lane = world.map.lane_for(point)
 			ts.siege_phase = "assault"

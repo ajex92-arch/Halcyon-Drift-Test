@@ -169,13 +169,14 @@ static func team_from_name(text: String) -> int:
 ## `text` with every internal team label (TEAM_NAMES) swapped for the player-facing name
 ## (TEAM_DISPLAY). Use it on text that is about to be shown on screen and was built from an
 ## internal label, such as the place name "Halcyon Mid" or "Cinder Mid" or a match-over reason. Logs, JSON and
-## tools never use it, so they keep the internal label. The name "Halcyon Drift" is never swapped.
+## tools never use it, so they keep the internal label. The names "Halcyon Drift" and "Halcyon Trace" are never swapped.
 static func display_label(text: String) -> String:
 	const KEEP := "Halcyon Drift"
-	var out := text.replace(KEEP, "\u0001")
+	const KEEP_MAP := "Halcyon Trace"
+	var out := text.replace(KEEP, "\u0001").replace(KEEP_MAP, "\u0002")
 	for i in TEAM_NAMES.size():
 		out = out.replace(TEAM_NAMES[i], TEAM_DISPLAY[i])
-	return out.replace("\u0001", KEEP)
+	return out.replace("\u0001", KEEP).replace("\u0002", KEEP_MAP)
 
 
 # --- size / target classes (columns of the damage table) ----------------------
@@ -420,7 +421,7 @@ const ENERGY_COOLDOWN := [1.5, 3.0, 5.0, 7.0]
 const COLLISION_SAFE_SPEED := 220.0
 ## Crash damage for each world unit per second of speed above the safe
 ## speed: damage = (impact speed - 220) x 0.07, then times the size
-## multiplier below (and lowered by crash gear such as the Crash Couch).
+## multiplier below (and lowered by the collision_resist stat of a ship, which no item carries since the Crash Couch was removed).
 const COLLISION_DAMAGE_PER_SPEED := 0.07
 ## Bigger hulls hit harder (and have more hull to lose).
 ## Crash damage multiplier by size class (small, medium, large, capital).
@@ -628,6 +629,13 @@ const AI_OPENING_HOLD := 10.0
 ## destroyed).
 const AI_OPENING_MAX := 180.0
 
+# --- a road to a point the nearest route dots do not see (the variant "move_dot") -----
+
+## The most (world units) a road by a dot farther out may be longer than the road by the dot the planner would take; with no
+## road by that dot, longer than the straight line. Beyond it the ship keeps the road it had: a squadron is not sent round
+## the whole map (RouteGraph.path_level(), JungleBigFeature.plan_route()).
+const MOVE_DOT_MAX_EXTRA := 15000.0
+
 # --- variants (DESIGN.md A2: unclear conflicts are tested) ----------------------------
 # Where the design left a choice open, the game can run either way. Each
 # "variant" switch picks one of the options. The "C.." codes point at the
@@ -641,8 +649,9 @@ const AI_OPENING_MAX := 180.0
 ## of the code; DESIGN.md keeps the results.) A switch that has a feature
 ## module (scripts/features/) installs it whenever its value is not the
 ## default here (FeatureRegistry); every default keeps the old rules (the
-## launch name --preset=none). The standard rules are the pairs of
-## CouncilPresets "pick" on top of these defaults.
+## launch name --preset=none) but damage_model's and order_hold's, "on" since 2026-12-23, and cpu_templates', move_free's,
+## move_dot's and drone_stay's, "on" since 2026-12-24, and deputy_hand's, "on" since 2026-12-25. The standard rules are the pairs of CouncilPresets "pick" on top of these
+## defaults.
 const VARIANT_DEFAULTS := {
 	## C11: what a mothership does the first time its hull drops to 35%
 	## (see MothershipRetreat): "systems_failure" | "none" | "last_stand"
@@ -713,6 +722,7 @@ const VARIANT_DEFAULTS := {
 	## twice as fast on the lane, at most 1,000 u/s) | "flat" (every hull
 	## runs at 1,100 u/s; REQ-CHANGE: heavier ships travel slower) | "probe"
 	## (nobody slips; only the arrival times of big ships are measured)
+	## The standard rules set "on" (council_presets.gd).
 	"slipstream": "off",
 	## A2 Forward Redeploy (RedeployFeature): "off" | "on" (hyperspace comes
 	## right after the Frigate Facility in the admiral's plan, jumps may land
@@ -747,6 +757,7 @@ const VARIANT_DEFAULTS := {
 	## C2 accrued pilot bounties and comeback structure bounties
 	## (ComebackBountiesFeature): "off" | "on" | "equal" (the same, but the
 	## structure payout is split equally among all the team's pilots)
+	## "on" is in the standard rules, CouncilPresets "pick"; the default here stays "off"
 	"bounties": "off",
 	## C3 Mk II gear tier (GearMk2Feature): "off" | "on"
 	"gear_mk2": "off",
@@ -775,12 +786,12 @@ const VARIANT_DEFAULTS := {
 	## quarter becomes a Derelict Battleship; its last-hitter carries a
 	## Salvage Core that strengthens friendly minions. "off" | "on"
 	"salvage_core": "off",
-	## D3, JungleScaleFeature: camp rewards and derelict strength grow with
-	## match time; AI junglers gank hurt pilots after 20:00. "off" | "on"
+	## D3, JungleScaleFeature: camps pay more and derelicts grow stronger in
+	## 5-minute steps up to 30:00; AI junglers gank hurt pilots after 20:00. "off" | "on"
 	"jungle_scale": "off",
 	## D4, NodePersistFeature (owns the turret rebuild-lock lever): rebuild
-	## lock 60 -> 150 s, rebuilt turrets start at 50% hull and repair 1% per
-	## second. "off" | "on"
+	## lock 60 -> 150 s, rebuilt turrets start at 50% hull and repair a few
+	## points a second (TurretData "mend"). "off" | "on"
 	"node_persist": "off",
 	## D5, EpicNeutralFeature (REQ-CHANGE: no timed events): a timed Derelict
 	## Dreadnought at the middle of the map. "off" | "dreadnought" (a team boon) |
@@ -856,6 +867,76 @@ const VARIANT_DEFAULTS := {
 	## to the level table (Difficulty.BREAK_TURN: Hard, Very Hard and Extreme). No feature module. Set by the
 	## start screen's "Break turn (test)" button or --variant=break_turn:on; the match header carries it.
 	"break_turn": "off",
+	## CS2, the ledger in the hangar (Ledger's door functions buy_part, part_sell_value and undo_newest): "off" (today's
+	## game: the hangar buys and sells as before) | "on" (from CS2 S5: a part bought while docked sells back for all it
+	## paid until the launch, for Rules.SELL_BACK of it after, and can be undone). Nothing reads it before CS2 S5; no feature module.
+	"hangar_ledger": "off",
+	## The wing shop (stage 4 part 2, slice 2): "off" (today's game: no Wing tab, and the commands buy_wing and sell_wing
+	## refuse) | "on" (the hangar's Wing tab shows and a pilot buys and sells a wingman). Read by team (Squads.shop_on,
+	## Game.variant_for). No feature module. Set by --variant=wing_shop:on; the match header carries it.
+	"wing_shop": "off",
+	## The computer Admiral's drone rule (AdmiralDroneRule, called from AdmiralAI.tick): "on" | "off". "on" (the
+	## default) makes the computer Admiral send its free
+	## mining drones to the ore nodes it may mine, each node up to its limit (the second number of the node's X/Y figure),
+	## once per think, to the richest node below its limit that had no team loss in the last 150 seconds. It applies to every match
+	## with a computer Admiral, online matches included. "off" plays the computer as it played before the rule.
+	## Read by team (Game.variant_for), so a per-team option can switch one team's computer Admiral.
+	"ai_drone_rule": "on",
+	## The computer's passive templates (CS7, the cut form; PilotShopping.cpu_templates_on): "on" (the standard rule
+	## since 2026-12-24: the computer pilots buy the for-sale parts of a
+	## template picked from Builds.CPU_TEMPLATES by the match seed, the seat and the life, prefer the templates their
+	## Admiral's composition call names, and may fly home for a missing template part) | "off" (the rules before it: they
+	## buy by Builds.TEMPLATES). Today one part of those templates is on sale, Point defense (an extra gun, for corvettes
+	## and larger), so the switch adds that one gun until more parts are on sale. Read by team (Game.variant_for). No
+	## feature module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does
+	## not name it plays "off".
+	"cpu_templates": "on",
+	## The damage model: "on" (the standard rule since 2026-12-23: every pilot
+	## hull carries parts, ShipParts, and the ship function meter ShipMeter can read it) | "off" (the rules before it: only
+	## the Flak Frigate, Ion Frigate, Destroyer and Battlecruiser carry parts). The one switch of the later stages too.
+	## Read by team (Game.variant_for) at launch. No feature module. A recording plays the model it was made with
+	## (Game._apply_recorded_model()).
+	"damage_model": "on",
+	## A person's order holds: "on" (the standard rule since 2026-12-23: a Move or an Attack a person gives ends the
+	## squadron's goal, a squadron with nothing left stands where it is, their Attack ends when its target is lost, and
+	## the changes that go with these) | "off" (the rules before it). It changes nothing for a computer's team. Read by
+	## SquadronThink.person_rules(). No feature module. A recording plays the rule it was made with
+	## (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"order_hold": "on",
+	## Mining drones stay:"on" (the standard rule since 2026-12-24: in the team of a human Admiral a mining drone without
+	## an order keeps the first node it picks and waits there while it is dry, and a drone that was sent waits at its dry
+	## node too) | "off" (a free drone picks anew each trip and a sent one does not wait, the rules of a recording that does
+	## not name it). It changes nothing for a computer's team. Read by MiningDrone. No feature module. A recording
+	## plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"drone_stay": "on",
+	## A ship the deputy launched comes back to the hand: "on" (the standard rule since 2026-12-25: a ship the deputy
+	## launches for a human Admiral is theirs again on their first flying control, in flight; with the command view or board
+	## open nothing their keys do reaches a ship the deputy flies; V with both closed is a flying control) | "off" (the game
+	## before it: the launched ship has the computer's brain alone). Read by Deputy. No feature module. A recording plays
+	## the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"deputy_hand": "on",
+	## A person's order keeps out of rocks: "on" (since 2026-12-24: the point of a person's Move, Hold or Defend in a rock
+	## goes to a free place near it) | "off" (the rules before it). Only with "order_hold" on, only for a person's team. Read by
+	## SquadronThink.move_rules(). No feature module. A recording plays the rule it was made with
+	## (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"move_free": "on",
+	## A person's squadron gets to a point the nearest route dots do not see: "on" (since 2026-12-24: under the person's own
+	## Move or Hold of a point, not the Deputy's, a ship that was stopped on the last leg of its road, from a dot that does
+	## not see the point at the ship's own width, takes a road that ends at the nearest dot within 8,000 that does, unless
+	## that road is more than MOVE_DOT_MAX_EXTRA longer; a ship that is not stopped flies as before) | "off" (the rules before it). Only
+	## with "order_hold" on, only for a person's team. Read by SquadronThink.dot_rules(). No feature module. A recording plays
+	## the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"move_dot": "on",
+	## The net under a person's Move: "off" (the default: built, not yet in the standard rules) | "on" (a Move that comes no
+	## nearer on its way counts as blocked: the waiting order starts, else the squadron holds and tries again, and the alert
+	## list says so). Only with "order_hold" on, only for a person's team. Read by SquadronThink.net_rules(). No feature
+	## module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it
+	## plays "off".
+	"move_net": "off",
+	## Abandon ship (ShipWreck): "off" | "on" (with damage_model on, a Frigate, Destroyer or Battlecruiser carries one
+	## escape Scout: J, and three seconds later the captain leaves in it; the empty ship is a wreck that explodes and pays).
+	## Read by team (Game.variant_for) at launch. No feature module.
+	"abandon_ship": "off",
 }
 
 
@@ -896,6 +977,10 @@ static func damage_mult(kind: int, target_class: int) -> float:
 ## entry is text, not a number: "tech_blurb:<research id>" replaces that
 ## research's description on the admiral board (Tech.blurb()).
 const TUNABLES := {
+	# The ore numbers (ResourceNode; the launch option --tune sets them for one match, see Game.read_tune_pairs).
+	"ore_per_rock": "ore in one full rock, before the node's value (MapLayout.ORE_PER_ROCK, 1200; ResourceNode.rock_ore)",
+	"ore_regen": "ore each rock regrows per second, times the node's value (MapLayout.ORE_REGEN, 6; ResourceNode.regen_per_second)",
+	"node_value_scale": "multiplier on every ore node's value, which is the map file's value_milli over 1000 (1.0; ResourceNode.scaled_value)",
 	# Economy: pay for pilots (Economy) and the treasury (Economy, TeamState).
 	"passive_income": "credits per second every pilot always earns (PASSIVE_INCOME, 1.5; Economy.passive_income)",
 	"mothership_skim": "credits per second a living mothership adds to its treasury (MOTHERSHIP_SKIM, 3; TeamState.tick)",
@@ -926,6 +1011,7 @@ const TUNABLES := {
 	"respawn_per_minute": "extra respawn wait in seconds per minute of match time (RESPAWN_PER_MINUTE, 0.9; MatchRules)",
 	"respawn_max": "the longest respawn wait in seconds, before gear (RESPAWN_MAX, 50; MatchRules)",
 	# Turrets.
+	"turret_hull": "multiplier on the full hull of both turret types; a rebuilt turret's mend in points stays (1.0; Turret.full_hull())",
 	"rebuild_lock": "seconds an ore node stays locked for building after a turret there is destroyed (TurretData.REBUILD_LOCK, 60; Turret.on_killed)",
 	# The AI admiral's sieges (AdmiralSiege) and their meeting points (TeamSiege).
 	"siege_start": "match time in seconds before which the AI declares no siege (AdmiralSiege.START_TIME, 1200)",

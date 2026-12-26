@@ -11,7 +11,10 @@ extends Node2D
 ## between it keeps what it was, so a view resting on the line never flickers. While on it takes a snapshot of what to
 ## draw (one record for each squadron at the middle of its ships that the viewer sees, with a pip for each ship of the
 ## squadron, lit if alive; one for each big ship; a small disc for a pilot's ship, at 70% for a wingman; a small mark for a
-## minion) and draws it once, with fixed point lists and no node for any icon.
+## minion) and draws it once, with fixed point lists and no node for any icon. Each different icon (kind, team, shape, living
+## and full strength, selected) is made ready once as triangles in screen pixels (LineList) and kept; a picture puts the
+## ready ones one after the other, each moved and sized by one Transform2D, into one drawing command (a new one before
+## BATCH_POINTS points are passed: a command's points must stay under 65,536).
 ## The shapes (one for each class, never rotated, never the reserved ones):
 ##   chevron   Scout, Fighter, Lance (strike craft)       10 x 9
 ##   bowtie    Bomber                                      11 x 8
@@ -26,7 +29,7 @@ extends Node2D
 ## It only reads the match; the simulation never reads it. No tween or timer.
 ##
 ## WHO USES IT: CommandOverlay (makes it), ShipVisual and UnitVisual (takes_over), the pause menu (the line row),
-## tests/icon_layer_check.gd.
+## tests/icon_layer_check.gd, tests/wide1_check.gd.
 
 ## The smallest and the largest icon line (world units across) and the step of the pause menu's row.
 const LINE_MIN := 11000
@@ -54,6 +57,18 @@ const SHAPES := {
 const PILOT_R := 3.3
 const WING_R := 2.3
 const MINION_R := 2.2
+## One drawing command holds at most this many points.
+const BATCH_POINTS := 60000
+
+## The icons made ready: shape -> {the rest of what an icon shows: [points, colours]}, in screen pixels round the icon's
+## middle (see _ready_icon()).
+static var _kept := {}
+## The team colours they were made with: other colours make them anew.
+static var _kept_cols: Array = []
+## Team colours a check puts in place of the palette's, by team (empty, as in every match: the palette's).
+static var check_cols: Array = []
+## The numbers 0, 1, 2, ... (the triangles of a command share no point).
+static var _seq := PackedInt32Array()
 
 ## The icon line now (world units across the view): RtsUiCalls.ICON_VIEW_W until the player moves it. Static, so the pause menu
 ## sets it without a node. Saved in the [game] section of the settings file.
@@ -71,6 +86,8 @@ var _items: Array = []
 var _zoom := 1.0
 ## How many icons the last _draw() drew (the check reads it).
 var icons_drawn := 0
+## The points of each drawing command the last _draw() handed over, in order (the check reads it).
+var sent := PackedInt32Array()
 ## The view's width in world units at the last frame.
 var view_w := 0.0
 
@@ -180,7 +197,7 @@ func _snapshot() -> void:
 				continue
 			bought[uid] = true
 			if (u as Unit).visible:
-				sum += (u as Unit).global_position
+				sum += CameraRig.pos(u as Unit)
 				n += 1
 		if n == 0:
 			continue
@@ -194,9 +211,11 @@ func _snapshot() -> void:
 				continue
 			var crew := (u as Ship).profile
 			var wing := crew != null and crew.slot >= Squads.CREW_SLOT_BASE
-			_items.append([2 if wing else 1, u.global_position.x, u.global_position.y, u.team, "", 1, 0, false])
+			var at := CameraRig.pos(u)
+			_items.append([2 if wing else 1, at.x, at.y, u.team, "", 1, 0, false])
 		elif u.kind == Unit.K_MINION:
-			_items.append([3, u.global_position.x, u.global_position.y, u.team, "", 1, 0, false])
+			var at := CameraRig.pos(u)
+			_items.append([3, at.x, at.y, u.team, "", 1, 0, false])
 
 
 ## How many records the snapshot holds now, by kind (0 squadrons and big ships, 1 pilots, 2 wingmen, 3 minions).
@@ -213,73 +232,119 @@ func items() -> Array:
 	return _items
 
 
+## Put the ready icons of the snapshot one after the other into drawing commands.
 func _draw() -> void:
 	icons_drawn = 0
+	sent = PackedInt32Array()
 	if not active:
 		return
-	var inv := 1.0 / _zoom
+	var tint: Array = [_team_col(0), _team_col(1)]
+	if tint != _kept_cols:
+		_kept_cols = tint
+		_kept.clear()
+	var size := Vector2(1.0 / _zoom, 1.0 / _zoom)
+	var pts := PackedVector2Array()
+	var cols := PackedColorArray()
 	for it: Array in _items:
-		draw_set_transform(Vector2(float(it[1]), float(it[2])), 0.0, Vector2(inv, inv))
+		var pic := _ready_icon(it)
+		var ready := pic[0] as PackedVector2Array
+		if pts.size() + ready.size() > BATCH_POINTS:
+			_flush(pts, cols)
+			pts = PackedVector2Array()
+			cols = PackedColorArray()
+		pts.append_array(Transform2D(0.0, size, 0.0, Vector2(float(it[1]), float(it[2]))) * ready)
+		cols.append_array(pic[1] as PackedColorArray)
+		icons_drawn += 1
+	_flush(pts, cols)
+
+
+## Hand one list of triangles that share no point to the renderer as one command (nothing for an empty one).
+func _flush(pts: PackedVector2Array, cols: PackedColorArray) -> void:
+	var n := pts.size()
+	if n == 0:
+		return
+	if _seq.size() < n:
+		for i in range(_seq.size(), maxi(n, _seq.size() * 2 + 512)):
+			_seq.append(i)
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _seq.slice(0, n), pts, cols)
+	sent.append(n)
+
+
+## The colour of team `team` in the icons.
+static func _team_col(team: int) -> Color:
+	return check_cols[team] if team >= 0 and team < check_cols.size() else Palette.team(team)
+
+
+## The triangles of record `it` in screen pixels round its middle: [points, colours]. Made at the first use of each
+## different icon (its kind, team, shape, living and full strength, selected or not: a few dozen) and kept.
+func _ready_icon(it: Array) -> Array:
+	var shape := str(it[4])
+	var key := Vector4i(int(it[0]), int(it[3]), int(it[5]), int(it[6]) * 2 + int(bool(it[7])))
+	if not _kept.has(shape):
+		_kept[shape] = {}
+	var by: Dictionary = _kept[shape]
+	if not by.has(key):
+		var list := LineList.new()
 		var team := int(it[3])
-		var col := Palette.team(team)
+		var col := _team_col(team)
 		match int(it[0]):
 			0:
-				_draw_class(str(it[4]), team, col, int(it[5]), int(it[6]), bool(it[7]))
+				_add_class(list, shape, team, col, int(it[5]), int(it[6]), bool(it[7]))
 			1:
-				_draw_disc(PILOT_R, team, col)
+				_add_disc(list, PILOT_R, team, col)
 			2:
-				_draw_disc(WING_R, team, col)
+				_add_disc(list, WING_R, team, col)
 			3:
-				_draw_mark(team, col)
-		icons_drawn += 1
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				_add_mark(list, team, col)
+		by[key] = list.loose()
+	return by[key]
 
 
-## One class silhouette at the transform's origin (pixels), its pips and its selection brackets.
-func _draw_class(shape: String, team: int, col: Color, alive: int, most: int, selected: bool) -> void:
+## One class silhouette round (0, 0) (pixels), its pips and its selection brackets.
+func _add_class(list: LineList, shape: String, team: int, col: Color, alive: int, most: int, selected: bool) -> void:
 	var s: Dictionary = SHAPES[shape]
 	var solid := team == Rules.HALCYON
 	for poly: Array in s["fill"]:
-		draw_colored_polygon(PackedVector2Array(poly), col if solid else Palette.VOID)
+		list.shape(PackedVector2Array(poly), col if solid else Palette.VOID)
 	var edge := PackedVector2Array(s["edge"] as Array)
-	draw_polyline(edge, Palette.VOID if solid else col, 1.0 if solid else 1.4, true)
+	list.line(edge, Palette.VOID if solid else col, 1.0 if solid else 1.4)
 	var h := float(s["h"])
 	for i in most:
 		var x := (float(i) - float(most - 1) * 0.5) * 4.0
-		draw_circle(Vector2(x, h + 3.5), 1.2, col if i < alive else Palette.with_alpha(col, 0.3))
+		list.disc(Vector2(x, h + 3.5), 1.2, col if i < alive else Palette.with_alpha(col, 0.3))
 	if selected:
 		var w := float(s["w"]) + 2.5
 		var below := h + (6.5 if most > 0 else 2.5)
-		_brackets(Rect2(Vector2(-w, -h - 2.5), Vector2(w * 2.0, below + h + 2.5)))
+		_add_brackets(list, Rect2(Vector2(-w, -h - 2.5), Vector2(w * 2.0, below + h + 2.5)))
 
 
 ## Four light corner brackets round `r` (pixels).
-func _brackets(r: Rect2) -> void:
+func _add_brackets(list: LineList, r: Rect2) -> void:
 	var c := Palette.ICE
 	var a := 3.0
 	var tl := r.position
 	var br := r.end
 	var tr := Vector2(br.x, tl.y)
 	var bl := Vector2(tl.x, br.y)
-	draw_polyline(PackedVector2Array([tl + Vector2(0, a), tl, tl + Vector2(a, 0)]), c, 1.0)
-	draw_polyline(PackedVector2Array([tr + Vector2(-a, 0), tr, tr + Vector2(0, a)]), c, 1.0)
-	draw_polyline(PackedVector2Array([bl + Vector2(0, -a), bl, bl + Vector2(a, 0)]), c, 1.0)
-	draw_polyline(PackedVector2Array([br + Vector2(-a, 0), br, br + Vector2(0, -a)]), c, 1.0)
+	list.line(PackedVector2Array([tl + Vector2(0, a), tl, tl + Vector2(a, 0)]), c, 1.0, 0.0)
+	list.line(PackedVector2Array([tr + Vector2(-a, 0), tr, tr + Vector2(0, a)]), c, 1.0, 0.0)
+	list.line(PackedVector2Array([bl + Vector2(0, -a), bl, bl + Vector2(a, 0)]), c, 1.0, 0.0)
+	list.line(PackedVector2Array([br + Vector2(-a, 0), br, br + Vector2(0, -a)]), c, 1.0, 0.0)
 
 
 ## A pilot's disc (or a wingman's): Aurelian solid with a dark edge, Vhorr a ring round a dark core.
-func _draw_disc(r: float, team: int, col: Color) -> void:
+func _add_disc(list: LineList, r: float, team: int, col: Color) -> void:
 	if team == Rules.HALCYON:
-		draw_circle(Vector2.ZERO, r, col)
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 12, Palette.VOID, 1.0, true)
+		list.disc(Vector2.ZERO, r, col)
+		list.arc(Vector2.ZERO, r, 0.0, TAU, 12, Palette.VOID, 1.0)
 	else:
-		draw_circle(Vector2.ZERO, r, Palette.VOID)
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 12, col, 1.4, true)
+		list.disc(Vector2.ZERO, r, Palette.VOID)
+		list.arc(Vector2.ZERO, r, 0.0, TAU, 12, col, 1.4)
 
 
 ## A minion's mark: Aurelian a small disc, Vhorr a small point-down triangle (the teams' map marks).
-func _draw_mark(team: int, col: Color) -> void:
+func _add_mark(list: LineList, team: int, col: Color) -> void:
 	if team == Rules.HALCYON:
-		draw_circle(Vector2.ZERO, MINION_R, col)
+		list.disc(Vector2.ZERO, MINION_R, col)
 	else:
-		draw_colored_polygon(PackedVector2Array([Vector2(-2.5, -2.0), Vector2(2.5, -2.0), Vector2(0.0, 2.5)]), col)
+		list.shape(PackedVector2Array([Vector2(-2.5, -2.0), Vector2(2.5, -2.0), Vector2(0.0, 2.5)]), col)

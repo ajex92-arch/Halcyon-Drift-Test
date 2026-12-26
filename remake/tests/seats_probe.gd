@@ -743,13 +743,20 @@ func _all_idle() -> bool:
 
 
 ## Take away admiral part `f`'s repair kits, so only a dock can mend the
-## ship, and set its hull to `frac` of the full hull.
+## ship, and hurt it until its hull reads `frac` of the full hull. With
+## damage_model on the hull is only a picture of the parts, so the cockpit is
+## set to that share of its health (the admiral flies a small ship).
 func _hurt_to(f: AdmiralField, frac: float) -> void:
 	while f.profile.consume_kit():
 		pass
 	var s := f.profile.ship
 	if s != null and is_instance_valid(s):
-		s.hull = s.hull_max * frac
+		if s.by_function and s.parts != null and s.parts.cockpit >= 0:
+			s.parts.hp[s.parts.cockpit] = int(float(s.parts.rows[s.parts.cockpit]["hp_max"]) * frac)
+			s.follow_meter()
+		else:
+			s.hull = s.hull_max * frac
+		print("HURT_PROBE t=%.1f team=%d hull=%s to %.2f, reads %.2f" % [world.time, f.profile.team, s.hull_id, frac, s.hull_frac()])
 
 
 ## Put team `t`'s mothership 25% up the mid lane (farther than 2,000 from its

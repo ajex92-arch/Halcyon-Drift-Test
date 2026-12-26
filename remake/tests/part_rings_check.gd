@@ -1,6 +1,6 @@
 extends Node
 ## WHAT THIS IS: the check of the part rings list (PartRings): what the HUD and the world view draw part rings
-## from. The rule is the user's "own side, scanned enemies" with the scanned half waiting for scanning and jamming:
+## from. The rule is own side, scanned enemies, with the scanned half waiting for scanning and jamming:
 ## the player's own side's ships show every part's ring; an enemy ship shows none. It prints one line per case
 ## ("PASS name" or "FAIL name: what") and then "part_rings_check: N checks, K failures" (and, only when K is 0,
 ## "part_rings_check: 0 failures").

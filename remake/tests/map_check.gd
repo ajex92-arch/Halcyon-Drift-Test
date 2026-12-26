@@ -18,8 +18,8 @@ extends Node
 ##     (no route leads round a lane turret), and strike craft reach them;
 ##   - clear space: no ordinary rock inside a node's area, the camps' clear
 ##     radius kept;
-##   - the mirror: Aurelian's half against Cinder's (nodes, camps, entrances,
-##     every rock), things on the centre line exist once;
+##   - the symmetry (a mirror on the standard map, a half-turn on the new one): Aurelian's half against Cinder's (nodes, camps, entrances,
+##     every rock), things on the centre line (or at the centre point) exist once;
 ## and finishes with one MAP_JSON line holding the numbers (lane widths,
 ## counts, the smallest distances, the drone roads' distances to the camps).
 ## It is the user test fork's yardstick for the new map (stage 2). Every

@@ -25,7 +25,15 @@ extends Node2D
 ##     A Scum den ship and a Scum Fighter keep their bodies the same way (ScumPaint): the Carrier on three
 ##     pictures in drawing order (body, engine glows by the frame, outlines), the others on one; the glow,
 ##     the flame, the gun sockets, the guns' heads and the bar are drawn by the frame on this node's own picture.
-##     A unit the fog hides, or one far from the camera's view (ViewCull), is not brought up to date until it shows or comes near again.
+##   - A unit the fog hides, or one far from the camera's view (ViewCull), rests (_out_of_sight()): its picture is neither
+##     placed, turned nor drawn until it shows or comes near again, in that same picture. While the match is paused _process()
+##     does not run, so _draw() places the picture itself before it draws (_place()). A mothership rests only when it is far
+##     off and has no move line, neither now nor in its last drawing; its guns are still watched (GunKick).
+##   - Past the icon line (IconLayer.active: the whole map in view) the own picture of a lane tower or a defense post is
+##     asked for only when what it shows has changed since the last one (_changed()); while something in it moves by itself
+##     (the line to a living target, a gun kicking back) it is asked for every frame. A pause asks for one drawing, of the
+##     pause's moment. Whatever _draw_turret() or _draw_post() is given to read must be in _changed() too. Every other kind
+##     of unit is drawn every frame.
 ##   - An enemy mothership the viewer's team has seen and cannot see now is a last-known ghost: this node is lifted off
 ##     the ship and stays where it was last seen, drawing the body only (_park_when_unseen(), is_ghost()).
 ##   - Lines are multiplied by `px` (world units per screen pixel) so they
@@ -61,6 +69,10 @@ extends Node2D
 ##     mothership's line, CinderPaint), the bars (_bar()) and the every-frame
 ##     redraw, so a test can measure what they cost. With no switch given
 ##     everything is drawn as always.
+##   - Mining drones on one spot are drawn side by side (_drone_shift()): only the
+##     picture moves, sliding; the drone itself stays where it is, and so does what
+##     can be shot at. A chain of drones, each near the next but not the first, may
+##     still overlap.
 ##
 ## WHO USES IT: Godot runs it as part of the minion, mining_drone,
 ## repair_drone, ward, turret, repair_bay, derelict, snub_fighter and
@@ -112,9 +124,33 @@ var _pulses := false
 ## A mothership only: true while the picture is parked where the viewer last saw the ship because the fog hides it now
 ## (see _park_when_unseen()).
 var _parked := false
+## A parked mothership whose last seen place the viewer's team has looked at and found empty: its picture is hidden.
+var _gone := false
 ## A mothership only: where it was, and which way it pointed, in the last frame the viewer's team saw it.
 var _seen_at := Vector2.ZERO
 var _seen_rot := 0.0  # the heading it had then (radians)
+## A mothership only: true while the picture drawn last holds a move line.
+var _line_drawn := false
+
+## A mothership with no move line rests only when it is further than this (world units) outside the camera's view.
+const MOTHER_REST_MARGIN := 2600.0
+## Drones drawn side by side stand this many drawing sizes apart.
+const DRONE_STEP := 2.2
+## How fast a drone's picture slides to its place (per second): there in about a third of a second.
+const DRONE_SLIDE := 12.0
+
+## A lane tower or a post past the icon line: the numbers the picture asked for last showed, in _changed()'s order (empty:
+## nothing is held, so the next picture is asked for).
+var _look := PackedFloat64Array()
+## The camera zoom of that picture.
+var _asked_zoom := 0.0
+
+## A mining drone only: how far (world units) its picture stands off the drone's own place now.
+var _shift := Vector2.ZERO
+## A mining drone only: its slot beside the drone it stands by (0 = its own place; odd to the right, even to the left).
+var _slot := 0
+## A mining drone only: the world place its picture was last drawn at.
+var drawn_at := Vector2.ZERO
 
 
 ## Find our unit. The mothership is drawn one layer lower (z_index -1) so
@@ -128,6 +164,7 @@ func _ready() -> void:
 		set_process(false)
 		return
 	DrawParts.read_options()
+	get_viewport().size_changed.connect(_on_view_resized)
 	if unit is Mothership:
 		z_index = -1
 	# A minion is drawn on kept pictures (see DrawCache), drawn again only when something
@@ -152,24 +189,36 @@ func _ready() -> void:
 			add_child(_gauge)
 
 
-## Every frame: counter-rotate and ask for a redraw. A minion asks for none: it tells
-## its kept pictures what it looks like now instead (_update_body()). (Test only: with
-## DrawParts.redraw off we ask for a redraw just until the first picture is drawn;
-## Godot keeps that picture.)
-func _process(_dt: float) -> void:
+## Every frame, for a unit in sight: place the picture, counter-rotate and ask for a redraw (for a tower or a post past
+## the icon line only when _changed() says so). A minion asks for none: it tells its kept pictures what it looks like now
+## instead (_update_body()). (Test only: with DrawParts.redraw off we ask for a redraw just until the first picture is
+## drawn; Godot keeps that picture.)
+func _process(dt: float) -> void:
 	if unit == null or not unit.alive:
 		return
 	if unit is Mothership:
 		_park_when_unseen()
+		# Looked for where it was and not found: nothing to show (before takes_over(), which would show it again).
+		if _gone:
+			visible = false
+			return
+	# Who draws it (RT6 C1: past the icon line the icon layer draws a minion) is kept true for a resting unit too: a unit born
+	# out of sight must not show both pictures when a paused camera comes to it.
+	var taken := IconLayer.takes_over(self, unit)
+	if not _parked and _out_of_sight():
+		# A resting mothership still watches its guns, so a shot fired while nobody looked kicks on time when it comes into view.
+		if unit is Mothership and unit.visible:
+			_look_kicks((unit as Mothership).mounts)
+		# What it showed is not held: it is drawn anew when it is back in sight.
+		_look.clear()
+		return
 	if not _parked:
-		rotation = -unit.rotation
-	if IconLayer.takes_over(self, unit): return  # RT6 C1: past the icon line the icon layer draws a minion
+		_place()
+	if taken: return
 	if _body != null:
 		# Nobody sees a unit the fog hides, so it is brought up to date when it shows again.
 		if not is_visible_in_tree():
-			return
-		# A Scum ship far from the camera's view is brought up to date on the first frame it comes near.
-		if _is_scum and not ViewCull.near(get_viewport(), unit.global_position, _cull_margin()):
+			_look.clear()
 			return
 		_update_body()
 		if _is_minion:
@@ -177,11 +226,122 @@ func _process(_dt: float) -> void:
 	# A parked picture is drawn once, when it is parked (the gauges and the move line are not part of it).
 	if _parked:
 		return
-	# A unit far from the camera's view is not drawn again (its picture is brought up to date on
-	# the first frame it comes near).
-	if not ViewCull.near(get_viewport(), unit.global_position, _cull_margin()):
+	var sliding := unit is MiningDrone and _slide_drone(dt)
+	# Past the icon line a tower and a post are drawn only when they show something new.
+	if IconLayer.active and DrawParts.redraw and (unit is Turret or unit is DefensePost):
+		if _changed():
+			queue_redraw()
 		return
-	if DrawParts.redraw or not _drawn:
+	_look.clear()
+	if DrawParts.redraw or not _drawn or sliding:
+		queue_redraw()
+
+
+## A tower or a post past the icon line: does its picture show anything the last one asked for did not? True also in every
+## frame of the line to a living target and of a gun's kick, and nothing is held then, so that the frame after their end
+## asks for one more. It reads all that _draw_turret() and _draw_post() read, as it is, and changes nothing of the match.
+## The camera zoom too is compared exactly: every width of the picture depends on it, so a tiny zoom step is drawn anew.
+func _changed() -> bool:
+	var z := _zoom()
+	# (A tower and a post never turn on their own, so their heading is read as it is, not as CameraRig.rot() draws it.)
+	var key := PackedFloat64Array([unit.team, unit.radius, unit.hull_frac(), unit.rotation, DrawParts.version,
+		1.0 if unit.flash > 0.0 else 0.0, 1.0 if DrawCache.is_close(z) else 0.0])
+	if unit is Turret:
+		var t := unit as Turret
+		# The guns are looked at in every frame, drawn or not: a shot between two drawings is not lost (GunKick).
+		var ages := _look_kicks(t.mounts).ages
+		var built := t.is_built()
+		var live := built and t.target != null and is_instance_valid(t.target) and t.target.alive
+		for i in t.mounts.size():
+			var m: WeaponMount = t.mounts[i]
+			live = live or (ages[i] < GunKick.MAX_TIME and _kicking(m, ages[i]))
+			key.append(m.world_angle())
+		if live:
+			_look.clear()
+			return true
+		key.append(1.0 if t.ttype == "torp" else 0.0)
+		key.append(-1.0 if built else ceilf(t.build_left))
+		key.append(t.shields.fraction() if t.shields != null else -1.0)
+		key.append(1.0 if TurretPaint.is_on() else 0.0)
+	else:
+		var p := unit as DefensePost
+		key.append(-1.0 if p.is_built() else ceilf(p.build_left))
+	if key == _look and z == _asked_zoom:
+		return false
+	_look = key
+	_asked_zoom = z
+	return true
+
+
+## Is gun `m`, `age` seconds after its shot, still kicking back or flashing? (A fixed gun has no head.)
+func _kicking(m: WeaponMount, age: float) -> bool:
+	var row: Dictionary = GunKick.TURRET.get(TurretPaint.class_of(m), {})
+	return m.mount_type != WeaponMount.FIXED and age < maxf(float(row.get("time", 0.0)), GunKick.FLASH_TIME)
+
+
+## A pause freezes the last picture, and past the icon line a tower's or a post's may be an old one: ask for one drawing of
+## the pause's moment.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED and IconLayer.active and (unit is Turret or unit is DefensePost) and unit.alive and not Game.sim_only:
+		queue_redraw()
+
+
+## Where the picture of mining drone `d` is to stand, as a shift from its own place, for step `step`; sets _slot. A drone
+## within a step of a lower-uid drone of its team (alive, visible) stands by the lowest such one, in the next free slot:
+## right, left, two right, two left. With none it keeps its own place.
+func _drone_shift(d: MiningDrone, step: float) -> Vector2:
+	_slot = 0
+	var mine := CameraRig.pos(d)
+	var by: MiningDrone = null
+	for o: MiningDrone in d.world.mining_drones:
+		if o.uid < d.uid and (by == null or o.uid < by.uid) and o.team == d.team and o.alive and o.visible and CameraRig.pos(o).distance_to(mine) <= step:
+			by = o
+	if by == null:
+		return Vector2.ZERO
+	var at := CameraRig.pos(by)
+	var k := 1
+	for o: MiningDrone in d.world.mining_drones:
+		if o != by and o.uid < d.uid and o.team == d.team and o.alive and o.visible and CameraRig.pos(o).distance_to(at) <= step:
+			k += 1
+	_slot = k
+	var side := 1.0 if k % 2 == 1 else -1.0
+	return at + Vector2(side * step * float(ceili(float(k) / 2.0)), 0.0) - mine
+
+
+## Slide the picture of a mining drone toward its place; true while it moves.
+func _slide_drone(dt: float) -> bool:
+	var d := unit as MiningDrone
+	var px := _px()
+	var want := _drone_shift(d, DRONE_STEP * maxf(d.radius * 1.2, 6.0 * px))
+	if _shift == want:
+		return false
+	_shift = _shift.lerp(want, minf(1.0, dt * DRONE_SLIDE))
+	if _shift.distance_to(want) < 0.25 * px:
+		_shift = want
+	return true
+
+
+## Put the picture on the unit. The picture's place is CameraRig's render pose; the counter-turn stays on the simulation heading so
+## this node's own turn is 0 in the world, and the body's heading is drawn through the spin node (_update_body).
+func _place() -> void:
+	global_position = CameraRig.pos(unit)
+	rotation = -unit.rotation
+
+
+## Need the picture not be brought up to date at all? The fog hides the unit, or it is far from the camera's view. It reads the
+## UNIT's own visible flag, never this node's: the icon layer switches that one. A mothership draws a line to wherever it is
+## going, so it rests only when it has none, neither now nor in its last drawing.
+func _out_of_sight() -> bool:
+	if not unit.visible:
+		return true
+	if unit is Mothership:
+		return _drawn and not _line_drawn and (unit as Mothership).move_target == Vector2.INF and not ViewCull.near(get_viewport(), unit.global_position, MOTHER_REST_MARGIN)
+	return not ViewCull.near(get_viewport(), unit.global_position, _cull_margin())
+
+
+## A window of another size can show a paused match's resting units: ask for a drawing, which places them (_draw()).
+func _on_view_resized() -> void:
+	if get_tree().paused:
 		queue_redraw()
 
 
@@ -194,7 +354,8 @@ func is_ghost() -> bool:
 ## Enemy structures, once seen, stay drawn as last-known ghosts: a mothership the viewer's team saw and cannot see now is
 ## drawn where it was last seen, not where it is. The picture is lifted off the ship (top level), put at the last seen
 ## place and heading and left alone, and it shows the body only (no hull and shield bars, gun heads or move line, which
-## would tell the live state). While the ship is seen, or is the viewer's own, or the viewer is a spectator, or the fog is
+## would tell the live state). Once the viewer's team has looked at that place and found it empty, the picture is hidden
+## until the ship is seen again. While the ship is seen, or is the viewer's own, or the viewer is a spectator, or the fog is
 ## off, the picture follows the ship as before. It changes nothing in the match: only this node's own place and drawing.
 func _park_when_unseen() -> void:
 	var vt := unit.world.viewer_team
@@ -205,9 +366,11 @@ func _park_when_unseen() -> void:
 			global_position = _seen_at
 			rotation = 0.0
 			queue_redraw()
+		_gone = bool(unit.world.teams[vt].known_ems()["lost"])
 		return
-	_seen_at = unit.global_position
-	_seen_rot = unit.rotation
+	_gone = false
+	_seen_at = CameraRig.pos(unit)
+	_seen_rot = CameraRig.rot(unit)
 	if _parked:
 		_parked = false
 		top_level = false
@@ -243,7 +406,7 @@ func _zoom() -> float:
 ## look is on, the pulse of its veins (a big Cinder minion), the camera zoom (in steps of
 ## 2%) and the test switches of DrawParts; the hull bar on how hurt the minion is (in 64ths).
 func _update_body() -> void:
-	_spin.rotation = _seen_rot if _parked else unit.rotation
+	_spin.rotation = _seen_rot if _parked else CameraRig.rot(unit)
 	var z := _zoom()
 	if _is_scum:
 		_update_scum(z)
@@ -397,7 +560,7 @@ func _px() -> float:
 func _poly(shape: Array, size: float, fill: Color, edge: Color, width: float) -> void:
 	var pts := PackedVector2Array()
 	for p: Vector2 in shape:
-		pts.append((p * size).rotated(unit.rotation))
+		pts.append((p * size).rotated(CameraRig.rot(unit)))
 	draw_colored_polygon(pts, fill)
 	if DrawParts.outline:
 		var closed := pts.duplicate()
@@ -460,6 +623,14 @@ func _draw() -> void:
 	if unit == null or not unit.alive:
 		return
 	_drawn = true
+	_line_drawn = false
+	# A drawing in a pause (the camera moved) is not the one _changed() holds: the next running frame asks anew.
+	if get_tree().paused:
+		_look.clear()
+	# While the match is paused _process() does not run: a unit that rested out of sight (see _process()) is placed from here when
+	# the camera asks for its drawing.
+	if get_tree().paused and not _parked:
+		_place()
 	# A minion has no picture of its own here: its kept pictures are drawn instead. While
 	# the game is paused _process() does not run, so the camera asks for this redraw and
 	# the kept pictures are brought up to date from here.
@@ -541,22 +712,32 @@ func _draw_minion_plate(ci: CanvasItem, m: Minion, size: float, col: Color, px: 
 
 ## A mining drone: its outline (a Cinder drone is a dark scarab with grabbing
 ## claws), an ore dot that grows with its cargo, and while mining a thin beam
-## to the rock it is mining.
+## to the rock it is mining. All of it stands _shift off the drone's own place (see
+## _drone_shift()); the beam still ends on the rock.
 func _draw_mining_drone(px: float, col: Color, fill: Color) -> void:
 	var d := unit as MiningDrone
 	var size := maxf(d.radius * 1.2, 6.0 * px)
+	# While the match is paused _process() does not run, but the zoom can change, and with it the step: the shift is
+	# worked out here, with no slide.
+	if get_tree().paused:
+		_shift = _drone_shift(d, DRONE_STEP * size)
+	drawn_at = CameraRig.pos(d) + _shift
+	draw_set_transform(_shift)
 	if CinderPaint.alien(d.team):
-		CinderPaint.draw_shape(self, CinderPaint.unit_shape("mining_drone"), Vector2(size, size), d.rotation, px, col, 1.2, _flash(), 0.5, _phase())
+		CinderPaint.draw_shape(self, CinderPaint.unit_shape("mining_drone"), Vector2(size, size), CameraRig.rot(d), px, col, 1.2, _flash(), 0.5, _phase())
 	else:
 		_poly(DRONE, size, fill, col, 1.2 * px)
 	if d.cargo > 1.0:
 		draw_circle(Vector2.ZERO, size * 0.35 * (d.cargo / d.capacity), Palette.ORE)
-	if MiningDrone.cargo_shown(get_global_mouse_position(), d.global_position, px, d.radius, false):
+	if MiningDrone.cargo_shown(get_global_mouse_position(), drawn_at, px, d.radius, false):
+		# Raised for each slot, so that the words of drones side by side do not lie on each other.
+		draw_set_transform(_shift + Vector2(0.0, -14.0 * px * float(_slot)))
 		_draw_cargo_words(d, px)
+	draw_set_transform(Vector2.ZERO)
 	if d.state == "mine" and d.rock >= 0:
 		var n := d.world.node_by_id(d.node_id)
 		if n != null:
-			draw_line(Vector2.ZERO, (n.ore_pos[d.rock] - d.global_position).rotated(0.0), Palette.with_alpha(col, 0.5), 1.0 * px)
+			draw_line(_shift, (n.ore_pos[d.rock] - CameraRig.pos(d)).rotated(0.0), Palette.with_alpha(col, 0.5), 1.0 * px)
 
 
 ## The words that say how much ore mining drone `d` carries ("Ore 120/300"), centred above it: white
@@ -579,14 +760,14 @@ func _draw_repair_drone(px: float) -> void:
 	var r := unit as RepairDrone
 	var s := maxf(6.0, 4.0 * px)
 	if CinderPaint.alien(r.team):
-		CinderPaint.draw_shape(self, CinderPaint.unit_shape("repair_drone"), Vector2(s, s), r.rotation, px, Palette.CINDER, 1.0, _flash(), 0.5, _phase())
+		CinderPaint.draw_shape(self, CinderPaint.unit_shape("repair_drone"), Vector2(s, s), CameraRig.rot(r), px, Palette.CINDER, 1.0, _flash(), 0.5, _phase())
 		draw_line(Vector2(-s * 0.5, 0), Vector2(s * 0.5, 0), Palette.REPAIR, 1.6 * px)
 		draw_line(Vector2(0, -s * 0.5), Vector2(0, s * 0.5), Palette.REPAIR, 1.6 * px)
 	else:
 		draw_line(Vector2(-s, 0), Vector2(s, 0), Palette.REPAIR, 2.0 * px)
 		draw_line(Vector2(0, -s), Vector2(0, s), Palette.REPAIR, 2.0 * px)
 	if r.healing and r.target != null and is_instance_valid(r.target):
-		draw_line(Vector2.ZERO, r.target.global_position - r.global_position, Palette.with_alpha(Palette.REPAIR, 0.6), 1.5 * px)
+		draw_line(Vector2.ZERO, CameraRig.pos(r.target) - CameraRig.pos(r), Palette.with_alpha(Palette.REPAIR, 0.6), 1.5 * px)
 
 
 ## A ward: a diamond (a Cinder ward is a dark thorn star with a glowing
@@ -595,7 +776,7 @@ func _draw_ward(px: float, col: Color) -> void:
 	var w := unit as Ward
 	var s := maxf(10.0, 5.0 * px)
 	if CinderPaint.alien(w.team):
-		CinderPaint.draw_shape(self, CinderPaint.unit_shape("ward"), Vector2(s, s), w.rotation, px, col, 1.2, _flash(), 0.8, _phase())
+		CinderPaint.draw_shape(self, CinderPaint.unit_shape("ward"), Vector2(s, s), CameraRig.rot(w), px, col, 1.2, _flash(), 0.8, _phase())
 	else:
 		draw_colored_polygon(PackedVector2Array([Vector2(0, -s), Vector2(s, 0), Vector2(0, s), Vector2(-s, 0)]), Palette.with_alpha(col, 0.8))
 	if w.is_anchored():
@@ -617,7 +798,7 @@ func _draw_practice_drone(px: float) -> void:
 	var d := unit as PracticeDrone
 	var big := d.row_id == "capital"
 	var rad := maxf(d.radius, 0.5 * ShipVisual.MIN_PX * px)
-	var f := Vector2.from_angle(d.rotation)
+	var f := Vector2.from_angle(CameraRig.rot(d))
 	var flash := _flash()
 	var t := (d.world.time if d.world != null else 0.0) + float(d.uid) * 0.37
 	# The wake of a drone that moves: behind it, along the way it flies.
@@ -637,7 +818,7 @@ func _draw_practice_drone(px: float) -> void:
 		var n := maxi(d.sections, 4)
 		var ticks := PackedVector2Array()
 		for i in n:
-			var dir := Vector2.from_angle(d.rotation + PI * 0.25 + TAU * float(i) / float(n))
+			var dir := Vector2.from_angle(CameraRig.rot(d) + PI * 0.25 + TAU * float(i) / float(n))
 			ticks.append(dir * 0.78 * rad)
 			ticks.append(dir * 0.98 * rad)
 		draw_multiline(ticks, Palette.VOID, maxf(px, 0.06 * rad))
@@ -656,7 +837,7 @@ func _draw_practice_drone(px: float) -> void:
 		var sockets := PackedVector2Array()
 		var s := 0.06 * rad
 		for k in 4:
-			var c := Vector2.from_angle(d.rotation + PI * 0.5 * float(k)) * 0.68 * rad
+			var c := Vector2.from_angle(CameraRig.rot(d) + PI * 0.5 * float(k)) * 0.68 * rad
 			var up := c + Vector2(0.0, -s)
 			var right := c + Vector2(s, 0.0)
 			var down := c + Vector2(0.0, s)
@@ -680,7 +861,7 @@ func _draw_turret(px: float, col: Color) -> void:
 	var id := "torp_tower" if t.ttype == "torp" else "pd_tower"
 	var u := s * 2.0 / 36.0
 	# (The body is on the kept picture: _draw_turret_body().)
-	TurretPaint.draw_unit_mounts(self, t.mounts, t.team, float(TurretShapes.HULL_TU[id]) * u, px, t.rotation, built_a, _look_kicks(t.mounts))
+	TurretPaint.draw_unit_mounts(self, t.mounts, t.team, float(TurretShapes.HULL_TU[id]) * u, px, CameraRig.rot(t), built_a, _look_kicks(t.mounts))
 	# Bars.
 	_bar(s + 6.0 * px, s * 2.4, t.hull_frac(), col, px, 0.9, t.team)
 	if t.shields != null:
@@ -688,7 +869,7 @@ func _draw_turret(px: float, col: Color) -> void:
 	# Aggro tether: who this turret is shooting (brighter for pilot ships).
 	if t.target != null and is_instance_valid(t.target) and t.target.alive and t.is_built():
 		var tc := Palette.CINDER if t.target.kind == Unit.K_SHIP else Palette.with_alpha(col, 0.35)
-		draw_line(Vector2.ZERO, t.target.global_position - t.global_position, Palette.with_alpha(tc, 0.5), 1.5 * px)
+		draw_line(Vector2.ZERO, CameraRig.pos(t.target) - CameraRig.pos(t), Palette.with_alpha(tc, 0.5), 1.5 * px)
 	if not t.is_built():
 		var font := ThemeDB.fallback_font
 		draw_string(font, Vector2(-60.0 * px, -s - 8.0 * px), "BUILDING %ds" % int(ceil(t.build_left)), HORIZONTAL_ALIGNMENT_CENTER, 120.0 * px, int(10.0 * px), col)
@@ -745,7 +926,7 @@ func _draw_post(px: float, col: Color) -> void:
 	_poly(hex, s, Palette.with_alpha(Palette.HULL_FILL.lerp(col, 0.25), a), Palette.with_alpha(col, a), 2.5 * px)
 	draw_arc(Vector2.ZERO, s * 0.5, 0.0, TAU, 24, Palette.with_alpha(col, a), 1.6 * px, true)
 	for i in 5:
-		draw_circle(Vector2(s * 0.78, (float(i) - 2.0) * s * 0.26).rotated(p.rotation), maxf(s * 0.07, 1.5 * px), Palette.with_alpha(col, a))
+		draw_circle(Vector2(s * 0.78, (float(i) - 2.0) * s * 0.26).rotated(CameraRig.rot(p)), maxf(s * 0.07, 1.5 * px), Palette.with_alpha(col, a))
 	_bar(s + 6.0 * px, s * 2.4, p.hull_frac(), col, px, 0.9, p.team)
 	if not p.is_built():
 		var font := ThemeDB.fallback_font
@@ -763,11 +944,11 @@ func _draw_bay(px: float, col: Color) -> void:
 	var s := maxf(b.radius, 9.0 * px)
 	var u := s * 2.0 / 36.0
 	# (The body is on the kept picture: _draw_bay_body().)
-	TurretPaint.draw_unit_mounts(self, b.mounts, b.team, float(TurretShapes.HULL_TU["repair_bay"]) * u, px, b.rotation, 1.0, _look_kicks(b.mounts))
+	TurretPaint.draw_unit_mounts(self, b.mounts, b.team, float(TurretShapes.HULL_TU["repair_bay"]) * u, px, CameraRig.rot(b), 1.0, _look_kicks(b.mounts))
 	if b.is_anchored():
 		draw_arc(Vector2.ZERO, float(Structures.REPAIR_BAY["range"]), 0.0, TAU, 64, Palette.with_alpha(Palette.REPAIR, 0.15 if b.can_repair() else 0.05), 2.0 * px, true)
 	else:
-		draw_line(Vector2.ZERO, b.anchor - b.global_position, Palette.with_alpha(col, 0.25), 1.0 * px)
+		draw_line(Vector2.ZERO, b.anchor - CameraRig.pos(b), Palette.with_alpha(col, 0.25), 1.0 * px)
 	_bar(s + 6.0 * px, s * 2.4, b.hull_frac(), col, px, 0.9, b.team)
 
 
@@ -780,7 +961,7 @@ func _draw_derelict(px: float) -> void:
 	var d := unit as Derelict
 	var s := d.radius
 	ScumPaint.draw_den_live(self, d, _phase())
-	TurretPaint.draw_unit_mounts(self, d.mounts, d.team, s * ScumPaint.HEAD_FRACTION, px, d.rotation, 1.0, _look_kicks(d.mounts))
+	TurretPaint.draw_unit_mounts(self, d.mounts, d.team, s * ScumPaint.HEAD_FRACTION, px, CameraRig.rot(d), 1.0, _look_kicks(d.mounts))
 	if d.hull < d.hull_max:
 		_bar(s + 8.0 * px, s * 2.0, d.hull_frac(), Palette.SCUM_EDGE, px)
 
@@ -798,10 +979,11 @@ func _draw_mothership(px: float, col: Color) -> void:
 	# (The body, and the alien citadel's gun dots, are on the kept picture: _draw_mothership_body().)
 	if not CinderPaint.alien(ms.team):
 		var u := float(ms.def["length"]) / 36.0
-		TurretPaint.draw_unit_mounts(self, ms.mounts, ms.team, float(TurretShapes.HULL_TU["mothership"]) * u, px, ms.rotation, 1.0, _look_kicks(ms.mounts))
+		TurretPaint.draw_unit_mounts(self, ms.mounts, ms.team, float(TurretShapes.HULL_TU["mothership"]) * u, px, CameraRig.rot(ms), 1.0, _look_kicks(ms.mounts))
 	# Bars (900 world units wide) and the move line.
 	var w := 900.0
 	_bar(ms.beam * 0.5 + 40.0, w, ms.hull_frac(), col, px * 2.0, 0.9, ms.team)
 	_bar(ms.beam * 0.5 + 40.0 + 9.0 * px, w, ms.shields.fraction(), Palette.SHIELD, px * 2.0)
 	if ms.move_target != Vector2.INF:
-		draw_line(Vector2.ZERO, ms.move_target - ms.global_position, Palette.with_alpha(col, 0.3), 2.0 * px)
+		_line_drawn = true
+		draw_line(Vector2.ZERO, ms.move_target - CameraRig.pos(ms), Palette.with_alpha(col, 0.3), 2.0 * px)

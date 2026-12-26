@@ -52,8 +52,8 @@ const SEARCH_MAX_HALF_TURN := 300.0
 ## check 1b (the paper rules ask 10; 9 here leaves room for float rounding).
 const WALL_CORRIDOR_CLEAR := 9.0
 ## The wall ends that are left open on purpose (the end rock lies within 600 of a
-## base-clear circle, so no cluster is drawn there; the user's answer "Leave them
-## open"), written from the paper run: the file ends and their copies.
+## base-clear circle, so no cluster is drawn there and they are left
+## open), written from the paper run: the file ends and their copies.
 const OPEN_ENDS := [Vector2(15876, 39163), Vector2(28724, 5437), Vector2(9716, 30855), Vector2(34884, 13745), Vector2(13131, 34029), Vector2(31469, 10571), Vector2(5500, 28798), Vector2(39100, 15802)]
 ## The rocks of the new clusters at wall ends (x, y, radius; each paired cluster
 ## rock and its copy), written from the paper run.

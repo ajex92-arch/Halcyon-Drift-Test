@@ -69,6 +69,7 @@ func _run(hud: Node) -> void:
 	_own_team()
 	_gap()
 	_integration(hud)
+	await _ms_gone(hud)
 	for f: Node in _fakes:
 		if is_instance_valid(f):
 			f.free()
@@ -249,6 +250,69 @@ func _gap() -> void:
 	var early := _marks(ls, 0.05).size()
 	_upd(ls, [u], true, 0.12)
 	_check("updates are at most 10 a second", ls != null and early == 0 and _marks(ls, 0.12).size() == 1)
+
+
+## Once the team has looked at the last seen place of the enemy mothership and found it empty, neither the minimap nor the
+## space view draws it there; seen again, both do.
+func _ms_gone(hud: Node) -> void:
+	var team := world.viewer_team
+	var ts := world.teams[team]
+	var ems := world.mothership(Rules.enemy_of(team))
+	var visual := ems.get_node("Visual") as CanvasItem
+	var mm: Variant = hud.get("minimap")
+	var was_fog := Game.fog_off
+	var home := ems.global_position
+	var bit := 1 << team
+	Game.fog_off = false
+	world.set_physics_process(false)
+	# A minimap that is not shown is not redrawn, and the pilot's hangar is over it here: close what is open.
+	var open: Array[CanvasItem] = []
+	for part: String in ["hangar", "help", "scoreboard", "board"]:
+		var panel: Variant = hud.get(part)
+		if panel != null and (panel as CanvasItem).visible:
+			open.append(panel as CanvasItem)
+			(panel as CanvasItem).visible = false
+	mm.set("visible", true)
+	# Seen at its place, then gone from there unseen: the last-known picture stays.
+	ems.visible_mask |= bit
+	ts.note_enemy_ms()
+	mm.call("ms_pose", ems)
+	ems.visible_mask &= ~bit
+	ems.global_position = Util.polyline_at(MapLayout.lane_points("mid", Rules.enemy_of(team)), 9000.0)
+	for i in 30:
+		await get_tree().process_frame
+	var ghost := [visual.visible, mm.get("ms_drawn")]
+	# A scout of ours looks at the old place and finds it empty, by the game's own sight update.
+	world.time += 9.0
+	var p := PilotProfile.new("seen-scout", team, 40, false)
+	p.hull_id = "scout"
+	world.profiles.append(p)
+	world.pilot_ai[p] = PilotAI.new(world, p)
+	var scout := world.launch(p)
+	scout.controller = null
+	scout.global_position = home + Vector2(0.0, 900.0)
+	world.registry.rebuild_hashes()
+	world.vision.update_team(team, world.visibility.viewers(team))
+	world.visibility.refresh(team)
+	for i in 30:
+		await get_tree().process_frame
+	var lost := bool(ts.known_ems()["lost"])
+	var empty := [visual.visible, mm.get("ms_drawn")]
+	print("last_seen_check: REACHED B7: the team knows the old place is empty %s" % str(lost))
+	_check("B7 looked at and found empty: neither the space view nor the minimap draws the enemy mothership there",
+		lost and ghost[0] and str(ghost[1]) == "2" and not empty[0] and str(empty[1]) == "1", "lost %s; space view shows it, hulls on the minimap: before %s, after %s" % [str(lost), str(ghost), str(empty)])
+	# Seen again: both draw it.
+	ems.visible_mask |= bit
+	ts.note_enemy_ms()
+	for i in 30:
+		await get_tree().process_frame
+	_check("B7 seen again: both draw it", visual.visible and str(mm.get("ms_drawn")) == "2", "space view %s, hulls on the minimap %s" % [str(visual.visible), str(mm.get("ms_drawn"))])
+	world.combat.kill_silently(scout)
+	ems.global_position = home
+	for panel: CanvasItem in open:
+		panel.visible = true
+	Game.fog_off = was_fog
+	world.set_physics_process(true)
 
 
 ## The minimap's own LastSeen: after a real enemy ship is fogged it holds one mark; with No fog on it holds none.

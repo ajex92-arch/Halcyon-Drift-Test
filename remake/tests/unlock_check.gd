@@ -182,7 +182,7 @@ func _check_pilot(on: bool) -> void:
 	h.modules.append("plating")
 	h.modules.append("engines")
 	err = h.toggle_module("pd_module")
-	_check("%s a third module is refused (the 2-module rule stays)" % tag, err.contains("2 modules"), err)
+	_check("%s a third part is refused (the %d-part rule stays)" % [tag, Modules.MAX_PER_SHIP], err == "Ships hold %d parts; sell one first" % Modules.MAX_PER_SHIP, err)
 	# Gear and a repair kit.
 	_reset_pilot(h, Rules.START_CREDITS)
 	var gid := ""

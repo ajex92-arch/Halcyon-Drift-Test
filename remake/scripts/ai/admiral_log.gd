@@ -63,6 +63,8 @@ var pilot_lines := 0
 var pilot_recent: Array[String] = []
 ## How many of the pilot lines were a change of target inside one plan.
 var pilot_swaps := 0
+## True = pilots' lines are written for a team with no computer Admiral too (the --ai-packet option sets it).
+var every_pilot := false
 ## How many plan or target changes were held back because they did not last PilotLog.PLAN_HOLD seconds.
 var pilot_held := 0
 ## PilotProfile -> the plan that pilot last wrote and the change waiting to be written (PilotLog keeps it).
@@ -126,6 +128,11 @@ func wants(team: int) -> bool:
 	return ai != null and ai.profile != null and ai.profile.on("decision_log")
 
 
+## Are team `team`'s pilots' lines written now (as wants(), or every_pilot with the log on)?
+func wants_pilot(team: int) -> bool:
+	return wants(team) or (enabled and every_pilot and team >= 0 and team <= 1)
+
+
 ## The part that decides says what the order it is about to send is: `rule` names the rule, `chose` is the
 ## phrase after "Admiral", `over` the runner-up ("" for none), `why` the reason, `extra` more tail words.
 ## Call it right before the order; the writer takes it when the order's event comes.
@@ -161,9 +168,9 @@ func note(team: int, rule: String, text: String, extra: Dictionary = {}) -> void
 
 ## A pilot's line (PilotLog calls it): `who` is the words that name the pilot, `text` the whole sentence (what it
 ## chose, what it almost chose and why, joined by PilotLog), `kind` is "launch", "plan" or "swap" and `extra` holds
-## the tail words (rule, state, prev, seat). Written only while the team's decision_log is on.
+## the tail words (rule, state, prev, seat). Written only while the team's decision_log is on, or with every_pilot.
 func pilot(team: int, who: String, text: String, kind: String, extra: Dictionary = {}) -> void:
-	if not wants(team):
+	if not wants_pilot(team):
 		return
 	var tail := {"rule": str(extra.get("rule", "pilot")), "change": kind}
 	for key: Variant in extra:

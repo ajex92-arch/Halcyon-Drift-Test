@@ -12,7 +12,7 @@ extends RefCounted
 ## words in the empty strip at the bottom right of the panel, and draws a
 ## coloured pip (amber = Weapons, blue = Shields, green = Thrusters) at the
 ## right end of that strip while the ship is charged. The words are drawn
-## short, at text size 10 (SIZE): ESC x3 for ESCORTED x3 (short_words()),
+## short, at text size 10 (SIZE): SUPPORT x3 for ESCORTED x3 (short_words()),
 ## CHRG for CHARGED and OVC 2.0s for OVERCHARGE 2.0s; ISOLATED stays as it is.
 ## strip_rects() measures those short texts and draw() draws the same ones.
 ## The right end of the strip is STRIP_RIGHT, left of the Vent button. When a
@@ -39,8 +39,8 @@ const SIZE := 10
 const PIP_R := 5.0
 ## The first word of the escort status when a big ship has support ("ESCORTED x2").
 const ESCORT_FULL := "ESCORTED"
-## What is drawn in place of ESCORT_FULL ("ESC x2"); the number after it stays.
-const ESCORT_SHORT := "ESC"
+## What is drawn in place of ESCORT_FULL ("SUPPORT x2"); the number after it stays.
+const ESCORT_SHORT := "SUPPORT"
 ## The text drawn when the ship's energy routing is charged.
 const CHARGED_TEXT := "CHRG"
 ## The text drawn while a weapons overcharge runs, with the seconds left in it.
@@ -48,7 +48,7 @@ const OVER_FORMAT := "OVC %.1fs"
 
 
 ## The escort words as the strip draws them: ESCORT_SHORT plus the rest of `words` when `words` begins with
-## ESCORT_FULL ("ESCORTED x3" gives "ESC x3"), otherwise `words` unchanged ("ISOLATED" stays).
+## ESCORT_FULL ("ESCORTED x3" gives "SUPPORT x3"), otherwise `words` unchanged ("ISOLATED" stays).
 static func short_words(words: String) -> String:
 	if words.begins_with(ESCORT_FULL):
 		return ESCORT_SHORT + words.substr(ESCORT_FULL.length())

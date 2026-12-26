@@ -261,6 +261,7 @@ func _u02() -> void:
 		Order.make(OrderKinds.WARD, 1, 5, true, {}, [], "point", Vector2i(1200, -80)),
 		Order.make(OrderKinds.PRODUCE, 0, 5, true, {"hull": "fighter", "count": 3, "rally": "mothership"}, [], "none", 0),
 		Order.make(OrderKinds.DRONE, 1, 5, true, {"node": ""}, [], "none", 0),
+		Order.make(OrderKinds.FIRST_ORDER, 0, 5, true, {"order": "PUSH_LANE", "at": "lane", "lane": "mid"}, [], "item", "t0i3"),
 	]
 	for o: Dictionary in made:
 		o["apply_tick"] = 777

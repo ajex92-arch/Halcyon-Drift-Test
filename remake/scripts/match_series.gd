@@ -32,7 +32,7 @@ extends Node
 ## "bay" or "mothership") and these fields: for a ship death team (the victim's), by (the scoring
 ## team, or -1 for none), pilot (a pilot landed the killing blow), victim and killer (callsigns;
 ## killer is "" when no pilot did it), hull, size (0 to 3), lost (the ship's bounty_value),
-## cause ("pilot", "turret", "minion", "mothership", "derelict", "crash" or "other") and where (a
+## cause ("pilot", "turret", "minion", "mothership", "derelict", "crash", "wreck" or "other") and where (a
 ## place name); for a turret team, by, label and where; for a post team, by and lane; for a bay
 ## team, by and where; for the mothership team. A last sample is added when the match ends
 ## (final_sample() is also what the end screen calls: it adds one when the newest is older than
@@ -71,6 +71,39 @@ var _next := 0.0
 var _next_write := 0.0
 ## The match clock as of the last tick (kept for the last write at exit, when the World may be gone).
 var _t := 0.0
+## The file's lines of the samples, each made once, when the sample was added.
+var _sample_lines := Lines.new()
+## The same for the events.
+var _event_lines := Lines.new()
+
+
+## The file's lines of one list (the samples or the events). Turning a list into text costs more the
+## longer the match has run, so each entry's line is made once and kept. Beside each line stands the
+## entry it was made from, so that a list cut or filled by hand (a check does) is still written as it
+## stands. An entry is never changed after it is added.
+class Lines:
+	extends RefCounted
+	## The line of each entry, in the list's order.
+	var text := PackedStringArray()
+	## The entry each line was made from.
+	var of: Array = []
+
+	## Make the lines `list` has no line for yet, drop those it has no entry for, and give them all.
+	func keep_up(list: Array) -> PackedStringArray:
+		if of.size() > list.size():
+			of.resize(list.size())
+			text.resize(list.size())
+		for i in list.size():
+			if i < of.size() and is_same(of[i], list[i]):
+				continue
+			var line := JSON.stringify(list[i], "", false)
+			if i < of.size():
+				of[i] = list[i]
+				text[i] = line
+			else:
+				of.append(list[i])
+				text.append(line)
+		return text
 
 
 ## main.gd calls this once, right after the match is built. Listens for the kills and the end.
@@ -170,6 +203,9 @@ func _ship_died(ship: Ship, di: DamageInfo) -> void:
 					cause = "derelict"
 		if cause != "crash" and (di.source_team == 0 or di.source_team == 1) and di.source_team != ship.team:
 			by = di.source_team
+	# The end of an abandoned ship's wreck: the ship and its worth are lost, its captain lives.
+	if ship.wreck != null:
+		cause = "wreck"
 	_event({
 		"k": "ship", "team": ship.team, "by": by, "pilot": killer != null, "victim": p.callsign,
 		"killer": killer.callsign if killer != null else "", "hull": ship.hull_id, "size": ship.size_class,
@@ -182,6 +218,7 @@ func _event(ev: Dictionary) -> void:
 	var out := {"t": _q(world.time, 10.0)}
 	out.merge(ev)
 	events.append(out)
+	_event_lines.keep_up(events)
 
 
 ## Take a sample of the match now.
@@ -210,6 +247,7 @@ func _take() -> void:
 		"val": [_ints(val[0]), _ints(val[1])],
 		"ms": ms, "sh": sh, "cr": [roundi(cr[0]), roundi(cr[1])], "tr": tr, "fly": fly,
 	})
+	_sample_lines.keep_up(samples)
 
 
 ## Pilot `p`'s ship while it is in space (the pilot is flying and the ship is whole in the world and
@@ -288,18 +326,14 @@ func snapshot(final: bool) -> Dictionary:
 	}
 
 
-## The file's text: the header fields, then one sample and one event to a line.
+## The file's text: the header fields, then one sample and one event to a line (the kept lines).
 func file_text(final: bool) -> String:
 	var snap := snapshot(final)
 	var head := snap.duplicate()
 	head.erase("samples")
 	head.erase("events")
-	var lines := PackedStringArray()
-	for s: Dictionary in samples:
-		lines.append(JSON.stringify(s, "", false))
-	var evs := PackedStringArray()
-	for e: Dictionary in events:
-		evs.append(JSON.stringify(e, "", false))
+	var lines := _sample_lines.keep_up(samples)
+	var evs := _event_lines.keep_up(events)
 	var head_text := JSON.stringify(head, "", false)
 	return "%s,\n\"samples\":[\n%s\n],\n\"events\":[\n%s\n]}\n" % [head_text.substr(0, head_text.length() - 1), ",\n".join(lines), ",\n".join(evs)]
 

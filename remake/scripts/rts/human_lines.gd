@@ -7,12 +7,13 @@ extends RefCounted
 ## ReplayPlayer plays them.
 ##
 ## HOW IT WORKS: the words of a line are separated by single spaces.
-##   c <tick> <seat> <aim x> <aim y> <face x> <face y> <forward> <strafe> <flags> <focus> <energy>
-## The aim and face points are in world units, written so that reading them back gives the
+##   c <tick> <seat> <aim x> <aim y> <face x> <face y> <forward> <strafe> <flags> <focus> <energy> [v]
+## The last word `v` is there only on a tick with a Vent. The aim and face points are in world units, written so that reading them back gives the
 ## very same number (a replay must fly exactly the course the player flew, so nothing is
 ## rounded); the face point is written "=" when it equals the aim point. `forward` and `strafe`
 ## are the stick values, `flags` is a number that adds up boost 1, fire 2, special 4,
-## cancel_run 8, use_kit 16, dock 32 and assist 64, `focus` and `energy` are the shield focus
+## cancel_run 8, use_kit 16, dock 32, assist 64, abandon 128 and coasting 256 (a line written before replay 1 has no such
+## bit and plays as before), `focus` and `energy` are the shield focus
 ## and energy routing asked for (-1 for no change). The line holds what the ship's controls
 ## were at the END of PlayerController.update() on that tick, which is what the tick used.
 ##   b <tick> <seat> <command> <json list of arguments> <ok or refused>
@@ -36,6 +37,10 @@ const F_KIT := 16
 const F_DOCK := 32
 ## Flag bit: flight assist is on.
 const F_ASSIST := 64
+## Flag bit: abandon ship, or stay aboard (an edge).
+const F_ABANDON := 128
+## Flag bit: the ship coasts, the command view or the board is open.
+const F_COAST := 256
 
 
 ## A number as the shortest plain decimal text that reads back as exactly the same number.
@@ -103,6 +108,10 @@ static func flags_of(c: ShipControls) -> int:
 		f |= F_DOCK
 	if c.assist:
 		f |= F_ASSIST
+	if c.abandon:
+		f |= F_ABANDON
+	if c.coasting:
+		f |= F_COAST
 	return f
 
 
@@ -110,12 +119,15 @@ static func flags_of(c: ShipControls) -> int:
 ## to be written.
 static func controls_body(c: ShipControls) -> String:
 	var face := "=" if c.face_point == c.aim_point else "%s %s" % [num(c.face_point.x, true), num(c.face_point.y, true)]
-	return "%s %s %s %s %s %d %d %d" % [num(c.aim_point.x, true), num(c.aim_point.y, true), face,
+	var body := "%s %s %s %s %s %d %d %d" % [num(c.aim_point.x, true), num(c.aim_point.y, true), face,
 		num(c.forward, false), num(c.strafe, false), flags_of(c), c.focus_request, c.energy_request]
+	if c.vent:
+		body += " v"
+	return body
 
 
 ## Read the part of a `c` line after the seat (the text controls_body() made). Returns
-## {aim, face, forward, strafe, flags, focus, energy}, or {} when it cannot be read.
+## {aim, face, forward, strafe, flags, focus, energy, vent}, or {} when it cannot be read.
 static func parse_controls(body: String) -> Dictionary:
 	var w := body.split(" ", false)
 	if w.size() < 7:
@@ -133,6 +145,7 @@ static func parse_controls(body: String) -> Dictionary:
 	return {
 		"aim": aim, "face": face, "forward": read_num(w[i]), "strafe": read_num(w[i + 1]),
 		"flags": int(w[i + 2]), "focus": int(w[i + 3]), "energy": int(w[i + 4]),
+		"vent": w.size() > i + 5 and w[w.size() - 1] == "v",
 	}
 
 
@@ -150,8 +163,12 @@ static func apply_controls(vec: Dictionary, c: ShipControls) -> void:
 	c.use_kit = f & F_KIT != 0
 	c.dock = f & F_DOCK != 0
 	c.assist = f & F_ASSIST != 0
+	c.abandon = f & F_ABANDON != 0
+	c.coasting = f & F_COAST != 0
 	c.focus_request = int(vec["focus"])
 	c.energy_request = int(vec["energy"])
+	# Always written, so that a line without a Vent turns off the one before.
+	c.vent = bool(vec.get("vent", false))
 
 
 ## The `b` line of command `kind` with `args` (a list of whole numbers and short words) given

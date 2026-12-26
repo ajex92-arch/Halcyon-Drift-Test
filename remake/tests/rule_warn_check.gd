@@ -132,7 +132,7 @@ func _part_a() -> void:
 		var text := String(r["text"])
 		var pct := str(roundi(Rules.STRAIN_WEAPON_MULT * 100.0))
 		_expect(String(r["rule"]) == "strain" and text.contains("13") and text.contains(pct) and String(off["rule"]) == "", l, "%s %s" % [text, str(off)])
-	l = "note: when several rules apply the order is pierce, ion, aggro, strain"
+	l = "note: when several rules apply the order is leak, pierce, ion, aggro, strain"
 	if _need(ok and _has(dr, "RULE_ORDER"), l, "rule_note and RULE_ORDER"):
 		var order: Array = consts.get("RULE_ORDER", [])
 		var death := {"aggro_age": 1.0, "strain_s": 12.0}
@@ -148,7 +148,7 @@ func _part_a() -> void:
 		got.append(String(_note(dr, s, death)["rule"]))
 		death["strain_s"] = 0.0
 		got.append(String(_note(dr, s, death)["rule"]))
-		_expect(order == ["pierce", "ion", "aggro", "strain"] and got == ["pierce", "ion", "aggro", "strain", ""], l, str(got))
+		_expect(order == ["leak", "pierce", "ion", "aggro", "strain"] and got == ["pierce", "ion", "aggro", "strain", ""], l, str(got))
 	l = "note: no rule, no line"
 	if _need(ok, l, "rule_note and its constants"):
 		var r := _note(dr, _sum(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), {})

@@ -25,8 +25,18 @@ extends RefCounted
 ##                second of turning above the free share]
 ##   turn_free    optional (missing = 1.0): the share of the hull's turning speed that turns for
 ##                free [0..1]
+##   drift_turn   optional (missing = no drift): the Fighter's drift (ShipControls.drift: a human's Shift with W and S let go, or the computer's rule; flight
+##                stage S3): how many times as fast the nose turns while drifting [factor]; the stat "drift_pct" of
+##                an engine part multiplies it
+##   drift_drain  optional: the energy a drift spends [per second]
+##   drift_min    optional: a drift works only while the speed is at least this share of the hull's normal top speed (ShipFlight.drift_floor) [0..1]
 ##   assist       flight-assist strength: how fast sideways drift is damped
-##                away when not strafing [per second; higher = grippier]
+##                away when not strafing [per second; higher = grippier]. The
+##                order is that the lighter hull is the grippier one: the small
+##                ships fall from the Scout to the Heavy Bomber, the ships of
+##                the line from the Support Corvette to the Battlecruiser (their
+##                grip counts only "trim" of the number, so the two groups' numbers
+##                do not compare)
 ##   cap_rate     how fast a speed over the cap is pulled back to it [per
 ##                second; higher = faster]
 ##   has_boost    true = a booster is built in (Shift)
@@ -84,6 +94,7 @@ extends RefCounted
 ##
 ## To change how a hull flies, change its row here; to add a hull, add a row
 ## here as well as the entry in Ships.HULLS.
+## The Light Bomber and the Heavy Bomber (CS5 slice 1) have rows here before they are in Ships.ORDER; hull_data_check types their numbers.
 
 ## Every pilot hull's handling: hull id -> its flying numbers (the fields are
 ## explained at the top of this file).
@@ -92,33 +103,49 @@ const TABLE := {
 	"scout": {
 		"accel": 600.0, "reverse": 380.0, "strafe": 440.0, "max": 720.0, "turn": 3.6, "turn_bleed": 0.04,
 			"turn_cost": 0.15, "turn_free": 0.5,
-		"assist": 0.6, "cap_rate": 2.8, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 30.0,
+		"assist": 2.0, "cap_rate": 2.8, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 30.0,
 		"spool": 0.0,
 	},
 	# Fighter: the all-round dogfighter.
 	"fighter": {
 		"accel": 540.0, "reverse": 360.0, "strafe": 420.0, "max": 640.0, "turn": 3.2, "turn_bleed": 0.05,
+			"drift_turn": 2.5, "drift_drain": 6.0, "drift_min": 0.8,
 			"turn_cost": 0.15, "turn_free": 0.5,
-		"assist": 0.7, "cap_rate": 2.6, "boost_mul": 1.9, "boost_cap": 1.34, "has_boost": true, "boost_drain": 32.0,
+		"assist": 1.7, "cap_rate": 2.6, "boost_mul": 1.9, "boost_cap": 1.34, "has_boost": true, "boost_drain": 32.0,
 		"spool": 0.0,
 	},
 	# Lance Fighter: a heavier beam fighter.
 	"lance": {
 		"accel": 480.0, "reverse": 330.0, "strafe": 360.0, "max": 600.0, "turn": 2.6, "turn_bleed": 0.07,
 			"turn_cost": 0.15, "turn_free": 0.5,
-		"assist": 0.8, "cap_rate": 2.5, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 32.0,
+		"assist": 1.5, "cap_rate": 2.5, "boost_mul": 1.8, "boost_cap": 1.3, "has_boost": true, "boost_drain": 32.0,
 		"spool": 0.0,
 	},
 	# Bomber: small, but slow and without a booster.
 	"bomber": {
 		"accel": 220.0, "reverse": 150.0, "strafe": 100.0, "max": 400.0, "turn": 1.15, "turn_bleed": 0.22,
-		"assist": 1.5, "cap_rate": 2.1, "boost_mul": 1.35, "boost_cap": 1.14, "has_boost": false, "boost_drain": 30.0,
+			"turn_cost": 0.15, "turn_free": 0.5,
+		"assist": 1.2, "cap_rate": 2.1, "boost_mul": 1.35, "boost_cap": 1.14, "has_boost": false, "boost_drain": 30.0,
+		"spool": 0.0,
+	},
+	# Light Bomber (built ahead of its sale, CS5 slice 1): between the Fighter and the Medium Bomber, with a booster.
+	"bomber_light": {
+		"accel": 430.0, "reverse": 290.0, "strafe": 250.0, "max": 560.0, "turn": 2.24, "turn_bleed": 0.10,
+			"turn_cost": 0.15, "turn_free": 0.5,
+		"assist": 1.4, "cap_rate": 2.4, "boost_mul": 1.7, "boost_cap": 1.25, "has_boost": true, "boost_drain": 32.0,
+		"spool": 0.0,
+	},
+	# Heavy Bomber (built ahead of its sale, CS5 slice 1): slower and slower to turn than the Medium Bomber, without a booster.
+	"bomber_heavy": {
+		"accel": 150.0, "reverse": 110.0, "strafe": 70.0, "max": 320.0, "turn": 0.80, "turn_bleed": 0.25,
+			"turn_cost": 0.15, "turn_free": 0.5,
+		"assist": 1.0, "cap_rate": 1.9, "boost_mul": 1.3, "boost_cap": 1.12, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 	},
 	# Logistics Corvette: a sixth-rate hull.
 	"logistics": {
 		"accel": 250.0, "reverse": 190.0, "strafe": 155.0, "max": 350.0, "turn": 1.55, "turn_bleed": 0.12,
-		"assist": 1.8, "cap_rate": 2.3, "boost_mul": 1.3, "boost_cap": 1.12, "has_boost": false, "boost_drain": 30.0,
+		"assist": 2.6, "cap_rate": 2.3, "boost_mul": 1.3, "boost_cap": 1.12, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 6, "swivel_max": 2.79, "swivel_rate": 2.5, "reverse_share": 0.33, "strafe_share": 0.465,
@@ -129,7 +156,7 @@ const TABLE := {
 	# Support Corvette: a sixth-rate hull.
 	"support": {
 		"accel": 290.0, "reverse": 210.0, "strafe": 200.0, "max": 430.0, "turn": 1.9, "turn_bleed": 0.1,
-		"assist": 1.2, "cap_rate": 2.4, "boost_mul": 1.4, "boost_cap": 1.16, "has_boost": false, "boost_drain": 30.0,
+		"assist": 3.0, "cap_rate": 2.4, "boost_mul": 1.4, "boost_cap": 1.16, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 6, "swivel_max": 2.79, "swivel_rate": 2.5, "reverse_share": 0.33, "strafe_share": 0.465,
@@ -140,7 +167,7 @@ const TABLE := {
 	# Flak Frigate: a fourth-rate hull.
 	"flak": {
 		"accel": 125.0, "reverse": 95.0, "strafe": 52.0, "max": 250.0, "turn": 0.78, "turn_bleed": 0.36,
-		"assist": 2.6, "cap_rate": 1.5, "boost_mul": 1.22, "boost_cap": 1.1, "has_boost": false, "boost_drain": 30.0,
+		"assist": 2.2, "cap_rate": 1.5, "boost_mul": 1.22, "boost_cap": 1.1, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 4, "swivel_max": 2.79, "swivel_rate": 1.75, "reverse_share": 0.3, "strafe_share": 0.375,
@@ -151,7 +178,7 @@ const TABLE := {
 	# Ion Frigate: a fourth-rate hull.
 	"ion": {
 		"accel": 135.0, "reverse": 100.0, "strafe": 60.0, "max": 260.0, "turn": 0.85, "turn_bleed": 0.34,
-		"assist": 2.6, "cap_rate": 1.5, "boost_mul": 1.22, "boost_cap": 1.1, "has_boost": false, "boost_drain": 30.0,
+		"assist": 2.2, "cap_rate": 1.5, "boost_mul": 1.22, "boost_cap": 1.1, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 4, "swivel_max": 2.79, "swivel_rate": 1.75, "reverse_share": 0.3, "strafe_share": 0.375,
@@ -162,7 +189,7 @@ const TABLE := {
 	# Destroyer: a third-rate hull.
 	"destroyer": {
 		"accel": 70.0, "reverse": 50.0, "strafe": 25.0, "max": 175.0, "turn": 0.45, "turn_bleed": 0.4,
-		"assist": 3.0, "cap_rate": 1.2, "boost_mul": 1.15, "boost_cap": 1.05, "has_boost": false, "boost_drain": 30.0,
+		"assist": 2.0, "cap_rate": 1.2, "boost_mul": 1.15, "boost_cap": 1.05, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 3, "swivel_max": 2.79, "swivel_rate": 1.4, "reverse_share": 0.27, "strafe_share": 0.34,
@@ -173,7 +200,7 @@ const TABLE := {
 	# Battlecruiser: the heaviest hull, a first-rate ship of the line.
 	"battlecruiser": {
 		"accel": 55.0, "reverse": 40.0, "strafe": 18.0, "max": 150.0, "turn": 0.32, "turn_bleed": 0.45,
-		"assist": 3.2, "cap_rate": 1.1, "boost_mul": 1.12, "boost_cap": 1.04, "has_boost": false, "boost_drain": 30.0,
+		"assist": 1.8, "cap_rate": 1.1, "boost_mul": 1.12, "boost_cap": 1.04, "has_boost": false, "boost_drain": 30.0,
 		"spool": 0.0,
 		"line": {
 			"rate": 1, "swivel_max": 2.79, "swivel_rate": 1.2, "reverse_share": 0.25, "strafe_share": 0.31,

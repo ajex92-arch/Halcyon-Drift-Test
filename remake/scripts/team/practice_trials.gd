@@ -33,8 +33,12 @@ extends RefCounted
 var world: World
 ## "idle", "running", "done" or "timeout" (see the top of the file).
 var state := "idle"
-## The row of the trial now running or last finished (empty before the first launch).
-var trial: Dictionary = {}
+## The row of the trial now running or last finished (empty before the first launch). It reads empty while the human
+## flies another ship than the trial's: a launch in a paused match, before the next tick starts the new trial.
+var trial: Dictionary = {}:
+	get:
+		var h := world.human
+		return {} if h != null and is_instance_valid(h.ship) and h.ship.alive and h.ship.get_instance_id() != _ship_id else trial
 ## The uids of the drones hit so far in this trial, each once.
 var hit_uids: Array[int] = []
 ## How many drones the human destroyed in this trial.
@@ -90,7 +94,7 @@ func _start(ship: Ship) -> void:
 ## Did the human's ship deal `info`, with the weapon kind of the trial, to a drone of the
 ## trial's kind? Only then does it count.
 func _counts(target: Node, info: RefCounted) -> bool:
-	if state != "running" or not (target is PracticeDrone):
+	if state != "running" or trial.is_empty() or not (target is PracticeDrone):
 		return false
 	var d := info as DamageInfo
 	if d == null or d.source_profile == null or d.source_profile != world.human:
@@ -122,9 +126,13 @@ func _on_killed(unit: Node, info: RefCounted) -> void:
 		kills += 1
 
 
-## The words of the task now, or a hint to launch while no trial has started.
+## The words of the task now. With no trial started: that this ship has none, while the human flies a class with no trial,
+## else a hint to launch.
 func text() -> String:
 	if trial.is_empty():
+		var h := world.human
+		if h != null and is_instance_valid(h.ship) and h.ship.alive and row_for(h.ship.hull_id).is_empty():
+			return "This ship has no trial"
 		return "Launch a ship to start its trial"
 	return String(trial["text"])
 
@@ -159,6 +167,8 @@ func clock_text() -> String:
 ## The result once the trial has ended ("Done: 5 hits in 23.4 s", "Time up: 3 of 5 hits"),
 ## or "" while it has not.
 func result_line() -> String:
+	if trial.is_empty():
+		return ""
 	if state == "done":
 		return "Done: %d hit%s in %.1f s" % [hit_uids.size(), "" if hit_uids.size() == 1 else "s", seconds()]
 	if state == "timeout":

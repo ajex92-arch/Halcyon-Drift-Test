@@ -59,6 +59,10 @@ const WANT := {
 const TEXT_CALLS := ["draw_string", "draw_char", "draw_multiline_string"]
 ## The words that may not appear in the code of the three new sources (they only read the book).
 const SIM_CALLS := ["world.orders", ".submit(", "book.add(", "set_state(", "renew("]
+## The script of the first-loss warning reader (new in this job; reached only by name, so a tree without it fails by counted lines).
+const WARN_PATH := "res://scripts/ui/rts/ping_warn.gd"
+## The cue name of the warning sound (the key of its stream in Sfx).
+const WARN_CUE := "squad_warn"
 
 ## The running match (set by setup()).
 var world: World
@@ -76,6 +80,10 @@ var _names := {}
 var _seen: Array = []
 ## The time the check started (milliseconds), for the safety stop.
 var _t0 := 0
+## How many squad_warn cues Events.cue has sent since the warning cases connected their counter.
+var _warn_seen := 0
+## How many of the five cases that must show a mark (W1, W2, W3, W10, W11) held exactly one warning mark.
+var _w_reached := 0
 
 
 ## main.gd calls this once, right after the World is built. The match's own clock stops: the check takes the ticks.
@@ -112,6 +120,7 @@ func _run() -> void:
 	await _b08()
 	_b09()
 	await _b10()
+	await _warn_cases()
 	_b11()
 	_b12()
 	_b13()
@@ -850,6 +859,614 @@ func _b10() -> void:
 	await _frames(2)
 	_check("B10 a live ping in view gives no tab", why2 == "" and _tabs(edge) == 0, "sent '%s', tabs %d" % [why2, _tabs(edge)])
 	world.viewer_team = saved
+
+
+# --- W1 to W11: the first-loss warning (a map mark and a sound, no line) ------------------------
+
+## The kind word of the warning mark ("" when the reader is not there yet: every case then fails on its assert line).
+func _w_kind() -> String:
+	return str(_consts(WARN_PATH).get("KIND", ""))
+
+
+## Call the static function `fname` of the warning reader (null when it is not there).
+func _w_call(fname: String, args: Array = []) -> Variant:
+	return _call(WARN_PATH, fname, args)
+
+
+## One think of the reader on the running match (what PingCues does once a frame).
+func _w_update() -> void:
+	_w_call("update", [world])
+
+
+## Make the reader forget everything it holds.
+func _w_reset() -> void:
+	_w_call("reset")
+
+
+## How many fire decisions the reader has made (-1 when it is not there).
+func _w_fires() -> int:
+	return _int_of(_w_call("fire_count"), -1)
+
+
+## Switch the reader on or off; false when it has no switch (so the case fails on its assert line).
+func _w_set(on: bool) -> bool:
+	if not _has_fn(WARN_PATH, "set_enabled"):
+		return false
+	_w_call("set_enabled", [on])
+	return true
+
+
+## The warning entries of PingDraw.team_marks(world, team): the list the minimap reads.
+func _w_marks(team: int) -> Array:
+	var out: Array = []
+	var kind := _w_kind()
+	if kind == "":
+		return out
+	for m: Dictionary in PingDraw.team_marks(world, team):
+		if str(m.get("kind", "")) == kind:
+			out.append(m)
+	return out
+
+
+## The warning entries within 450 units of `at`.
+func _w_marks_near(team: int, at: Vector2) -> int:
+	var n := 0
+	for m: Dictionary in _w_marks(team):
+		if (m["point"] as Vector2).distance_to(at) < 450.0:
+			n += 1
+	return n
+
+
+## The middle of 2,000-unit square (cx, cy). The cases use squares 40 and up, far from every other thing in the match.
+func _w_cell(cx: int, cy: int) -> Vector2:
+	return Vector2(float(cx) * 2000.0 + 1000.0, float(cy) * 2000.0 + 1000.0)
+
+
+## A bought squadron record of `n` crew ships of team `team` (-2: the human's), the ships standing near `at`, still.
+func _w_squad(n: int, at: Vector2, team: int = -2) -> Squad:
+	var t := world.human_team if team == -2 else team
+	var s := Squad.new()
+	s.id = world.next_uid()
+	s.team = t
+	s.kind = "squadron"
+	s.hull_id = "fighter"
+	s.max_members = 3
+	s.created_tick = world.tick_count
+	world.squads[s.id] = s
+	for i in n:
+		_w_add_ship(s, at)
+	return s
+
+
+## One more crew ship in squad `s` (a refit or a relaunch leaves a record like this), standing near `at`.
+func _w_add_ship(s: Squad, at: Vector2) -> Ship:
+	var p := Crew.make(world, s.team, "fighter", s, s.member_uids.size())
+	world.profiles.append(p)
+	var ms := world.mothership(s.team)
+	var ship := world.spawner.spawn_pilot_ship(p, ms.launch_point(p.slot, float(Ships.get_def("fighter")["radius"])), ms.rotation)
+	ship.controller = null
+	ship.velocity = Vector2.ZERO
+	ship.global_position = at + Vector2(0.0, float(s.member_uids.size()) * 40.0)
+	p.ship = ship
+	p.state = "flying"
+	s.member_uids.append(ship.uid)
+	return ship
+
+
+## The killing blow of a turret of the other team than `team`.
+func _w_blow(team: int) -> DamageInfo:
+	var d := DamageInfo.new()
+	d.amount = 1.0
+	d.kind = Rules.W_PURE
+	d.source_uid = 91997
+	d.source_team = 1 - team
+	return d
+
+
+## Kill the first ship of squad `s` through the combat code (the crew's death takes it out of the record and files the event).
+func _w_kill(s: Squad) -> void:
+	var u: Variant = world.by_uid.get(s.member_uids[0])
+	world.combat.kill(u as Unit, _w_blow(s.team))
+
+
+## The living ships of squad `s` as Ship objects, in member order.
+func _w_ships(s: Squad) -> Array[Ship]:
+	var out: Array[Ship] = []
+	for uid: int in s.member_uids:
+		var u: Variant = world.by_uid.get(uid)
+		if u != null and is_instance_valid(u) and (u as Unit).alive:
+			out.append(u as Ship)
+	return out
+
+
+## Count a warning cue of Events.cue.
+func _on_warn_cue(cue_name: String, _pos: Vector2) -> void:
+	if cue_name == WARN_CUE:
+		_warn_seen += 1
+
+
+## The stream the sound player holds for the warning cue, or null.
+func _w_stream(sfx: Node) -> Variant:
+	var sv: Variant = sfx.get("_streams")
+	if sv is Dictionary:
+		return (sv as Dictionary).get(WARN_CUE, null)
+	return null
+
+
+## How many voices of `sfx` hold the warning stream.
+func _w_voices(sfx: Node) -> int:
+	return _voices_with(sfx, _w_stream(sfx))
+
+
+## Start of a case: the viewer is the human's team and the human an Admiral, the reader is on and empty.
+func _w_begin() -> Dictionary:
+	var keep := {"viewer": world.viewer_team, "role": world.human_role}
+	world.viewer_team = world.human_team
+	world.human_role = "admiral"
+	_w_set(true)
+	_w_reset()
+	return keep
+
+
+## End of a case: the reader forgets everything (so no mark stands for B08, B10 or the next case), the squads leave the match's list.
+func _w_end(keep: Dictionary, squads: Array) -> void:
+	_w_reset()
+	_w_set(true)
+	for s: Squad in squads:
+		world.squads.erase(s.id)
+	world.viewer_team = int(keep["viewer"])
+	world.human_role = str(keep["role"])
+
+
+## A line the lead reads (never a check).
+func _w_note(text: String) -> void:
+	print("W-NOTE " + text)
+
+
+## Every warning case, in order; W11 last. Prints the REACHED counter before the pass line.
+func _warn_cases() -> void:
+	# The team's pings of the earlier cases have run out, so no live ping can show for the warning.
+	world.tick_count += PingData.LIFE_TICKS + 100
+	_warn_seen = 0
+	Events.cue.connect(_on_warn_cue)
+	await _w1()
+	_w2()
+	_w3()
+	_w4()
+	_w5()
+	_w6()
+	_w7()
+	_w8()
+	_w9()
+	_w10()
+	_w11()
+	Events.cue.disconnect(_on_warn_cue)
+	print("ping_marks_b_check REACHED warning: %d of 5" % _w_reached)
+
+
+## W1 (red at C1) the first loss of a squadron of three that was seen whole: one warning entry over it in the list the minimap
+## reads, the four keys, an age from 18 to 960, a redraw wanted with nothing else live, both sizes known, and no edge tab.
+func _w1() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var edge := _hud_part("ping_edge")
+	var pdraw := _hud_part("ping_draw")
+	var centre := world.camera.global_position if world.camera != null else Vector2.ZERO
+	var at := centre + Vector2(12000.0, 0.0)
+	var xf := get_viewport().get_canvas_transform()
+	var screen := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
+	_check("W1 setup: the squadron's place is off the screen", not screen.has_point(xf * at), "at %s mapped %s screen %s" % [str(at), str(xf * at), str(screen)])
+	_w_note("W1 cell (%d,%d)" % [floori(at.x / 2000.0), floori(at.y / 2000.0)])
+	var sq := _w_squad(3, at)
+	_w_update()
+	await _frames(2)
+	var tabs_before := _tabs(edge)
+	var wants_before := pdraw != null and bool(pdraw.call("wants_redraw"))
+	var before := _w_marks(team).size()
+	_w_kill(sq)
+	_check("W1 setup: the loss took one ship out of the record", sq.member_uids.size() == 2, "members %d" % sq.member_uids.size())
+	_w_update()
+	var list := _w_marks(team)
+	_check("W1 the first loss makes exactly one new warning entry in PingDraw.team_marks, over the squadron", _w_kind() != "" and list.size() - before == 1 and _w_marks_near(team, at) == 1, "kind '%s', entries %d (before %d)" % [_w_kind(), list.size(), before])
+	var keys_ok := false
+	var age_ok := false
+	if not list.is_empty():
+		var m: Dictionary = list[0]
+		keys_ok = m.size() == 4 and m.has("kind") and m.has("point") and m.has("age") and m.has("state")
+		var age := _int_of(m.get("age", null), -1)
+		age_ok = age >= 18 and age <= 960
+	_check("W1 the warning entry has exactly the keys kind, point, age and state", keys_ok, str(list))
+	_check("W1 the warning entry's age is from 18 to 960 (steady, no pulse and no fade on the minimap)", age_ok, str(list))
+	var wants := pdraw != null and bool(pdraw.call("wants_redraw"))
+	_check("W1 PingDraw.wants_redraw() is true with only the warning mark live", pdraw != null and not wants_before and wants, "before %s, after %s" % [str(wants_before), str(wants)])
+	var kind := _w_kind()
+	var size_world := _near(float(_call(GLYPHS_PATH, "size_of", [kind, false])), 26.0, 0.001)
+	var size_mini := _near(float(_call(GLYPHS_PATH, "size_of", [kind, true])), 13.0, 0.001)
+	_check("W1 PingGlyphs.size_of knows the kind on the map (26) and on the minimap (13)", kind != "" and size_world and size_mini, "kind '%s', world %s, mini %s" % [kind, str(size_world), str(size_mini)])
+	await _frames(2)
+	var tabs_after := _tabs(edge)
+	_check("W1 the warning adds no edge tab (the squadron is off the screen)", tabs_before >= 0 and tabs_after == tabs_before, "tabs %d -> %d" % [tabs_before, tabs_after])
+	_w_note("W1 edge tabs counted: %d before the loss, %d after" % [tabs_before, tabs_after])
+	if kind != "" and list.size() - before == 1 and keys_ok and age_ok and size_world and size_mini:
+		_w_reached += 1
+	_w_end(keep, [sq])
+
+
+## W2 (red at C1) the sound: one cue, a voice holds the stream, again after a refit and 900 ticks, none for a second squadron in the
+## same square inside 900 ticks (its mark shows), one for a squadron in another square.
+func _w2() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var cell_a := _w_cell(45, 40)
+	var cell_b := _w_cell(46, 40)
+	_w_note("W2 cells A (45,40) and B (46,40)")
+	var cues0 := _warn_seen
+	var sq := _w_squad(3, cell_a)
+	_w_update()
+	_w_kill(sq)
+	_w_update()
+	var stamp := world.tick_count
+	var stream: Variant = _w_stream(sfx)
+	_check("W2 the first loss in square A sends exactly one squad_warn cue", _warn_seen - cues0 == 1, "cues %d" % (_warn_seen - cues0))
+	_check("W2 a voice holds the squad_warn stream (it really plays)", stream is AudioStreamWAV and _w_voices(sfx) == 1, "stream %s, voices %d" % [str(stream), _w_voices(sfx)])
+	if _w_kind() != "" and _w_marks_near(team, cell_a) == 1:
+		_w_reached += 1
+	# The refit: three living ships again, seen for a frame; 900 ticks after the first sound the next first loss sounds again.
+	_w_add_ship(sq, cell_a)
+	_w_update()
+	world.tick_count += 950
+	_w_kill(sq)
+	_w_update()
+	_w_note("W2 (a) stamps: first %d, second %d" % [stamp, world.tick_count])
+	_check("W2 after a refit and 900 ticks the next first loss sends one more cue, and a second voice holds the stream", _warn_seen - cues0 == 2 and _w_voices(sfx) == 2, "cues %d, voices %d" % [_warn_seen - cues0, _w_voices(sfx)])
+	# (b) a second squadron in square A inside 900 ticks: the mark yes, the sound no.
+	var cues1 := _warn_seen
+	var voices1 := _w_voices(sfx)
+	var spot := cell_a + Vector2(600.0, 0.0)
+	var sq2 := _w_squad(3, spot)
+	_w_update()
+	world.tick_count += 100
+	_w_kill(sq2)
+	_w_update()
+	_check("W2 a second squadron's first loss in square A inside 900 ticks has its mark", _w_marks_near(team, spot) == 1, "marks near %d" % _w_marks_near(team, spot))
+	_check("W2 the same loss sends no cue and starts no voice (15 seconds a square)", _warn_seen == cues1 and _w_voices(sfx) == voices1 and _w_kind() != "", "cues %d, voices %d -> %d" % [_warn_seen - cues1, voices1, _w_voices(sfx)])
+	# (c) another square inside the same 900 ticks: its cue is sent.
+	var sq3 := _w_squad(3, cell_b)
+	_w_update()
+	_w_kill(sq3)
+	_w_update()
+	_check("W2 a first loss in another square B inside the same 900 ticks sends its cue", _warn_seen - cues1 == 1 and _w_voices(sfx) == voices1 + 1, "cues %d, voices %d" % [_warn_seen - cues1, _w_voices(sfx)])
+	sfx.free()
+	_w_end(keep, [sq, sq2, sq3])
+
+
+## W3 (red at C1 by its missing switch) the alert list: the same row count, kind and count with the reader on and off.
+func _w3() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var has_switch := _has_fn(WARN_PATH, "set_enabled")
+	_check("W3 the reader has an on/off switch (set_enabled)", has_switch, "no set_enabled")
+	var cell_on := _w_cell(47, 40)
+	var cell_off := _w_cell(48, 40)
+	_w_note("W3 cells: on (47,40) and off (48,40), both fresh in this run (no loss there before, tick %d)" % world.tick_count)
+	var on_run := _w3_loss(cell_on, true)
+	var off_run := _w3_loss(cell_off, false)
+	_w_set(true)
+	_check("W3 with the reader on the first loss adds exactly one row, a Ship lost row with count 1", int(on_run["rows"]) == 1 and str(on_run["kind"]) == "ship_lost" and int(on_run["count"]) == 1, str(on_run))
+	_check("W3 with the reader off the first loss adds the same: one Ship lost row with count 1", int(off_run["rows"]) == 1 and str(off_run["kind"]) == "ship_lost" and int(off_run["count"]) == 1, str(off_run))
+	_check("W3 the reader adds no row and no count (on and off are the same)", has_switch and on_run["rows"] == off_run["rows"] and on_run["kind"] == off_run["kind"] and on_run["count"] == off_run["count"], "on %s, off %s" % [str(on_run), str(off_run)])
+	if has_switch and _w_kind() != "" and int(on_run["marks"]) == 1:
+		_w_reached += 1
+	_w_end(keep, [on_run["sq"] as Squad, off_run["sq"] as Squad])
+
+
+## One first loss of a whole squadron at `cell` with the reader `on` or off; the rows the team's alert list gained and the mark count.
+func _w3_loss(cell: Vector2, on: bool) -> Dictionary:
+	_w_set(on)
+	var team := world.human_team
+	var list := world.alerts[team] as AlertList
+	var sq := _w_squad(3, cell)
+	_w_update()
+	var rows0 := list.live(world.tick_count).size()
+	_w_kill(sq)
+	_w_update()
+	var rows := list.live(world.tick_count)
+	var kind := ""
+	var count := -1
+	for a: Dictionary in rows:
+		if int(a["raised"]) == world.tick_count and a["kind"] != "":
+			kind = str(a["kind"])
+			count = int(a["count"])
+	return {"rows": rows.size() - rows0, "kind": kind, "count": count, "marks": _w_marks_near(team, cell), "sq": sq}
+
+
+## W4 (holds at C1) a spectator, an AI viewing team and a human role that is not Admiral: no mark, no cue, no voice.
+func _w4() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var made: Array = []
+	# The spectator.
+	var spot_s := _w_cell(40, 42)
+	world.viewer_team = -1
+	var cues0 := _warn_seen
+	var sq := _w_squad(3, spot_s)
+	made.append(sq)
+	_w_update()
+	_w_kill(sq)
+	_w_update()
+	_check("W4 a spectator (viewer team -1): no warning entry, no cue, no voice", _w_marks(team).is_empty() and _warn_seen == cues0 and _w_voices(sfx) == 0, "entries %d, cues %d, voices %d" % [_w_marks(team).size(), _warn_seen - cues0, _w_voices(sfx)])
+	# A human role that is not the Admiral.
+	world.viewer_team = team
+	world.human_role = "pilot"
+	var spot_p := _w_cell(41, 42)
+	var sq2 := _w_squad(3, spot_p)
+	made.append(sq2)
+	_w_update()
+	_w_kill(sq2)
+	_w_update()
+	_check("W4 a human role that is not the Admiral (pilot): no warning entry, no cue, no voice", _w_marks(team).is_empty() and _warn_seen == cues0 and _w_voices(sfx) == 0, "entries %d, cues %d, voices %d" % [_w_marks(team).size(), _warn_seen - cues0, _w_voices(sfx)])
+	# An AI viewing team: the squadron that loses its ship is a squadron of the viewing team, which has no human Admiral.
+	world.human_role = "admiral"
+	var other := 1 - team
+	world.viewer_team = other
+	var spot_a := _w_cell(42, 42)
+	var sq3 := _w_squad(3, spot_a, other)
+	made.append(sq3)
+	_w_update()
+	_w_kill(sq3)
+	_w_update()
+	_check("W4 an AI viewing team (a squadron of the viewing team): no warning entry, no cue, no voice", _w_marks(other).is_empty() and _warn_seen == cues0 and _w_voices(sfx) == 0 and sq3.member_uids.size() == 2, "entries %d, cues %d, voices %d, members %d" % [_w_marks(other).size(), _warn_seen - cues0, _w_voices(sfx), sq3.member_uids.size()])
+	sfx.free()
+	_w_end(keep, made)
+
+
+## W5 (holds at C1) no warning from a set of two or fewer: a second loss with the square's timer open; and a loss from a set of
+## two that a merge made (nothing fired before).
+func _w5() -> void:
+	var keep := _w_begin()
+	var sfx := _make_sfx()
+	var cell := _w_cell(40, 43)
+	var cues0 := _warn_seen
+	var sq := _w_squad(3, cell)
+	_w_update()
+	_w_kill(sq)
+	_w_update()
+	var cues1 := _warn_seen
+	var voices1 := _w_voices(sfx)
+	var gap := 1000
+	world.tick_count += gap
+	_w_kill(sq)
+	_w_update()
+	_w_note("W5 (a) cell (40,43), tick gap %d between the two losses" % gap)
+	_check("W5 a second loss (two ships to one) 900 or more ticks later sends no new cue and starts no voice", _warn_seen == cues1 and _w_voices(sfx) == voices1 and sq.member_uids.size() == 1, "cues %d -> %d, voices %d -> %d" % [cues1 - cues0, _warn_seen - cues0, voices1, _w_voices(sfx)])
+	# (b) the set of two comes from a merge (a living ship leaves), so nothing fired yet; then a death from that set of two.
+	var cell2 := _w_cell(41, 43)
+	var donor := _w_squad(3, cell2)
+	var host := _w_squad(2, cell2 + Vector2(200.0, 0.0))
+	_w_update()
+	SquadOrders._merge(world, {"target": host.id, "subjects": [donor.id]})
+	_w_update()
+	var cues2 := _warn_seen
+	var voices2 := _w_voices(sfx)
+	_w_kill(donor)
+	_w_update()
+	_w_note("W5 (b) cell (41,43): donor %d members after the merge and the death" % donor.member_uids.size())
+	_check("W5 a death from a set of two made by a merge sends no cue and starts no voice", donor.member_uids.size() == 1 and _warn_seen == cues2 and _w_voices(sfx) == voices2 and _w_marks_near(world.human_team, cell2) == 0, "cues %d, voices %d -> %d, marks %d" % [_warn_seen - cues2, voices2, _w_voices(sfx), _w_marks_near(world.human_team, cell2)])
+	sfx.free()
+	_w_end(keep, [sq, donor, host])
+
+
+## W6 (holds at C1) a squadron that arrives short and never showed three: no mark and no cue, also when it then loses a ship.
+## No legal short purchase path was found by Step 0, so the record is built by this file's own helper with two ships (the nearest form).
+func _w6() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var cell := _w_cell(40, 44)
+	_w_note("W6 cell (40,44); a squad record with two crew ships, never three (the nearest form of a short purchase)")
+	var cues0 := _warn_seen
+	var sq := _w_squad(2, cell)
+	_w_update()
+	_check("W6 a squadron seen only with two ships shows no mark and sends no cue", _w_marks_near(team, cell) == 0 and _warn_seen == cues0, "marks %d, cues %d" % [_w_marks_near(team, cell), _warn_seen - cues0])
+	_w_kill(sq)
+	_w_update()
+	_check("W6 and when it then loses a ship it still shows no mark, no cue and no voice", sq.member_uids.size() == 1 and _w_marks_near(team, cell) == 0 and _warn_seen == cues0 and _w_voices(sfx) == 0, "marks %d, cues %d, voices %d" % [_w_marks_near(team, cell), _warn_seen - cues0, _w_voices(sfx)])
+	sfx.free()
+	_w_end(keep, [sq])
+
+
+## W7 (holds at C1) the end of the mark: whole again, ships aboard, gone as an empty record, gone as an erased id; and a relaunch
+## short brings the mark back with no new cue.
+func _w7() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var made: Array = []
+	# (1) whole again.
+	var c1 := _w_cell(40, 45)
+	var s1 := _w_squad(3, c1)
+	made.append(s1)
+	_w_update()
+	_w_kill(s1)
+	_w_update()
+	_w_note("W7 mark present before the end: %s (whole again, cell (40,45))" % ("yes" if _w_marks_near(team, c1) == 1 else "no"))
+	_w_add_ship(s1, c1)
+	_w_update()
+	_check("W7 the mark ends when the squadron has three living ships again", s1.member_uids.size() == 3 and _w_marks_near(team, c1) == 0, "marks %d" % _w_marks_near(team, c1))
+	# (2) a ship aboard (docked), then the relaunch short.
+	var c2 := _w_cell(41, 45)
+	var s2 := _w_squad(3, c2)
+	made.append(s2)
+	_w_update()
+	_w_kill(s2)
+	_w_update()
+	_w_note("W7 mark present before the end: %s (docked, cell (41,45))" % ("yes" if _w_marks_near(team, c2) == 1 else "no"))
+	DockRefit.dock_ship(world, s2, _w_ships(s2)[0])
+	_w_update()
+	_check("W7 the mark ends when a ship is aboard (docked)", s2.aboard == 1 and _w_marks_near(team, c2) == 0, "aboard %d, marks %d" % [s2.aboard, _w_marks_near(team, c2)])
+	var cues_d := _warn_seen
+	var voices_d := _w_voices(sfx)
+	s2.aboard = 0
+	_w_add_ship(s2, c2)
+	_w_update()
+	_w_note("W7 mark back after the relaunch: %s" % ("yes" if _w_marks_near(team, c2) == 1 else "no"))
+	_check("W7 a relaunch short (aboard 0 again) plays no new cue and starts no new voice", s2.member_uids.size() == 2 and _warn_seen == cues_d and _w_voices(sfx) == voices_d, "cues %d, voices %d -> %d" % [_warn_seen - cues_d, voices_d, _w_voices(sfx)])
+	# (3) gone as an empty record.
+	var c3 := _w_cell(42, 45)
+	var s3 := _w_squad(3, c3)
+	made.append(s3)
+	_w_update()
+	_w_kill(s3)
+	_w_update()
+	_w_note("W7 mark present before the end: %s (empty record, cell (42,45))" % ("yes" if _w_marks_near(team, c3) == 1 else "no"))
+	_w_kill(s3)
+	_w_kill(s3)
+	_w_update()
+	_check("W7 the mark ends when the record is empty with no ship aboard", s3.member_uids.is_empty() and s3.aboard == 0 and _w_marks_near(team, c3) == 0, "members %d, marks %d" % [s3.member_uids.size(), _w_marks_near(team, c3)])
+	# (4) gone as an erased id.
+	var c4 := _w_cell(43, 45)
+	var s4 := _w_squad(3, c4)
+	made.append(s4)
+	_w_update()
+	_w_kill(s4)
+	_w_update()
+	_w_note("W7 mark present before the end: %s (erased id, cell (43,45))" % ("yes" if _w_marks_near(team, c4) == 1 else "no"))
+	world.squads.erase(s4.id)
+	_w_update()
+	_check("W7 the mark ends when the squadron's id has left the match's squad list", _w_marks_near(team, c4) == 0, "marks %d" % _w_marks_near(team, c4))
+	sfx.free()
+	_w_end(keep, made)
+
+
+## W8 (holds at C1) the reader changes nothing of the match: the squad record, the event stream's total and the alert rows are the
+## same before and after one think of the reader.
+func _w8() -> void:
+	var keep := _w_begin()
+	var cell := _w_cell(40, 46)
+	var sq := _w_squad(3, cell)
+	_w_update()
+	_w_kill(sq)
+	var list := world.alerts[world.human_team] as AlertList
+	var members0 := sq.member_uids.duplicate()
+	var aboard0 := sq.aboard
+	var state0 := sq.state
+	var order0 := sq.order.duplicate(true)
+	var goal0 := sq.goal.duplicate(true)
+	var total0 := world.events_rts.total
+	var rows0 := str(list.live(world.tick_count))
+	var fires0 := _w_fires()
+	_w_update()
+	var fired := _w_fires() > fires0
+	_w_note("W8 cell (40,46); the reader's think fired a warning: %s; goal before %s, after %s; state before %d, after %d" % ["yes" if fired else "no", str(goal0), str(sq.goal), state0, sq.state])
+	_check("W8 one think of the reader leaves the squad record as it was (members, aboard, state, order, goal)", sq.member_uids == members0 and sq.aboard == aboard0 and sq.state == state0 and sq.order == order0 and sq.goal == goal0, "members %s -> %s, state %d -> %d, goal %s -> %s" % [str(members0), str(sq.member_uids), state0, sq.state, str(goal0), str(sq.goal)])
+	_check("W8 one think of the reader files no record in the event stream and changes no alert row", world.events_rts.total == total0 and str(list.live(world.tick_count)) == rows0, "events %d -> %d" % [total0, world.events_rts.total])
+	_w_end(keep, [sq])
+
+
+## W9 (holds at C1) ships that dock one after another, and a merge that takes a living ship out of a whole donor, warn nothing.
+func _w9() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var cues0 := _warn_seen
+	var ca := _w_cell(41, 46)
+	var sq := _w_squad(3, ca)
+	_w_update()
+	DockRefit.dock_ship(world, sq, _w_ships(sq)[0])
+	_w_update()
+	DockRefit.dock_ship(world, sq, _w_ships(sq)[0])
+	_w_update()
+	_check("W9 (a) ships docking one after another (aboard 2): no mark, no cue, no voice", sq.aboard == 2 and sq.member_uids.size() == 1 and _w_marks_near(team, ca) == 0 and _warn_seen == cues0 and _w_voices(sfx) == 0, "aboard %d, marks %d, cues %d, voices %d" % [sq.aboard, _w_marks_near(team, ca), _warn_seen - cues0, _w_voices(sfx)])
+	var cb := _w_cell(42, 46)
+	var donor := _w_squad(3, cb)
+	var host := _w_squad(2, cb + Vector2(300.0, 0.0))
+	_w_update()
+	SquadOrders._merge(world, {"target": host.id, "subjects": [donor.id]})
+	_w_update()
+	_check("W9 (b) a merge that moves one living ship out of a whole donor: no mark, no cue, no voice", donor.member_uids.size() == 2 and host.member_uids.size() == 3 and _w_marks_near(team, cb) == 0 and _warn_seen == cues0 and _w_voices(sfx) == 0, "donor %d, host %d, marks %d, cues %d, voices %d" % [donor.member_uids.size(), host.member_uids.size(), _w_marks_near(team, cb), _warn_seen - cues0, _w_voices(sfx)])
+	sfx.free()
+	_w_end(keep, [sq, donor, host])
+
+
+## W10 (holds at C1) two ships lost in one frame, and all three lost in one frame, warn once at most.
+func _w10() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var ca := _w_cell(43, 46)
+	var sq := _w_squad(3, ca)
+	_w_update()
+	var cues0 := _warn_seen
+	var fires0 := _w_fires()
+	_w_kill(sq)
+	_w_kill(sq)
+	_w_update()
+	var marks_a := _w_marks_near(team, ca)
+	var fires_a := _w_fires() - fires0
+	_check("W10 (a) two ships lost in one frame: at most one entry, one cue, one voice and one fire decision", sq.member_uids.size() == 1 and marks_a <= 1 and _warn_seen - cues0 <= 1 and _w_voices(sfx) <= 1 and fires_a <= 1, "marks %d, cues %d, voices %d, fires %d" % [marks_a, _warn_seen - cues0, _w_voices(sfx), fires_a])
+	if _w_kind() != "" and marks_a == 1 and _warn_seen - cues0 == 1 and fires_a == 1:
+		_w_reached += 1
+	var cb := _w_cell(44, 46)
+	var sq2 := _w_squad(3, cb)
+	_w_update()
+	var cues1 := _warn_seen
+	var fires1 := _w_fires()
+	var voices1 := _w_voices(sfx)
+	_w_kill(sq2)
+	_w_kill(sq2)
+	_w_kill(sq2)
+	_w_update()
+	_check("W10 (b) all three lost in one frame: at most one cue, one voice and one fire decision, and no entry for the empty record", sq2.member_uids.is_empty() and _w_marks_near(team, cb) == 0 and _warn_seen - cues1 <= 1 and _w_voices(sfx) - voices1 <= 1 and _w_fires() - fires1 <= 1, "marks %d, cues %d, voices %d, fires %d" % [_w_marks_near(team, cb), _warn_seen - cues1, _w_voices(sfx) - voices1, _w_fires() - fires1])
+	sfx.free()
+	_w_end(keep, [sq, sq2])
+
+
+## W11 (red at C1; last) the reader forgets the old match when the clock goes back or its reset is called: in the square an old
+## state has used, a new squadron's first loss sounds and shows its own mark only.
+func _w11() -> void:
+	var keep := _w_begin()
+	var team := world.human_team
+	var sfx := _make_sfx()
+	var cell_a := _w_cell(45, 40)
+	var t_end := world.tick_count
+	var old := _w_squad(3, cell_a)
+	_w_update()
+	_w_kill(old)
+	_w_update()
+	var stamped := world.tick_count
+	var voices0 := _w_voices(sfx)
+	var cues0 := _warn_seen
+	# (a) a new match starts its clock again.
+	world.tick_count = stamped - 400
+	var spot := cell_a + Vector2(700.0, 0.0)
+	var sq1 := _w_squad(3, spot)
+	_w_update()
+	_w_kill(sq1)
+	_w_update()
+	_w_note("W11 (a) cell (45,40): old state stamped at tick %d, the clock is put back to %d" % [stamped, world.tick_count])
+	var marks_a := _w_marks_near(team, spot)
+	var old_marks := _w_marks_near(team, cell_a)
+	_check("W11 (a) after the clock goes back a new squadron's first loss sends exactly one cue and a voice holds the stream", _warn_seen - cues0 == 1 and _w_voices(sfx) - voices0 == 1, "cues %d, voices %d" % [_warn_seen - cues0, _w_voices(sfx) - voices0])
+	_check("W11 (a) exactly one warning entry (the new squadron's) and none of the old match's", marks_a == 1 and old_marks == 0 and _w_marks(team).size() == 1, "new %d, old %d, all %d" % [marks_a, old_marks, _w_marks(team).size()])
+	if _w_kind() != "" and marks_a == 1:
+		_w_reached += 1
+	# (b) the reset is called with the clock where it is, still inside 900 ticks of the old stamp.
+	_w_reset()
+	var cues1 := _warn_seen
+	var voices1 := _w_voices(sfx)
+	var spot2 := cell_a + Vector2(0.0, 700.0)
+	var sq2 := _w_squad(3, spot2)
+	_w_update()
+	_w_kill(sq2)
+	_w_update()
+	_w_note("W11 (b) cell (45,40): the reset is called at tick %d" % world.tick_count)
+	_check("W11 (b) after the reset a new squadron's first loss sends exactly one cue and a voice holds the stream", _warn_seen - cues1 == 1 and _w_voices(sfx) - voices1 == 1, "cues %d, voices %d" % [_warn_seen - cues1, _w_voices(sfx) - voices1])
+	_check("W11 (b) exactly one warning entry (the newest squadron's) and none of the earlier ones", _w_marks_near(team, spot2) == 1 and _w_marks(team).size() == 1, "new %d, all %d" % [_w_marks_near(team, spot2), _w_marks(team).size()])
+	world.tick_count = t_end
+	sfx.free()
+	_w_end(keep, [old, sq1, sq2])
 
 
 # --- B11 to B14: the code's text ---------------------------------------------------------------

@@ -69,6 +69,20 @@ extends Node
 ##             the end of the tick: the target lost, the brain gone home, a
 ##             rock hiding the target), so the reasons add up to the cancel
 ##             inputs and the AI cancels move by one.
+##   bays      the Light and the Heavy Bomber (built ahead of their sale) each
+##             fly their own run gun: the hold fills in that gun's wind-up and
+##             the torpedoes wait; a release with the bar full sends one
+##             torpedo per lane of the gun (1 for the Lancet, 5 for the Heavy
+##             salvo), pays its energy and starts its reload; the lanes leave
+##             at the fan's angles (one lane along the nose at every score);
+##             and a computer pilot of each commits its run once the fan
+##             score reaches its need and launches after the wind-up.
+##   lanesum   the lane hit sum counts a hit under every lane word of
+##             RunFan.LANE_WORDS (left, centre, right and the words of the
+##             lanes 3 and 4 of a five-lane run): one hit counted by hand under
+##             each word raises the sum by one, so the arming checks, which add
+##             up the hits of a run, do not miss a hit in a lane beyond the
+##             third.
 ## It prints one line per check that fails and then "run_check: N failures"
 ## (0 means all is as it should be).
 ##
@@ -98,6 +112,20 @@ var _home := Vector2.ZERO
 var _away := Vector2(-5000.0, -5000.0)
 ## How many units have been put away, so each gets its own far spot.
 var _put_away := 0
+
+## The two bomber hulls built ahead of their sale (CS5 slice 1) and what their run
+## guns are (weapons.gd: the Lancet and the Heavy salvo, as built): the run gun's
+## weapon id, its lanes, its wind-up, its wait for the release and its reload in
+## ticks (seconds times 60), its energy, and its fan's half-angle in degrees at 0,
+## 180 and 360 points. The bays group checks each hull against its own numbers.
+const BAYS := {
+	"bomber_light": {"gun": "lancet", "lanes": 1, "wind": 54, "ready": 72, "reload": 60, "energy": 12.0, "half": [18.0, 10.5, 3.0]},
+	"bomber_heavy": {"gun": "heavy_salvo", "lanes": 5, "wind": 132, "ready": 90, "reload": 96, "energy": 25.0, "half": [24.0, 15.0, 6.0]},
+}
+## How many checks the bays group makes: eight for each hull of BAYS.
+const BAY_CHECKS := 16
+## How many checks the bays group has made.
+var _bay_n := 0
 
 
 ## main.gd calls this once, right after the World is built. Freeze the match
@@ -130,6 +158,8 @@ func _run() -> void:
 	_check_blocked_line()
 	await _check_touch_wait()
 	_check_settle_reasons()
+	_check_bays()
+	_check_lane_sum()
 	print("run_check: %d failures" % failures)
 	get_tree().quit()
 
@@ -168,6 +198,13 @@ func _put(u: Unit) -> void:
 	world.registry.rebuild_hashes()
 
 
+## The world is frozen in this test (no sight refresh runs), and since the
+## turret sight rule a turret or automatic mount skips an enemy its team cannot
+## see: give unit `u` the sight bit of `team` by hand, as admiral_fleet_check does.
+func _give_sight(u: Unit, team: int) -> void:
+	u.visible_mask |= 1 << team
+
+
 ## Step ship `s` (and the rounds in flight) `n` ticks with its fire button
 ## `fire`.
 func _step(s: Ship, n: int, fire: bool) -> void:
@@ -199,6 +236,18 @@ func _launched() -> int:
 ## The usage counter `key` (0 when it has not been counted yet).
 func _count(key: String) -> int:
 	return int(Game.usage.get(key, 0))
+
+
+## The torpedoes that landed so far, over every lane word of RunFan.LANE_WORDS:
+## a three-lane run counts its hits under left, centre and right, a five-lane run
+## under lane3 and lane4 as well. The keys are read one by one: a sum over the
+## prefix would count each hit twice (ProjectilesImpact.hit also counts it under
+## the word and the class of the target).
+func _lane_hits() -> int:
+	var n := 0
+	for word: String in RunFan.LANE_WORDS:
+		n += _count("torpedo_lane_hit_" + word)
+	return n
 
 
 ## The live torpedoes of Bomber runs, as slot numbers sorted by lane (0 left, 1
@@ -499,6 +548,23 @@ func _check_tightness() -> void:
 	_settle()
 
 
+## lanesum: the lane hit sum counts a hit under every lane word. A run of the
+## Medium Bomber only ever lands torpedoes in the lanes left, centre and right, so
+## a sum that stopped at three words reads the same in every other check; a
+## five-lane run (the Heavy salvo) counts its lanes 3 and 4 under lane3 and lane4
+## (ProjectilesImpact.hit). Here one hit is counted by hand under each word of
+## RunFan.LANE_WORDS and the sum must rise by one each time. One REACHED line.
+func _check_lane_sum() -> void:
+	var words := 0
+	for lw: String in RunFan.LANE_WORDS:
+		var before := _lane_hits()
+		Game.count_usage("torpedo_lane_hit_" + lw)
+		var after := _lane_hits()
+		words += 1
+		_expect(after == before + 1, "lanesum: a hit counted under %s moved the lane sum from %d to %d, wanted %d" % [lw, before, after, before + 1])
+	print("run_check: REACHED lanesum, %d lane words counted by hand, the lane sum reads %d" % [words, _lane_hits()])
+
+
 ## arming: a torpedo that touches a ship inside 200 units of flight is a dud; later it hurts.
 func _check_arming() -> void:
 	_settle()
@@ -509,13 +575,13 @@ func _check_arming() -> void:
 		t.global_position = b.run_mount.world_pos() + Vector2(float(scene[1]) + t.hit_radius(), 0.0)
 		world.registry.rebuild_hashes()
 		var duds := _count("torpedo_dud")
-		var hits := _count("torpedo_lane_hit_left") + _count("torpedo_lane_hit_centre") + _count("torpedo_lane_hit_right")
+		var hits := _lane_hits()
 		var shield0 := t.shield_total()
 		var hull0 := t.hull
 		_step(b, WIND, true)
 		_step(b, 1, false)
 		_step(b, 120, false)
-		var hits_now := _count("torpedo_lane_hit_left") + _count("torpedo_lane_hit_centre") + _count("torpedo_lane_hit_right")
+		var hits_now := _lane_hits()
 		if scene[0] == "dud":
 			_expect(_count("torpedo_dud") == duds + 3 and _count("torpedo_dud_big") >= 3, "arming: %d duds at 100 units, wanted 3" % (_count("torpedo_dud") - duds))
 			_expect(hits_now == hits and t.hull == hull0 and t.shield_total() == shield0, "arming: a torpedo inside 200 units hurt the target (hull %s of %s)" % [t.hull, hull0])
@@ -590,17 +656,21 @@ func _check_pierce() -> void:
 	# section lets W / (W + A) of a hit of strength W through (the hit's own size).
 	var armour_a := float(f.armour.armour_value)
 	var keep := hit / (hit + armour_a)
-	f.take_hit(info, hit)
+	# take_hit() answers the damage that got through. On a ship that dies by function (damage_model on) the hull is then
+	# the meter's picture of the parts, so there it only has to drop; on the others it drops by exactly that damage.
+	var got := f.take_hit(info, hit)
+	var want := hit * keep * (1.0 - f.hull_resist)
 	_expect(f.shields.total() == shield0, "pierce 1: the shields lost points (%s of %s)" % [f.shields.total(), shield0])
 	_expect(f.shields.since_hit == 5.0, "pierce 1: the shields' refill wait was restarted")
-	_expect(absf(f.hull - (hull0 - hit * keep * (1.0 - f.hull_resist))) < 0.05, "pierce 1: the hull took %s" % (hull0 - f.hull))
+	_expect(absf(got - want) < 0.05 and (f.hull < hull0 if f.by_function else absf(f.hull - (hull0 - want)) < 0.05), "pierce 1: the hit got %s through, wanted %s, the hull went %s to %s" % [got, want, hull0, f.hull])
 	# Half: half soaked, half through.
 	f.hull = hull0
 	f.armour.a_hp = f.armour.a_max.duplicate()
 	info.pierce = 0.5
-	f.take_hit(info, hit)
+	got = f.take_hit(info, hit)
+	want = hit * 0.5 * keep * (1.0 - f.hull_resist)
 	_expect(absf(f.shields.total() - (shield0 - hit * 0.5)) < 0.001, "pierce 0.5: the shields lost %s, wanted %s" % [shield0 - f.shields.total(), hit * 0.5])
-	_expect(absf(f.hull - (hull0 - hit * 0.5 * keep * (1.0 - f.hull_resist))) < 0.05, "pierce 0.5: the hull took %s" % (hull0 - f.hull))
+	_expect(absf(got - want) < 0.05 and (f.hull < hull0 if f.by_function else absf(f.hull - (hull0 - want)) < 0.05), "pierce 0.5: the hit got %s through, wanted %s, the hull went %s to %s" % [got, want, hull0, f.hull])
 	# None: the shield soaks it.
 	f.hull = hull0
 	var shield1 := f.shields.total()
@@ -693,10 +763,21 @@ func _check_tail_gun() -> void:
 	_expect(tail.offset.x < 0.0 and tail.mount_type == WeaponMount.AUTO, "tail gun: it is not an automatic mount near the tail")
 	# An enemy ahead: the gun leaves it alone.
 	var e := _launch("fighter", 1, _home + Vector2(300.0, 0.0))
+	_give_sight(e, b.team)
 	_step(b, 60, false)
 	_expect(not tail.engaged and tail.target == null, "tail gun: it took a target ahead of the ship")
 	# The enemy behind, inside the arc: the gun swings and fires.
 	e.global_position = _home + Vector2(-300.0, 40.0)
+	world.registry.rebuild_hashes()
+	# Behind and inside the arc, but unseen by the Bomber's team: left alone at every tick (the sight rule).
+	e.visible_mask &= ~(1 << b.team)
+	var took_unseen := 0
+	for _i in 60:
+		_step(b, 1, false)
+		if tail.target != null:
+			took_unseen += 1
+	_expect(took_unseen == 0, "tail gun: it took an enemy its team cannot see (%d of 60 ticks)" % took_unseen)
+	_give_sight(e, b.team)
 	world.registry.rebuild_hashes()
 	var shots := 0
 	for _i in 90:
@@ -736,6 +817,8 @@ func _check_tail_gun_crowded() -> void:
 		return
 	var ahead := _launch("fighter", 1, _home + Vector2(250.0, 0.0))
 	var behind := _launch("fighter", 1, _home + Vector2(-300.0, 40.0))
+	_give_sight(ahead, b.team)
+	_give_sight(behind, b.team)
 	var shots := 0
 	for _i in 90:
 		_step(b, 1, false)
@@ -761,11 +844,11 @@ func _check_tail_gun_crowded() -> void:
 ## score at the commit, the number of ticks (after the first 30, while the pilot
 ## settles its nose) in which the score did not grow by 2, and with 	o_launch,
 ## which keeps going until the torpedoes leave: the ticks from the commit to the
-## launch, and the score at the launch.
-func _blocked_run(rock: bool, rock_secs: float, secs: float, skill: float = 1.0, to_launch: bool = false) -> Dictionary:
+## launch, and the score at the launch. hid is the hull flown (the Medium Bomber unless a check names another).
+func _blocked_run(rock: bool, rock_secs: float, secs: float, skill: float = 1.0, to_launch: bool = false, hid: String = "bomber") -> Dictionary:
 	_settle()
 	var target := _launch("destroyer", 1, _home + Vector2(1200.0, 0.0))
-	var b := _launch("bomber", 0, _home)
+	var b := _launch(hid, 0, _home)
 	var brain := PilotAI.new(world, b.profile)
 	brain.skill = skill
 	brain._reset_after_launch()
@@ -788,6 +871,7 @@ func _blocked_run(rock: bool, rock_secs: float, secs: float, skill: float = 1.0,
 		var at := Vector2((gun.x + edge.x) * 0.5, gun.y + r * 0.95 + 3.0)
 		world.asteroids._add(at, r, false, Mulberry.new(1))
 		world.asteroids.queries.make_room(world.asteroids.pos.size())
+		world.asteroids.queries.reset_clear()
 		rock_i = world.asteroids.pos.size() - 1
 	world.registry.rebuild_hashes()
 	var out := {"commit": 0, "declined": 0, "gave_up": false, "secs": 0.0, "gap": 0.0,
@@ -901,6 +985,7 @@ func _touch_run(overlap: float, drift: float, rock_secs: float, secs: float) -> 
 	var r := 60.0
 	world.asteroids._add(b.global_position + Vector2(0.0, b.radius + r * 0.95 - overlap), r, false, Mulberry.new(1))
 	world.asteroids.queries.make_room(world.asteroids.pos.size())
+	world.asteroids.queries.reset_clear()
 	var rock_i := world.asteroids.pos.size() - 1
 	world.registry.rebuild_hashes()
 	# The physics server takes the new rock into its space on its next step.
@@ -1035,6 +1120,7 @@ func _settle_case(why: String) -> Dictionary:
 			var mid := (b.global_position + target.global_position) * 0.5
 			world.asteroids._add(mid, 40.0, false, Mulberry.new(1))
 			world.asteroids.queries.make_room(world.asteroids.pos.size())
+			world.asteroids.queries.reset_clear()
 			rock_i = world.asteroids.pos.size() - 1
 			brain.flight._hid_t = 1
 	for _i in 12:
@@ -1089,3 +1175,105 @@ func _check_ai_rules() -> void:
 	_put(b)
 	_put(d)
 	_put(f)
+
+
+## Count one check of the bays group, then make it with _expect.
+func _bay_u(ok: bool, what: String) -> void:
+	_bay_n += 1
+	_expect(ok, what)
+
+
+## bays: the two bombers built ahead of their sale fly their own run guns. For
+## each hull of BAYS: (1) its run gun is its own row with that row's lanes and
+## ticks; (5) the lanes leave at the fan's angles at 0, 180 and 360 points; (2)
+## a hand-flown hold fills the bar in the wind-up and the torpedoes wait; (3) the
+## release sends one torpedo per lane; (6) they fly as the lanes give them; (4)
+## the launch starts the reload and pays the energy; then a computer pilot of the
+## hull, in its launch window against a standing Destroyer (_blocked_run with a
+## clear line): (7) it commits with the fan at its need and (8) holds the run for
+## the wind-up and launches. One REACHED line for each hull.
+func _check_bays() -> void:
+	for hid: String in BAYS:
+		var want: Dictionary = BAYS[hid]
+		var n: int = int(want["lanes"])
+		var wind: int = int(want["wind"])
+		var release: int = int(want["ready"])
+		var row: Dictionary = Weapons.WEAPONS[str(want["gun"])]
+		_settle()
+		var b := _launch(hid, 0, _home)
+		var m := b.run_mount
+		var want_gun := "%s: lanes %d, wind-up %d, release wait %d, reload %d ticks" % [str(row["label"]), n, wind, release, int(want["reload"])]
+		var got_gun := "none"
+		if m != null:
+			got_gun = "%s: lanes %d, wind-up %d, release wait %d, reload %d ticks" % [str(m.def.get("label", "")), int(m.def.get("lanes", 3)), m.run.wind_ticks, m.run.ready_ticks, m.run.reload_ticks]
+		_bay_u(got_gun == want_gun, "bays: %s flies %s, wanted %s" % [hid, got_gun, want_gun])
+		if m == null:
+			_put(b)
+			continue
+		# (5) The lanes at 0, 180 and 360 points, read before the ship moves.
+		var gun := m.world_pos()
+		var speed := float(m.def["speed"])
+		var halves: Array = want["half"]
+		var fan_ok := true
+		var fan_seen := PackedStringArray()
+		var scores: Array = [0, 180, 360]
+		for j in 3:
+			var pts: int = int(scores[j])
+			var half := deg_to_rad(float(halves[j]))
+			var ls := RunFan.lanes(m, pts)
+			fan_ok = fan_ok and ls.size() == n
+			var angles := PackedStringArray()
+			for k in ls.size():
+				var side := float(k) - float(n - 1) * 0.5
+				var lane: Array = ls[k]
+				var at: Vector2 = lane[0]
+				var vel: Vector2 = lane[1]
+				angles.append("%.2f" % rad_to_deg(vel.angle()))
+				fan_ok = fan_ok and absf(vel.angle() - side * half) < 1e-4 and absf(vel.length() - speed) < 0.01
+				fan_ok = fan_ok and absf((at.y - gun.y) - (12.0 * side + 4.0 * sin(side * half))) < 0.01
+			fan_seen.append("%d points: %d lanes at %s degrees" % [pts, ls.size(), ", ".join(angles)])
+		_bay_u(fan_ok, "bays: %s's lanes do not leave at the fan's angles from muzzles 12 apart (%s)" % [hid, "; ".join(fan_seen)])
+		# (2) The hold.
+		var before := _launched()
+		var slots0 := _lane_slots().size()
+		_step(b, wind - 1, true)
+		var hold_ok := _launched() == before and b.run_on() and not m.run.is_full()
+		_step(b, 1, true)
+		hold_ok = hold_ok and _launched() == before and m.run.is_full()
+		_step(b, release - 30, true)
+		hold_ok = hold_ok and _launched() == before and b.run_on()
+		_bay_u(hold_ok, "bays: %s's hold did not fill the bar in %d ticks and wait for the release (runs launched %d, bar %.3f)" % [hid, wind, _launched() - before, b.run_frac()])
+		# (3) The release.
+		var energy0 := b.energy.value
+		_step(b, 1, false)
+		var slots := _lane_slots()
+		var lanes: Array = []
+		for i: int in slots:
+			lanes.append(world.projectiles.lane[i])
+		var want_lanes: Array = range(n)
+		_bay_u(_launched() == before + 1 and slots.size() == slots0 + n and lanes == want_lanes, "bays: %s's release launched %d runs of %d torpedoes in lanes %s, wanted 1 run of %d in lanes %s" % [hid, _launched() - before, slots.size() - slots0, lanes, n, want_lanes])
+		# (6) The real launch flies as the lanes give it at the launch score.
+		var real := RunFan.lanes(m, b.fan_points)
+		var match_ok := slots.size() == slots0 + n and real.size() == n
+		if match_ok:
+			for k in n:
+				var got := world.projectiles.vel[slots[k]] as Vector2
+				var lane_k: Array = real[k]
+				var want_v: Vector2 = lane_k[1]
+				match_ok = match_ok and got.distance_to(want_v) < 0.01
+		_bay_u(match_ok, "bays: %s's real launch does not fly as the lanes give it at %d points (%d torpedoes, %d lanes)" % [hid, b.fan_points, slots.size() - slots0, real.size()])
+		# (4) The reload and the energy.
+		var paid := energy0 - b.energy.value
+		_bay_u(not b.run_on() and m.run.reload == int(want["reload"]) and absf(paid - float(want["energy"])) < 1.0, "bays: %s's launch started a reload of %d ticks, wanted %d, and paid %.2f energy, wanted %.1f" % [hid, m.run.reload, int(want["reload"]), paid, float(want["energy"])])
+		var sent := slots.size() - slots0
+		_put(b)
+		_settle()
+		# (7) and (8) A computer pilot of the hull.
+		var ai := _blocked_run(false, -1.0, 30.0, 1.0, true, hid)
+		var fan_c: int = int(ai.get("fan", 0))
+		_bay_u(int(ai["commit"]) == 1 and fan_c >= PilotRunFan.NEED_BIG, "bays: a computer pilot of %s did not commit its run with the fan at its need (commits %d, fan %d, wanted %d)" % [hid, int(ai["commit"]), fan_c, PilotRunFan.NEED_BIG])
+		var hold_t: int = int(ai.get("hold", -1))
+		var fan_l: int = int(ai.get("fan_at_launch", 0))
+		_bay_u(ai.has("hold") and hold_t == wind and fan_l >= PilotRunFan.NEED_BIG, "bays: a computer pilot of %s held its run %d ticks with the fan at %d at the launch, wanted %d ticks and at least %d" % [hid, hold_t, fan_l, wind, PilotRunFan.NEED_BIG])
+		print("run_check: REACHED bays, %s sent %d torpedoes in lanes %s at the release; its computer pilot committed at %d points and held %d ticks to the launch, %.2f s from its start" % [hid, sent, lanes, fan_c, hold_t, float(ai["secs"])])
+	_expect(_bay_n == BAY_CHECKS, "bays: the group made %d checks, wanted %d" % [_bay_n, BAY_CHECKS])

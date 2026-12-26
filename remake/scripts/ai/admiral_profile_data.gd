@@ -135,6 +135,7 @@ const TABLE := {
 	"fill_p3_pct": [90000, 90000, 90000, 0, 100000, true, "...at the third"],
 	"reserve": [300000, 300000, 300000, 0, 100000000, true, "credits kept back from fleet buying outside a saving goal"],
 	"saving_lapse_s": [180000, 180000, 180000, 0, 3600000, true, "seconds after which a saving goal is given up"],
+	"fleet_floor_pct": [0, 0, 0, 0, 100000, true, "percent of the fill target under which a computer Admiral's Fighter repeat runs whatever ship the mix is due, with no money held back for it (0 = off, as every profile has it; 100 = whenever the fleet is under its target; --admiral-set=both:fleet_floor_pct=60000, or 60.0, gives the middle-sized fleets of a 60 percent floor; the option counts in thousandths)"],
 	"per_corvette": [3000, 3000, 3000, 1000, 20000, true, "squadrons per corvette (a count)"],
 	"per_frigate": [2000, 2000, 2000, 1000, 20000, true, "squadrons per frigate (a count)"],
 	"special_one_in": [3000, 3000, 3000, 1000, 20000, true, "one squadron in this many is a Lance or Bomber squadron (a count)"],
@@ -182,10 +183,19 @@ const TABLE := {
 	"fleet_cap_window_ticks": [300000, 300000, 300000, 1000, 6000000, true, "ticks (60 a second) the orders cap counts over"],
 	"fleet_order_delay_ticks": [18000, 18000, 18000, 0, 600000, true, "ticks between the decision of a fleet order and its carrying out (18 = 0.3 s; 0 = at once)"],
 	"fleet_talk_gap_s": [10000, 10000, 10000, 0, 600000, true, "seconds between two talk lines of the fleet on the team's feed (a line inside the gap is dropped)"],
-	"fleet_unpark_s": [0, 0, 0, 0, 600000, true, "seconds a free squadron may stand parked on its Move target while an enemy ship or minion the team sees is within fleet_unpark_reach before it is sent at the nearest one (an Attack order; 0 = off, in every profile until the lead's switch-on commit; never a turret)"],
+	"fleet_unpark_s": [30000, 0, 30000, 0, 600000, true,"seconds a free squadron may stand parked on its Move target while an enemy ship or minion the team sees is within fleet_unpark_reach before it is sent at the nearest one (an Attack order; 0 = off; 30 in standard and weak, 0 in v0; it runs where the fleet layer does, fleet_play; never a turret)"],
 	"fleet_unpark_reach": [2600000, 2600000, 2600000, 0, 100000000, true, "world units from the centre of a parked squadron within which an enemy ship or minion the team sees now may be sent at by the unpark step (fleet_unpark_s); 0 means nothing is in reach"],
 	"fleet_merge": [0, 0, 0, 0, 1, true, "switch: the computer Admiral merges two short squadrons of one ship type that stand in one group with no seen enemy in reach; off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 	"fleet_sendhome": [0, 0, 0, 0, 1, true, "switch: the computer Admiral orders the host of a merge of two squadrons that were each below half strength home to dock and refill (a Retreat order; needs fleet_merge); off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
+	"battlecruisers": [0, 0, 0, 0, 1, true, "switch: the computer Admiral mixes Battlecruisers into its capital ships; on for the computer seats of a match"],
+	"bc_every": [3000, 3000, 3000, 1000, 100000, true, "one capital ship in this many is a Battlecruiser (starting value, the lead: every third)"],
+	"scouts": [0, 0, 0, 0, 1, true, "switch: the computer Admiral buys a Scout squadron when its team sees too little of the lanes; on for the computer seats of a match"],
+	"scout_sight_pct": [40000, 40000, 40000, 0, 100000, true, "percent of the lane points in the team's sight under which a Scout squadron is bought (starting value)"],
+	"scout_lane_samples": [20000, 20000, 20000, 1000, 200000, true, "points along each lane the sight share is read at (starting value: about one each few thousand units)"],
+	"scout_again_secs": [90000, 90000, 90000, 0, 3600000, true, "seconds after a Scout squadron is lost before a new one is bought, so a watched lane does not drain the treasury (the lead)"],
+	"torp_turrets": [0, 0, 0, 0, 1, true, "switch: the computer Admiral buys back some home turrets as torpedo turrets; on for the computer seats of a match"],
+	"torp_every": [3000, 3000, 3000, 1000, 100000, true, "one home-site turret in this many may be a torpedo turret (starting value, the lead: one of three)"],
+	"field_jump": [0, 0, 0, 0, 1, true, "switch: the computer Admiral's own ship uses the hyperspace jump on a defend or siege trip; on for the computer seats of a match"],
 }
 
 
@@ -210,12 +220,13 @@ const PRESETS := {
 }
 
 ## The switches the computer Admirals of a match get when their profile is the standard one (T-144, the RT5 and RT8
-## switch-on): AdmiralProfile.for_team puts them in; the TABLE column stays 0, so make("standard"), the presets and
-## the Deputy are unchanged; an explicit --admiral-set pair still wins. A switch is stored as 1.
+## switch-on): AdmiralProfile.for_team puts them in; the TABLE column stays 0, so make("standard") and the presets
+## are unchanged (the Deputy's own record gets team_view from Deputy._apply, and fleet_play while the Deputy is away from AdmiralAI.set_fleet, nothing else); an explicit --admiral-set pair still wins. A switch is stored as 1.
 ## Since admiral-builds-1208 the team view is the sixth: the computer Admirals of a match read the enemy through TeamView.
 ## The merge step (fleet_merge) is the seventh: the computer Admirals of a match merge short squadrons (the Deputy's never do).
 ## The send-home step (fleet_sendhome) is the eighth: the computer Admirals of a match send the host of a merge of two under-half squadrons home to refill (the Deputy's never do).
-const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1, "team_view": 1, "fleet_merge": 1, "fleet_sendhome": 1}
+## The talk (log_feed) is the thirteenth: the computer Admirals of a match say their big lines ("Pushing top", "Fall back to our turrets") on their own team's feed; it changes no order (the Deputy's never do).
+const MATCH_DEFAULTS := {"react_build_blocked": 1, "react_cap_full": 1, "react_ship_lost": 1, "react_under_attack": 1, "fleet_play": 1, "team_view": 1, "fleet_merge": 1, "fleet_sendhome": 1, "battlecruisers": 1, "scouts": 1, "torp_turrets": 1, "field_jump": 1, "log_feed": 1}
 
 ## The research order of each preset, as steps [kind, id] ("f" a facility of Tech.FACILITIES, "t" a tech of
 ## Tech.TECHS). AdmiralPlan reads them in front of its own list; Balanced has none, so it keeps the

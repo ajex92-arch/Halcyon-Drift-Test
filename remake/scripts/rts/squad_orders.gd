@@ -186,40 +186,6 @@ static func check_bought(w: World, o: Dictionary) -> String:
 					var entry := int(settings["entry"])
 					if entry != 0 and entry > listed.order_list.size():
 						return OrderKinds.TEXT_VALUE
-		OrderKinds.ATTACK:
-			if target_kind != "unit":
-				return OrderKinds.TEXT_VALUE
-			var t := w.orders.unit_by_uid(int(o.get("target", 0)))
-			if t == null or t.team == team:
-				return TEXT_NO_TARGET
-			if not t.visible_to(team):
-				return TEXT_NOT_SEEN
-		OrderKinds.DEFEND:
-			if target_kind == "unit":
-				var d := w.orders.unit_by_uid(int(o.get("target", 0)))
-				if d == null or not d.alive:
-					return OrderKinds.TEXT_GONE_UNIT
-				if d.team != team:
-					return OrderKinds.TEXT_VALUE
-			elif target_kind == "lane":
-				if not MapLayout.LANE_ORDER.has(str(o.get("target", ""))):
-					return OrderKinds.TEXT_VALUE
-			elif target_kind != "point":
-				return OrderKinds.TEXT_VALUE
-		OrderKinds.ESCORT:
-			if target_kind != "unit":
-				return OrderKinds.TEXT_VALUE
-			var c := w.orders.unit_by_uid(int(o.get("target", 0)))
-			if c == null or not c.alive:
-				return OrderKinds.TEXT_GONE_UNIT
-			if c.team != team or not (c is Ship or c is Mothership):
-				return OrderKinds.TEXT_VALUE
-			for sid in o.get("subjects", []):
-				if (w.squads.get(int(sid)) as Squad).member_uids.has(c.uid):
-					return OrderKinds.TEXT_VALUE
-		OrderKinds.PUSH_LANE:
-			if target_kind != "lane" or not MapLayout.LANE_ORDER.has(str(o.get("target", ""))):
-				return OrderKinds.TEXT_VALUE
 		OrderKinds.MERGE:
 			return _check_merge(w, o, team)
 		OrderKinds.RETREAT:
@@ -229,11 +195,98 @@ static func check_bought(w: World, o: Dictionary) -> String:
 			if mode != "replace" and int(settings.get("cancel", 0)) == 1:
 				return OrderKinds.TEXT_NOT_LISTED
 		_:
-			if target_kind != "point":
-				return OrderKinds.TEXT_VALUE
+			var bad := check_target(w, kind, team, target_kind, o.get("target", 0), o.get("subjects", []))
+			if bad != "":
+				return bad
 	if mode != "replace" and OrderKinds.LIST_KINDS.has(kind):
 		return _check_list_mode(w, o, mode)
 	return ""
+
+
+## Is `target` something a `kind` order of team `team` may be aimed at? Attack, Defend, Escort and Push lane have their own rules;
+## every other kind takes a point. `subjects` are the squadrons ordered (none for the first order of ships still being built).
+## check_bought() and ProductionOrders.check_first() ask it. Returns "" or the refusal text.
+static func check_target(w: World, kind: String, team: int, target_kind: String, target: Variant, subjects: Array) -> String:
+	match kind:
+		OrderKinds.ATTACK:
+			if target_kind != "unit":
+				return OrderKinds.TEXT_VALUE
+			var t := w.orders.unit_by_uid(int(target))
+			if t == null or t.team == team:
+				return TEXT_NO_TARGET
+			if not t.visible_to(team):
+				return TEXT_NOT_SEEN
+		OrderKinds.DEFEND:
+			if target_kind == "unit":
+				var d := w.orders.unit_by_uid(int(target))
+				if d == null or not d.alive:
+					return OrderKinds.TEXT_GONE_UNIT
+				if d.team != team:
+					return OrderKinds.TEXT_VALUE
+			elif target_kind == "lane":
+				if not MapLayout.LANE_ORDER.has(str(target)):
+					return OrderKinds.TEXT_VALUE
+			elif target_kind != "point":
+				return OrderKinds.TEXT_VALUE
+		OrderKinds.ESCORT:
+			if target_kind != "unit":
+				return OrderKinds.TEXT_VALUE
+			var c := w.orders.unit_by_uid(int(target))
+			if c == null or not c.alive:
+				return OrderKinds.TEXT_GONE_UNIT
+			if c.team != team or not (c is Ship or c is Mothership):
+				return OrderKinds.TEXT_VALUE
+			for sid in subjects:
+				if (w.squads.get(int(sid)) as Squad).member_uids.has(c.uid):
+					return OrderKinds.TEXT_VALUE
+		OrderKinds.PUSH_LANE:
+			if target_kind != "lane" or not MapLayout.LANE_ORDER.has(str(target)):
+				return OrderKinds.TEXT_VALUE
+		_:
+			if target_kind != "point":
+				return OrderKinds.TEXT_VALUE
+	return ""
+
+
+## Give squadron `rec`, at its launch, the first order `first` of its build item ({"kind", "target_kind", "target"}), as a click
+## of the person would give it now: checked like one and not sent through the queue (a replay makes it again from the FIRST_ORDER
+## line). An enemy turret, post, bay or ward is attacked even unseen (it does not move), and the enemy mothership too unless the
+## team knows it is lost. Returns true when it was carried out; a refused one is filed as an "order_refused" event ("own_end":
+## not the person's input). With no person in the team's seat any more it does nothing.
+static func give_first(w: World, rec: Squad, first: Dictionary) -> bool:
+	if str(w.teams[rec.team].admiral) != "human":
+		return false
+	var o := Order.make(str(first["kind"]), rec.team, Rules.ADMIRAL_SEAT, true, {}, [rec.id], str(first["target_kind"]), first["target"])
+	o["apply_tick"] = w.tick_count
+	o["mode"] = "replace"
+	var why := check_bought(w, o)
+	if str(o["kind"]) == OrderKinds.ATTACK:
+		var u := w.orders.unit_by_uid(int(o["target"]))
+		if u != null and u.kind == Unit.K_MOTHERSHIP and u.team != rec.team:
+			if bool(w.teams[rec.team].known_ems()["lost"]):
+				why = TEXT_NOT_SEEN
+			elif why == TEXT_NOT_SEEN:
+				why = ""
+		elif u != null and why == TEXT_NOT_SEEN and [Unit.K_TURRET, Unit.K_POST, Unit.K_BAY, Unit.K_WARD].has(u.kind):
+			why = ""
+	if why != "":
+		# The alert says which ships and why ("note": AlertList shows it in place of the refusal line).
+		var ships := str(Ships.HULLS[rec.hull_id]["label"]) + (" x%d" % rec.member_uids.size() if rec.member_uids.size() > 1 else "")
+		# The squadron has no order and no goal then, so it gathers at its rally point as any new one does.
+		var hidden := why == TEXT_NOT_SEEN
+		# An attack is on the enemy: what became of one of theirs that moves, or of one not found, the team is not told.
+		if str(o["kind"]) == OrderKinds.ATTACK:
+			var t := w.orders.unit_by_uid(int(o["target"]))
+			hidden = hidden or t == null or (t.team != rec.team and [Unit.K_SHIP, Unit.K_MINION, Unit.K_MINING_DRONE].has(t.kind))
+		var tip := "The first order's target is %s. %s as usual." % ["out of sight" if hidden else "gone", "The ships gather" if rec.member_uids.size() > 1 else "It gathers"]
+		var mine := SquadronThink.live_ships(w, rec)
+		OrderApply.file_event(w, o, OrderKinds.reason_code(why), "apply", {"own_end": true, "note": "Order dropped: %s" % ships, "tip": tip, "pos": null if mine.is_empty() else Order.point(mine[0].global_position)})
+		return false
+	_handle_bought(w, o)
+	# The rule of a launch after a dock: the give-up clock of an Escort starts once the squadron has been near its charge.
+	if str(o["kind"]) == OrderKinds.ESCORT:
+		rec.engine["escort_wait"] = true
+	return true
 
 
 ## The list rules for a Move, Attack, Hold or Retreat sent in mode "append" or "front", for every squadron named: with no standing
@@ -333,8 +386,9 @@ static func _check_retreat(w: World, o: Dictionary, team: int) -> String:
 	return ""
 
 
-## Carry out an order for every bought squadron it names. Move, Hold and Attack write the squadron's standing order (the goal
-## is kept: a Hold pauses it, a Move or an Attack that ends gives the squadron back to it). Stop clears the goal and stands
+## Carry out an order for every bought squadron it names. Move, Hold and Attack write the squadron's standing order (a Hold
+## pauses the goal; a person's plain Move or Attack cancels it, under SquadronThink.person_rules(); any other Move or Attack
+## that ends gives the squadron back to it). Stop clears the goal and stands
 ## still. Defend, Escort and Push lane write a new goal and clear the standing order and the old goal's notes. The stance
 ## and formation orders write only the settings they carry. Retreat writes the standing order (clearing the list and the route
 ## notes; the goal is kept) or, with the setting cancel, clears it and the waiting orders start on the next think (see remake\scripts\rts\squadron_think.gd). The mode of the order decides how a Move,
@@ -345,19 +399,41 @@ static func _check_retreat(w: World, o: Dictionary, team: int) -> String:
 ## the brain treats a Hold order as the hold leash by the order itself. A repeat is not looked for.
 static func _handle_bought(w: World, o: Dictionary) -> String:
 	var kind := str(o["kind"])
+	# A deputy's order filed before the person came back does not land: it would erase what they ordered since.
+	if int(o.get("seat", Rules.ADMIRAL_SEAT)) == OrderKinds.DEPUTY_SEAT and SquadronThink.person_rules(w, int(o.get("team", -1))) \
+			and w.orders.deputy != null and not w.orders.deputy.away:
+		return OrderKinds.TEXT_LATE
 	if kind == OrderKinds.MERGE:
 		return _merge(w, o)
 	var apply_tick := int(o["apply_tick"])
 	var settings: Dictionary = o["settings"]
 	var mode := str(o.get("mode", "replace"))
 	var mass := int(settings.get("mass", 0)) == 1
+	# The free place of this order's point, searched once for each hull, size and shape.
+	var places := {}
 	for sid in o["subjects"]:
 		var rec: Squad = w.squads.get(int(sid))
 		if mass and mass_skips(rec, kind):
 			continue
 		if rec == null:
 			return OrderKinds.TEXT_GONE_SQUAD
-		var entry := {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate()}
+		# A person's Move, Hold or Defend of a point in a rock goes to the nearest free place, and its mark stands there.
+		var target: Variant = o["target"]
+		if [OrderKinds.MOVE, OrderKinds.HOLD, OrderKinds.DEFEND].has(kind) and str(o["target_kind"]) == "point" \
+				and _by_person(w, rec, o) and SquadronThink.move_rules(w, rec.team):
+			var key := [rec.hull_id, rec.max_members, rec.formation]
+			if not places.has(key):
+				places[key] = free_point(w, target, rec.hull_id, rec.max_members, rec.formation)
+			target = places[key]
+		var entry := {"kind": kind, "target_kind": str(o["target_kind"]), "target": target, "tick": apply_tick, "settings": settings.duplicate()}
+		# An order taken off before the squadron's first think still leaves it where it stands (SquadronThink._stand_here()).
+		if SquadronThink.person_rules(w, rec.team) and not (rec.order.is_empty() and rec.order_list.is_empty() and rec.goal.is_empty()):
+			rec.engine["stand_busy"] = true
+		# A person's Move, Hold, Attack and Stop are marked, in every mode: the deputy leaves such a squadron alone
+		# (AdmiralFleet.free_squads()), and the Attack's chase can end (SquadronThink._person_chase_over()). The Stop a
+		# finished Attack leaves behind is made without the mark (SquadronThink), so that squadron stays free.
+		if [OrderKinds.MOVE, OrderKinds.HOLD, OrderKinds.ATTACK, OrderKinds.STOP].has(kind) and _by_person(w, rec, o):
+			entry["person"] = 1
 		match kind:
 			OrderKinds.SET_STANCE:
 				if settings.has("fire"):
@@ -368,7 +444,7 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 				rec.formation = int(settings["formation"])
 			OrderKinds.DEFEND, OrderKinds.ESCORT, OrderKinds.PUSH_LANE:
 				# A goal sent in a list mode is set for when the list ends: the standing order and the list stay.
-				rec.goal = {"kind": kind, "target_kind": str(o["target_kind"]), "target": o["target"], "tick": apply_tick, "settings": settings.duplicate(), "phase": ""}
+				rec.goal = {"kind": kind, "target_kind": str(o["target_kind"]), "target": target, "tick": apply_tick, "settings": settings.duplicate(), "phase": ""}
 				if mode == "replace":
 					rec.order = {}
 					rec.order_list = []
@@ -395,7 +471,57 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 						w.events_rts.push({"kind": "squadron_retreating", "team": rec.team, "uid": 0, "data": {"squad": rec.id}})
 			_:
 				_place_order(rec, entry, mode)
+				# The person's plain Move or Attack cancels the job (a Shift or Ctrl order, a deputy's and a computer's keep it).
+				if mode == "replace" and SquadronRules.GOAL_ENDERS.has(kind) and _by_person(w, rec, o):
+					rec.goal = {}
+					_forget_goal_notes(rec)
 	return ""
+
+
+## Where a person's order to the point `t` goes for `count` ships of hull `hull` in shape `formation`: `t` itself when such a
+## ship stands there clear of every rock, else a place near it, looked for on rings round it (`t` when none is near). The
+## nearest place with room for the whole shape is taken, if it lies not much more than the shape's reach past the nearest
+## place for one ship; else that one. On the standard map a ship above the small size takes a place on an open lane when the
+## search finds one; on the new map such ships have jungle roads of their own, so the nearest place is theirs too.
+static func free_point(w: World, t: Variant, hull: String, count: int, formation: int = Formations.WEDGE) -> Variant:
+	var p := SquadronThink.point_of(t)
+	var def := Ships.get_def(hull)
+	var need := float(def["radius"]) + SquadronRules.ROCK_PAD
+	if not w.asteroids.blocked(p, need):
+		return t
+	var shape := SquadEngine.effective_formation(formation, SquadEngine.in_jungle(w, p))
+	var reach := 0.0
+	for k in count:
+		reach = maxf(reach, SquadEngine.slot_offset(shape, k, SquadEngine.spacing(float(def["radius"]))).length())
+	var lanes := int(def["size"]) > Rules.SIZE_SMALL and not JungleBigFeature.new_map_levels()
+	var inside := Rect2(Vector2.ZERO, Vector2(MapLayout.W, MapLayout.H)).grow(-need)
+	var found: Variant = null
+	var anywhere: Variant = null
+	var last := SquadronRules.FREE_RINGS
+	for ring in range(1, SquadronRules.FREE_RINGS + 1):
+		if ring > last:
+			break
+		for spoke in SquadronRules.FREE_SPOKES:
+			var q := Order.point(p + Vector2.from_angle(TAU * spoke / SquadronRules.FREE_SPOKES) * (ring * SquadronRules.FREE_STEP))
+			if not inside.has_point(Vector2(q)) or w.asteroids.blocked(Vector2(q), need):
+				continue
+			if anywhere == null:
+				anywhere = q
+			if lanes and not w.map.in_open_lane(Vector2(q)):
+				continue
+			if found == null:
+				found = q
+				last = ring + ceili(reach / SquadronRules.FREE_STEP) + 1
+			if not w.asteroids.blocked(Vector2(q), need + reach):
+				return q
+	if found != null:
+		return found
+	return anywhere if anywhere != null else t
+
+
+## Is order `o` to squadron `rec` one a person gave under the person's rules: not the deputy's and not a computer's?
+static func _by_person(w: World, rec: Squad, o: Dictionary) -> bool:
+	return SquadronThink.person_rules(w, rec.team) and bool(o.get("human", false)) and int(o.get("seat", OrderKinds.DEPUTY_SEAT)) == Rules.ADMIRAL_SEAT
 
 
 ## Put `entry` (an order record without the mode) into `rec` by `mode`: "replace" makes it the standing order and empties the
@@ -464,6 +590,10 @@ static func _merge(w: World, o: Dictionary) -> String:
 			else:
 				keep.append(uid)
 		donor.member_uids = keep
+		# Ships from far away move the squadron's centre at once: the chase of a person's Attack starts its notes anew, or
+		# the jump would read as ships flown past the limit (SquadronThink._person_chase_over()).
+		if moved > 0:
+			host.engine.erase("chase_tick")
 		if keep.is_empty():
 			donor.order = {}
 			donor.goal = {}
@@ -582,11 +712,15 @@ static func _nearest(list: Array, radius: float) -> int:
 ## pick_from() read from the world (an enemy unit our team can see, nearest first; a friendly ship
 ## of a corvette's size or more that is not `leader`, or our mothership). The units come from the
 ## spatial hash; a mothership is measured to its hull.
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 static func candidates_at(w: World, team: int, aim: Vector2, leader: Ship) -> Dictionary:
 	var enemies: Array = []
 	var bigs: Array = []
 	var seen: Array = []
-	for u: Unit in w.unit_hash.query(aim, PICK_BIG_RADIUS, seen):
+	for uv: Variant in w.unit_hash.query(aim, PICK_BIG_RADIUS, seen):
+		if uv == null or not is_instance_valid(uv):
+			continue
+		var u := uv as Unit
 		if not u.alive:
 			continue
 		var d := aim.distance_to(u.global_position)
@@ -776,7 +910,7 @@ static func unit_name(u: Unit) -> String:
 	if u is Mothership:
 		return "the mothership"
 	if u.display_name != "":
-		return u.display_name
+		return Rules.display_label(u.display_name)
 	if u is Ship:
 		return Formations.short_hull((u as Ship).hull_id)
 	return str(Unit.KIND_NAMES[u.kind]).capitalize()

@@ -142,12 +142,12 @@ static func blocker(w: World, o: Dictionary) -> String:
 	return ""
 
 
-## "Not enough in the team treasury (N short)" when team state `ts` cannot pay
+## "Not enough team funds (N short)" when team state `ts` cannot pay
 ## `cost`, else "". An unlocked Admiral (UnlockAll) can always pay.
 static func price(ts: TeamState, cost: float) -> String:
 	if ts.can_afford(cost):
 		return ""
-	return "Not enough in the team treasury (%d short)" % int(ceil(cost - ts.treasury))
+	return "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury))
 
 
 ## The squadron record the order is for (its first subject), or null.

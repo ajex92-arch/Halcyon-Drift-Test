@@ -111,6 +111,8 @@ func _fingerprint() -> String:
 	for t in 2:
 		parts.append("tr%d:%d" % [t, roundi(world.teams[t].treasury)])
 	parts.append("proj:%d" % world.projectiles.count())
+	# Abandon ship: the countdowns and the wrecks, only while there are any.
+	parts.append_array(ShipWreck.marks(world))
 	# Join it all into one long text and hash it (%08x = 8 hex digits).
 	var s := "|".join(parts)
 	return "%d units, %08x" % [world.units.size(), hash(s)]

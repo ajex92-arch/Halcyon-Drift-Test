@@ -381,7 +381,7 @@ func _hide() -> void:
 	var ids0 := world.orders.next_id
 	cam.free = true
 	cam._free_pos = Vector2(100.0, 100.0)
-	var at := Vector2(AlertFeed.W - AlertFeed.HIDE_W * 0.5, 10.0)
+	var at := Vector2(row.size.x - AlertFeed.HIDE_W * 0.5, 10.0)  # the rows widen for long words, the x goes with the right end
 	_check("hide: the x is the row's right end and its tip says what it does", row.on_hide(at) and not row.on_hide(Vector2(100.0, 10.0)) and row._get_tooltip(at) == AlertFeed.HIDE_TIP and row._get_tooltip(Vector2(100.0, 10.0)) == row.tooltip_text)
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_RIGHT
@@ -658,9 +658,12 @@ func _orders() -> void:
 	fb.rings.clear()
 	fb.xs.clear()
 	fb._last_ring_ms = -100000
+	# This map's corner is rock, so the squadron is sent to the nearest free place and the ring stands there.
+	var near := fb.shown_place(world, squad, Vector2(2000.0, 2000.0))
+	var far := fb.shown_place(world, squad, Vector2(3000.0, 3000.0))
 	var why := RtsSquadOrders.send(ov, OrderKinds.MOVE, "point", Vector2i(2000, 2000), ov.sel_squads, "Move")
 	_check("orders: a Move is sent", why == "", why)
-	_check("orders: the Move gives one ring at its point", fb.rings.size() == 1 and fb.rings[0]["p"] == Vector2(2000.0, 2000.0), str(fb.rings))
+	_check("orders: the Move gives one ring, where the squadron goes and not in the rock", fb.rings.size() == 1 and fb.rings[0]["p"] == near and near != Vector2(2000.0, 2000.0), str(fb.rings))
 	RtsSquadOrders.send(ov, OrderKinds.MOVE, "point", Vector2i(2500, 2500), ov.sel_squads, "Move")
 	_check("orders: a second order inside 334 ms shows no second ring", fb.rings.size() == 1)
 	# The feedback draws on a canvas without a script error (the overlay's own draw calls the same function).
@@ -676,11 +679,13 @@ func _orders() -> void:
 	canvas.queue_free()
 	await _wait_ms(400)
 	RtsSquadOrders.send(ov, OrderKinds.MOVE, "point", Vector2i(3000, 3000), ov.sel_squads, "Move")
-	_check("orders: an order after the gap rings again, at its own point", not fb.rings.is_empty() and fb.rings[fb.rings.size() - 1]["p"] == Vector2(3000.0, 3000.0), str(fb.rings))
+	_check("orders: an order after the gap rings again, at its own point", not fb.rings.is_empty() and fb.rings[fb.rings.size() - 1]["p"] == far, str(fb.rings))
+	await _tick(3)
+	_check("orders: the squadron's order points where that ring stood", Vector2(squad.order.get("target", Vector2i.ZERO)) == far, "%s, ring %s" % [str(squad.order.get("target")), str(far)])
 	var before := fb.rings.size()
 	RtsSquadOrders.hold(ov)
 	_check("orders: Hold has no clicked point and no ring", fb.rings.size() == before)
-	ov.say("Defend: later stage", false)
+	ov.say("Defend: unavailable", false)
 	_check("orders: a click that did nothing leaves a grey x", fb.xs.size() == 1)
 	fb.xs.clear()
 	ov.say("Outside the map", false)

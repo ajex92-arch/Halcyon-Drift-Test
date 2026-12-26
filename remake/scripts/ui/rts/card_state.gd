@@ -5,12 +5,12 @@ extends RefCounted
 ##
 ## HOW IT WORKS: static functions that read the match through the card's view. snapshot() builds the Dictionary
 ## CardCell.show_data() writes. Orders cells light only when their kind is in OrderKinds.BOUGHT_KINDS and a squadron
-## is selected (else they are drawn locked, with "later stage" or "select first"; the three mass cells need no selection and light
+## is selected (else they are drawn locked, with "not in use" or "select first"; the three mass cells need no selection and light
 ## when a squadron is in the field, saying "press again" while armed); a lit Position cell says the chase
 ## setting of the selection on its second line (its name in lower case, or "mixed" when the squadrons differ) and the
 ## three entries of its pick say their short words (no "now" mark on them); the Build cells follow the
 ## looks: ready, cannot pay (the treasury is short: the cell stays live, "short N" with the look of
-## RtsUiCalls.CANNOT_PAY_LOOK), locked (the hull's research or module is missing: the words come from
+## RtsUiCalls.CANNOT_PAY_LOOK; the tooltip says team funds), locked (the hull's research or module is missing: the words come from
 ## Tech.ship_unlock_label()) and full (the fleet is full: it still takes the order and waits for room). Money never
 ## disables a cell.
 ##
@@ -30,20 +30,24 @@ static func snapshot(card: CommandCard, page_id: String, id: String) -> Dictiona
 			_build(card, id, d)
 		"base":
 			_base(card, id, d)
-	if str(d["key"]) != "":
+	if str(d["key"]) != "" and str(d["sub"]) != "once built":
 		d["tip"] = "%s (%s)" % [d["tip"], d["key"]]
 	return d
 
 
-## An Orders cell: live only for a kind a bought squadron takes, and only with squadrons selected.
+## The Orders cells that work with a build row picked (the item's first order).
+const FIRST_CELLS := ["move", "stop", "defend", "escort", "push_lane", "goal"]
+
+
+## An Orders cell: live only for a kind a bought squadron takes, and only with squadrons selected or a build row picked.
 static func _orders(card: CommandCard, id: String, rec: Dictionary, d: Dictionary) -> void:
 	var ov := card.view.overlay
 	var kind := str(rec["kind"])
 	var live := kind != "" and OrderKinds.BOUGHT_KINDS.has(kind)
 	if not live:
 		d["state"] = "locked"
-		d["sub"] = "later stage"
-		d["tip"] = "%s. %s." % [rec["tip"], OrderKinds.TEXT_UNBUILT]
+		d["sub"] = "not in use"
+		d["tip"] = "%s %s." % [rec["tip"], OrderKinds.TEXT_UNBUILT]
 	elif RtsSquadOrders.MASS_OF.has(id):
 		# A mass order uses no selection: it is lit when a squadron is in the field, and shows when it is armed.
 		var which := str(RtsSquadOrders.MASS_OF[id])
@@ -55,6 +59,14 @@ static func _orders(card: CommandCard, id: String, rec: Dictionary, d: Dictionar
 			d["picked"] = RtsSquadOrders.mass_armed(ov) == which
 			d["sub"] = "press again" if bool(d["picked"]) else ""
 		return
+	elif ov.build_pick != "":
+		if not FIRST_CELLS.has(id):
+			d["state"] = "locked"
+			d["sub"] = "once built"
+			# The name and the reason only: the cell's own words speak of selected squadrons.
+			d["tip"] = "%s: %s." % [rec["name"], RtsSquadOrders.TEXT_NOT_BUILT]
+		elif id == "stop":
+			d["tip"] = "Stop: takes the first order off."
 	elif ov.sel_squads.is_empty():
 		d["state"] = "locked"
 		d["sub"] = "select first"
@@ -122,7 +134,7 @@ static func _hull(card: CommandCard, hull: String, d: Dictionary) -> void:
 	d["name"] = Formations.short_hull(hull)
 	var idx := Ships.ORDER.find(hull)
 	d["digit"] = KeyMap.first_key("home", "hull_%d" % (idx + 1)) if idx >= 0 else ""
-	var base_tip := "%s: %s Costs %d ore, takes %d s. You pay when the build starts." % [label, Ships.blurb(hull), price, roundi(float(RtsHulls.build_ticks(hull)) / 60.0)]
+	var base_tip := "%s: %s Costs %d team funds, takes %d s. You pay when the build starts." % [label, Ships.blurb(hull), price, roundi(float(RtsHulls.build_ticks(hull)) / 60.0)]
 	d["tip"] = base_tip
 	d["sub"] = str(price)
 	if not UnlockAll.is_unlocked(ts) and not ts.ship_unlocked(hull):
@@ -139,7 +151,7 @@ static func _hull(card: CommandCard, hull: String, d: Dictionary) -> void:
 		d["sub"] = _short_text(int(ceil(missing)))
 		d["share"] = clampf(ts.treasury / float(maxi(1, price)), 0.0, 1.0)
 		d["short"] = clampf(missing / float(maxi(1, price)), 0.0, 1.0)
-		d["tip"] = "%s Short %d ore: the order still goes in and waits for the ore." % [base_tip, int(ceil(missing))]
+		d["tip"] = "%s Short %d team funds: the order still goes in and waits for them." % [base_tip, int(ceil(missing))]
 
 
 ## "short 450" or, from a thousand up, "short 1.1k": the words a cell has room for.

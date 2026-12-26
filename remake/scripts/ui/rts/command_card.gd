@@ -3,11 +3,11 @@ extends Control
 ## WHAT THIS IS: the command card at the bottom left of the command view: the grid of orders, ships and base tools the
 ## Admiral clicks (or presses the key of), in the AoE and StarCraft way. Three pages, Orders, Build and Base, a tab row
 ## to switch, the grid of the home layout in force (B and C: 3x3, R T Y / F G H / V B N; A: 4x3, Q W E R / A S D F /
-## Z X C V), a fixed extra row of three buttons and More (a pop-out of up to 8 entries), and a result line. A page may also
+## Z X C V), a fixed extra row of three buttons and More (a pop-out of up to 12 entries), and a result line. A page may also
 ## have a pick list of its own that a cell opens in the same pop-out: Build's Capitals and Orders' Position.
 ##
-## HOW IT WORKS: a Control with a pool of 12 grid cells, 3 extra cells, a More button, 8 pop-out entries (they serve the
-## More list and the page's own pick list) and 3 tab buttons (CardCell is the cell; CardPages is the table of what goes
+## HOW IT WORKS: a Control with a pool of 12 grid cells, 3 extra cells, a More button, 12 pop-out entries (they serve the
+## More list and the page's own pick list; a long list reaches up over the tabs, which hide) and 3 tab buttons (CardCell is the cell; CardPages is the table of what goes
 ## where; CardState says what each cell shows and which of the four looks it wears; CardActions does what a click does).
 ## The page follows the selection (squadrons:
 ## Orders; the mothership alone: Base; nothing: Build; squadrons and the mothership: RtsUiCalls.MIXED_SELECTION_PAGE)
@@ -33,7 +33,7 @@ const GRID_Y := 28.0
 ## The pool of grid cells (a 4x3 grid has 12).
 const GRID_CELLS := 12
 ## Pop-out entries.
-const LIST_ENTRIES := 8
+const LIST_ENTRIES := 12
 ## How long (match seconds) a result line stays.
 const RESULT_LIFE := 12.0
 
@@ -59,6 +59,7 @@ var _result: Label  # the result
 var _result_at := -100.0  # the result at
 ## The selection and the layout the page was last chosen for.
 var _sel_sig := ""
+var _seen_build := ""  # the build pick the page was last made for
 var _layout_sig := ""  # the layout sig
 ## The Shift and Alt that the last mouse click on a cell or an entry carried. A click takes them from itself, never from the
 ## game's key state, which can still hold a key whose release never reached the window (a click would then count as
@@ -128,11 +129,51 @@ func setup(v: CommandView) -> void:
 	add_child(_result)
 	view.overlay.result_changed.connect(_on_result)
 	view.overlay.selection_changed.connect(func() -> void: _open = "")
+	# A selection that shrinks by itself turns no page, else the next key would do something else: the new selection is
+	# only noted as seen. (A choice of the player's that the card has not seen yet still turns it.)
+	view.overlay.selection_shrunk.connect(func(was: Array[int]) -> void:
+		var ov := view.overlay
+		if _sel_sig == "%s|%s|%s" % [str(was), ov.sel_base, ov.build_pick]:
+			_sel_sig = "%s|%s|%s" % [str(ov.sel_squads), ov.sel_base, ov.build_pick])
+	# A selection or a build pick the player changes turns the page at once, not at the view's next beat: else a key pressed
+	# right after would act on the old page (F1 then H bought a ship instead of sending a Retreat).
+	view.overlay.selection_changed.connect(refresh)
+
+
+## A page held after a cancelled build pick is let go after the player's next click or key (a mouse button coming up or a
+## key going down), once that has acted on the page it saw.
+func _input(event: InputEvent) -> void:
+	if view == null or not view.overlay.page_held:
+		return
+	var click := event is InputEventMouseButton and not event.is_pressed() and (event as InputEventMouseButton).button_index <= MOUSE_BUTTON_MIDDLE
+	if click or (event is InputEventKey and event.is_pressed() and not event.is_echo()):
+		_release_page.call_deferred()
+
+
+## Let the held page go: the card takes the page the selection asks for.
+func _release_page() -> void:
+	if not view.overlay.page_held:
+		return
+	view.overlay.page_held = false
+	_sel_sig = ""
+	refresh()
 
 
 ## The preset of the home layout in force ("A", "B" or "C").
 func _preset() -> String:
 	return KeyMap.preset_choice("home_layout")
+
+
+## Place the pop-out's `n` entries (0 when it is closed): from under the tab row, or higher when they would reach the extra
+## row; the tabs are hidden while the entries lie over them.
+func _place_list(n: int) -> void:
+	var inner := size.x - 2.0 * PAD
+	var y0 := minf(GRID_Y, GRID_Y + 3.0 * CELL_H + 2.0 * GAP + GAP - float(n) * 22.0)
+	for i in LIST_ENTRIES:
+		_entries[i].position = Vector2(PAD, y0 + float(i) * 22.0)
+		_entries[i].size = Vector2(inner, 20.0)
+	for b: Button in _tabs.values():
+		b.visible = _open == "" or y0 >= GRID_Y
 
 
 ## Place the tabs, the cells, the More button, the pop-out and the result line for the card's size.
@@ -159,9 +200,7 @@ func relayout() -> void:
 		_extra[n].position = Vector2(PAD + float(n) * (ew + GAP), ey)
 	_more.position = Vector2(PAD + 3.0 * (ew + GAP), ey)
 	_more.size = Vector2(ew, EXTRA_H)
-	for n in LIST_ENTRIES:
-		_entries[n].position = Vector2(PAD, GRID_Y + float(n) * 22.0)
-		_entries[n].size = Vector2(inner, 20.0)
+	_place_list(_list_ids().size())
 	var ry := ey + EXTRA_H + GAP
 	_mark.position = Vector2(PAD, ry + 1.0)
 	_mark.size = Vector2(13.0, 13.0)
@@ -180,12 +219,15 @@ func _draw() -> void:
 ## here, so a card that never refreshed (the command view's slim display in field mode skips it) does not take the selection's
 ## own page at its first refresh and throw the pick away.
 func set_page(p: String) -> void:
+	if p != "orders":
+		view.overlay.drop_pick()  # a tab chosen by hand ends the pick: a later launch moves nothing under the player's keys
+	view.overlay.page_held = false
 	if p == page:
 		return
 	page = p
 	_open = ""
 	_layout_sig = ""
-	_sel_sig = "%s|%s" % [str(view.overlay.sel_squads), view.overlay.sel_base]
+	_sel_sig = "%s|%s|%s" % [str(view.overlay.sel_squads), view.overlay.sel_base, view.overlay.build_pick]
 	relayout()
 	refresh()
 
@@ -193,7 +235,7 @@ func set_page(p: String) -> void:
 ## The page the selection asks for (see the top).
 func auto_page() -> String:
 	var ov := view.overlay
-	var squads := not ov.sel_squads.is_empty()
+	var squads := not ov.sel_squads.is_empty() or ov.build_pick != ""
 	if squads and ov.sel_base:
 		return RtsUiCalls.MIXED_SELECTION_PAGE
 	if squads:
@@ -299,11 +341,14 @@ func _entry_pressed(idx: int) -> void:
 ## Rewrite the card from the match (the view's beat calls this): the page, the cells' snapshots, the pop-out.
 func refresh() -> void:
 	var ov := view.overlay
-	var sig := "%s|%s" % [str(ov.sel_squads), ov.sel_base]
+	# An armed mass order whose time has run out is dropped, with its words.
+	if ov.has_meta(RtsSquadOrders.META_ARMED) and RtsSquadOrders.mass_armed(ov) == "":
+		RtsSquadOrders.mass_disarm(ov)
+	var sig :="%s|%s|%s" % [str(ov.sel_squads), ov.sel_base, ov.build_pick]
 	if sig != _sel_sig:
 		_sel_sig = sig
 		var want := auto_page()
-		if want != page:
+		if want != page and not (ov.page_held and page == "orders" and want == "build"):
 			page = want
 			_open = ""
 			relayout()
@@ -318,8 +363,8 @@ func refresh() -> void:
 		var pg: String = CardPages.PAGES[i]
 		var b: Button = _tabs[pg]
 		var cur := pg == page
-		b.theme_type_variation = &"RtsRowPicked" if cur else (&"RtsCellLocked" if pg == "orders" and ov.sel_squads.is_empty() else &"RtsCell")
-		b.tooltip_text = "Orders: select squadrons first." if pg == "orders" and ov.sel_squads.is_empty() else "%s page" % CardPages.LABELS[pg]
+		b.theme_type_variation = &"RtsRowPicked" if cur else (&"RtsCellLocked" if pg == "orders" and ov.sel_squads.is_empty() and ov.build_pick == "" else &"RtsCell")
+		b.tooltip_text = "Orders: select squadrons first." if pg == "orders" and ov.sel_squads.is_empty() and ov.build_pick == "" else "%s page" % CardPages.LABELS[pg]
 	for i in GRID_CELLS:
 		if _grid_ids[i] != "":
 			_grid[i].show_data(CardState.snapshot(self, page, _grid_ids[i]))
@@ -331,6 +376,7 @@ func refresh() -> void:
 	_more.visible = not _more_ids().is_empty()
 	_more.theme_type_variation = &"RtsRowPicked" if _open == "more" else &"RtsCell"
 	var ids := _list_ids()
+	_place_list(ids.size())
 	for i in LIST_ENTRIES:
 		var shown := i < ids.size()
 		_entries[i].visible = shown

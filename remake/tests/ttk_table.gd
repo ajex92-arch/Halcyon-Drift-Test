@@ -64,6 +64,10 @@ extends Node
 ##   ROLE 5:  report only, never a verdict: the seconds one Fighter cannon needs to take the first
 ##            exposed light part of a hull offline, shot from the side that part sits on (a shot at
 ##            the front middle never reaches a part on the flank).
+##   ROLE 6:  report only: the two bombers built ahead of their sale (the Lancet of the Light Bomber and the Heavy
+##            salvo of the Heavy Bomber) against the Destroyer and the Battlecruiser, beside the Medium Bomber's torpedo.
+##   ROLE 7:  report only: the Heavy Bomber kills a capital no faster than two Medium Bombers (a Medium Bomber's
+##            torpedo time halved), HOLDS or BREAKS. ROLE 1 stays the line for "fighters do not kill capitals alone".
 ## ROLE 1's torpedo limit grows with the hull research (40 s, 52 s with --research=on), and
 ## ROLE 4's Lance may tie the Fighter cannon within 5% on the small hulls.
 ## The thresholds the verdicts use are the constants ROLE_* below.
@@ -809,6 +813,7 @@ func _roles() -> Dictionary:
 	if not parts.is_empty():
 		print("ROLE 3 (strike craft against the Battlecruiser, armour all %s): %s" % [armour_mode, ", ".join(parts)])
 	out["role3"] = r3
+	_role_bombers(out)
 	# ROLE 4: the Lance is worse than the torpedo against the big hulls and worse than the Fighter's cannon against the small ones.
 	var r4 := {}
 	var have4 := true
@@ -841,6 +846,45 @@ func _roles() -> Dictionary:
 	print("ROLE 4 (the Lance is worse than the Bomber against big targets and not better than the Fighter by more than 5%% against small ones; reliability is not read here): %s; %s -> %s" % ["; ".join(big_parts), "; ".join(small_parts), role4])
 	out["role4"] = r4
 	return out
+
+
+## ROLE 6 and ROLE 7 (report only, nothing here fails): the Lancet and the Heavy salvo, the guns of the two bombers
+## built ahead of their sale (weapons.gd), against the Destroyer and the Battlecruiser beside the Medium Bomber's
+## torpedo (ROLE 6), and whether the Heavy Bomber kills a capital no faster than two Medium Bombers (ROLE 7). A
+## table cell is one gun's time, so two Medium Bombers are taken as one torpedo's time halved (a stand-in: no
+## two-ship run is made); the hulls' tail guns are not counted. Nothing is printed when a cell is missing.
+func _role_bombers(out: Dictionary) -> void:
+	var guns := ["torpedo", "lancet", "heavy_salvo"]
+	var caps := ["destroyer", "battlecruiser"]
+	for wid: String in guns:
+		for tid: String in caps:
+			if not _rest.has(wid) or not (_rest[wid] as Dictionary).has(tid):
+				return
+	var r6 := {}
+	var parts: Array = []
+	for wid: String in guns:
+		var seen: Array = []
+		for tid: String in caps:
+			var x := _ttk(wid, tid)
+			r6["%s_%s" % [wid, tid]] = _json_secs(x)
+			seen.append("%s %s" % [TITLES[tid], _secs_text(x)])
+		parts.append("%s: %s" % [wid, ", ".join(seen)])
+	print("ROLE 6 (report only: the two bombers built ahead of their sale against the capitals, armour all %s): %s" % [armour_mode, "; ".join(parts)])
+	out["role6"] = r6
+	var r7 := {}
+	var holds := true
+	var seen7: Array = []
+	for tid: String in caps:
+		var heavy := _ttk("heavy_salvo", tid)
+		var two := _ttk("torpedo", tid) / 2.0
+		r7["heavy_%s" % tid] = _json_secs(heavy)
+		r7["two_mediums_%s" % tid] = _json_secs(two)
+		holds = holds and heavy >= two
+		seen7.append("%s: Heavy %s, two Mediums about %s" % [TITLES[tid], _secs_text(heavy), _secs_text(two)])
+	var role7 := "HOLDS" if holds else "BREAKS"
+	r7["verdict"] = role7
+	print("ROLE 7 (report only: the Heavy Bomber kills a capital no faster than two Medium Bombers, a Medium Bomber's torpedo time halved; tail guns not counted): %s -> %s" % ["; ".join(seen7), role7])
+	out["role7"] = r7
 
 
 ## A time for the JSON line: seconds, or -1 for "never".

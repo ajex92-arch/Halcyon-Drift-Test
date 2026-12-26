@@ -34,6 +34,7 @@ extends Node
 ## WHO USES IT: main.gd loads it for --test=capsule_check (for --test=<name> it
 ## loads tests/<name>.gd, adds it after the World and calls setup()); run_checks
 ## runs it. It only reads the game: the match stands still.
+## A last group (_check_fan_sight) makes two enemy minions, frees one by hand while it stands in the spatial hash and checks that the Bomber's fan sight (FanPaint.enemy_in_fan) skips it and still sees the live one.
 
 ## The hulls hit as a capsule.
 const CAPSULES := ["flak", "ion", "destroyer", "battlecruiser"]
@@ -56,6 +57,8 @@ var failures := 0
 var rng := RandomNumberGenerator.new()
 ## The note of the last hit that was applied (Events.damage_applied), or null.
 var last_note: DamageInfo = null
+## How many of the one fan-sight scene reached its point (printed by that group).
+var _fan_reached := 0
 
 
 ## main.gd calls this once, right after the World is built. Freeze the match and
@@ -87,6 +90,7 @@ func _run() -> void:
 		ship.alive = false
 	_check_mothership()
 	_check_impact(home)
+	_check_fan_sight()
 	print("capsule_check: %d failures" % failures)
 	get_tree().quit()
 
@@ -236,6 +240,75 @@ func _check_mothership() -> void:
 	_expect(ms.hit_reach() == ms.hit_radius(), "the mothership reach is not its hit radius")
 	failures += bad
 	print("capsule_check: mothership, %d segments, %d wrong" % [SEGMENTS, bad])
+
+
+## The Bomber's fan sight (FanPaint.enemy_in_fan) reads the spatial hash every time the ship is drawn, also on a paused frame, when no tick rebuilds the hash. A minion freed after the hash was filled stays in it until the next rebuild: the sight must skip it, raise no error and still see the live enemy minion filed after it, and see none once only dead and freed minions are left. No tick runs: the hash is filled and the first minion freed by hand (Node.free). Fog is set off around the calls, because no cell of the frozen match is lit near the spot.
+func _check_fan_sight() -> void:
+	var f0: int = failures
+	var n: int = 0
+	var old_fog: bool = Game.fog_off
+	Game.fog_off = true
+	var bomber: Ship = _launch("bomber", 0)
+	bomber.rotation = 0.0
+	bomber.velocity = Vector2.ZERO
+	var has_mount: bool = bomber.run_mount != null
+	_expect(has_mount, "fan sight: the bomber has no run mount")
+	n += 1
+	var found_spot: bool = false
+	if has_mount:
+		bomber.fan_points = int(bomber.run_mount.def.get("fan_points", 360))
+		var cands: Array[Vector2] = [Vector2(MapLayout.CX, MapLayout.CY - 1400.0), Vector2(MapLayout.CX, MapLayout.CY)]
+		for cand: Vector2 in cands:
+			if found_spot:
+				break
+			bomber.global_position = cand
+			world.registry.rebuild_hashes()
+			var q: Variant = FanPaint.enemy_in_fan(bomber)
+			if q == false:
+				found_spot = true
+		_expect(found_spot, "fan sight: no quiet spot: the fan saw an enemy at both candidates")
+		n += 1
+	if found_spot:
+		var fan_lanes: Array = RunFan.lanes(bomber.run_mount, bomber.fan_points)
+		var mid: Array = fan_lanes[fan_lanes.size() / 2]
+		var m0: Vector2 = mid[0]
+		var at: Vector2 = m0 + Vector2(300.0, 0.0)
+		# Two enemy minions at one point ahead on the fan's axis: the first one made is filed first in its cell and is the one that is freed.
+		var gone: Minion = world.spawn_minion(1, "fighter", "mid", at)
+		var live: Minion = world.spawn_minion(1, "fighter", "mid", at)
+		gone.global_position = at
+		live.global_position = at
+		world.registry.rebuild_hashes()
+		var r0: Variant = FanPaint.enemy_in_fan(bomber)
+		var before: bool = r0 == true
+		_expect(before, "fan sight: before, the fan does not see a minion at %s: %s" % [str(at), str(r0)])
+		n += 1
+		world.combat.kill_silently(gone)
+		gone.free()
+		var found: Array = []
+		world.unit_hash.query(at, 100.0, found)
+		var stale: int = 0
+		for v: Variant in found:
+			if not is_instance_valid(v):
+				stale += 1
+		var gone_freed: bool = not is_instance_valid(gone)
+		_expect(gone_freed and stale >= 1, "fan sight: the freed minion is not in the hash: %d stale" % stale)
+		n += 1
+		var r1: Variant = FanPaint.enemy_in_fan(bomber)
+		_expect(r1 == true, "fan sight: the fan does not see the live minion filed after a freed one: %s" % str(r1))
+		n += 1
+		world.combat.kill_silently(live)
+		var r2: Variant = FanPaint.enemy_in_fan(bomber)
+		_expect(r2 == false, "fan sight: with only dead and freed minions left the fan still sees one: %s" % str(r2))
+		n += 1
+		if before and gone_freed and stale >= 1:
+			_fan_reached += 1
+	bomber.global_position = Vector2(-5000.0, -5000.0)
+	bomber.alive = false
+	world.registry.rebuild_hashes()
+	Game.fog_off = old_fog
+	print("capsule_check: fan sight, %d checks, %d wrong" % [n, failures - f0])
+	print("capsule_check REACHED fan_freed: %d of 1" % _fan_reached)
 
 
 ## Remember the note of every hit that is applied.

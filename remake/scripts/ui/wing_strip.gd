@@ -5,7 +5,8 @@ extends Control
 ## that opens the order wheel for a player who has no order key to hold. A chip says how the wingman is doing:
 ## its name is bright while it is in its place and grey while it is catching up, regrouping or going home; its
 ## border takes the interface colour while an attack, a guard or a hold stands; the bar goes to the danger
-## colour with the danger triangle below 35 percent hull; a place with no wingman is a hollow chip with a dash.
+## colour with the danger triangle below 35 percent hull; the triangle also marks a wingman with an open breach (the damage
+## model on); a place with no wingman is a hollow chip with a dash.
 ##
 ## HOW IT WORKS: it is a child of the ship readout (ShipStatus), so it sits over it, moves with it when the
 ## layout shifts it sideways, and is hidden with it. Hud._refresh() calls refresh() ten times a second: it
@@ -44,7 +45,7 @@ var hud: Hud
 var button: Button
 ## When the confirm pulse began (Time.get_ticks_msec()), or -10000.
 var _pulse_at := -10000
-## What each chip shows, refreshed every tenth of a second: for slot 0 to 2 a Dictionary {state, name, hull, in_slot}.
+## What each chip shows, refreshed every tenth of a second: for slot 0 to 2 a Dictionary {state, name, hull, in_slot, leak}.
 var chips: Array = [{}, {}, {}]
 ## True when the standing order is an attack, a guard or a hold (the borders take the interface colour).
 var marked := false
@@ -105,24 +106,26 @@ func refresh() -> void:
 	queue_redraw()
 
 
-## What chip shows for record `rec`: {} for a wingman that is gone, else its state, name, hull fraction and
-## whether it is in its place.
+## What chip shows for record `rec`: {} for a wingman that is gone, else its state, name, hull fraction,
+## whether it is in its place and whether it has an open breach.
 func _chip_of(w: World, rec: Squad) -> Dictionary:
 	var crew := Squads.crew_of(w, rec)
 	if crew == null:
 		return {}
 	var hull := 0.0
 	var flying := false
+	var leak := false
 	var s: Variant = crew.ship
 	if s != null and is_instance_valid(s) and (s as Ship).alive:
 		hull = (s as Ship).hull_frac()
 		flying = true
+		leak = (s as Ship).air_crew != null and not (s as Ship).air_crew.open.is_empty()
 	var state := "flying"
 	if not flying:
 		state = "docked"
 	elif rec.state == Squads.STATE_HOME:
 		state = "home"
-	return {"state": state, "name": Formations.short_hull(rec.hull_id), "hull": hull,
+	return {"state": state, "name": Formations.short_hull(rec.hull_id), "hull": hull, "leak": leak,
 		"in_slot": bool(rec.engine.get("in_slot", false)) and not bool(rec.engine.get("catching", false))}
 
 
@@ -163,12 +166,13 @@ func _draw() -> void:
 		var col := Palette.ICE if bright else Palette.MIST
 		var hull := float(chip["hull"])
 		var low := str(chip["state"]) != "docked" and hull < LOW_HULL
-		var text_x := 10.0 if low else 0.0
+		var marked_chip := low or bool(chip.get("leak", false))
+		var text_x := 10.0 if marked_chip else 0.0
 		draw_string(font, r.position + Vector2(text_x, 16.0), str(chip["name"]), HORIZONTAL_ALIGNMENT_CENTER, CHIP_W - text_x, TEXT_SIZE, col)
 		var bar_w := (CHIP_W - 6.0) * clampf(hull if str(chip["state"]) != "docked" else 1.0, 0.0, 1.0)
 		var bar_col := Palette.DANGER if low else Palette.REPAIR
 		if str(chip["state"]) == "docked":
 			bar_col = Palette.LINE
 		draw_rect(Rect2(r.position + Vector2(3.0, CHIP_H - 4.0), Vector2(bar_w, BAR_H)), bar_col)
-		if low:
+		if marked_chip:
 			Glyphs.danger(self, r.position + Vector2(9.0, 11.0), 10.0)

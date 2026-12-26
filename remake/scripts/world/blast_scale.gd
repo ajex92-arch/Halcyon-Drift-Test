@@ -13,6 +13,7 @@ extends RefCounted
 ## moving right now). The share of the hit it takes, in whole percent, is:
 ##   size_pct  = S * 100 / E, at most 100 (how much of the blast size the target fills)
 ##   speed_pct = Ve * 100 / Vt, at most 100 (100 when the target is no faster than the blast)
+##               (Vt is only the speed across the blast or away from it: dodge_speed())
 ##   x         = size_pct * speed_pct / 100
 ##   share     = the smaller of size_pct and the table's answer for x
 ## The table is a list of 21 whole numbers: its answer for x = 0, 5, 10 ... 100
@@ -71,5 +72,28 @@ static func percent(curve: int, blast_size: int, blast_speed: int, target_radius
 static func apply(info: DamageInfo, target: Unit) -> void:
 	if info.blast_size <= 0:
 		return
-	var share := percent(info.blast_curve, info.blast_size, info.blast_speed, target.hit_radius(), target.velocity.length())
+	apply_at(info, target, info.from_pos)
+
+
+## The same for a blast whose point is `blast_at`. A torpedo's blast is at the point where the round
+## touched the target (ProjectilesImpact.hit() passes it); an area blast is at its centre, which
+## apply() takes from the note's from_pos.
+static func apply_at(info: DamageInfo, target: Unit, blast_at: Vector2) -> void:
+	if info.blast_size <= 0:
+		return
+	var share := percent(info.blast_curve, info.blast_size, info.blast_speed, target.hit_radius(), dodge_speed(blast_at, target.global_position, target.velocity))
 	info.amount = info.amount * float(share) / 100.0
+
+
+## The part of a target's `velocity` that lowers blast damage: its speed across the line from the
+## blast (`blast_at`) to the target (`target_at`), together with any speed away from the blast.
+## Speed toward the blast counts for nothing. A target exactly at the blast's point keeps its
+## whole speed.
+static func dodge_speed(blast_at: Vector2, target_at: Vector2, velocity: Vector2) -> float:
+	var out := target_at - blast_at
+	if out.length_squared() < 0.0001:
+		return velocity.length()
+	var dir := out.normalized()
+	var away := maxf(0.0, velocity.dot(dir))
+	var across := velocity.cross(dir)
+	return sqrt(away * away + across * across)

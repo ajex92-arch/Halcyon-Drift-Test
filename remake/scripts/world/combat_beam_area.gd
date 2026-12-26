@@ -48,6 +48,7 @@ func _init(owner: Combat) -> void:
 ## asteroid comes first and `cuts` is true, it chips the asteroid instead.
 ## Returns the point where the beam stops. `strength` is the beam's strength against
 ## armour (half its damage per second); 0 = not set, and the tick's damage counts.
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 func beam(src: Unit, from: Vector2, dir: Vector2, length: float, dmg: float, kind: int, cuts: bool, strength: float = 0.0) -> Vector2:
 	# Step 1: the beam's line, and the first asteroid on it. best_t says
 	# where along the line the first hit is (0 = start, 1 = full length).
@@ -60,7 +61,10 @@ func beam(src: Unit, from: Vector2, dir: Vector2, length: float, dmg: float, kin
 	# Step 2: the first enemy unit before that, searching the spatial hash
 	# around the middle of the line.
 	var mid := (from + to) * 0.5
-	for u: Unit in world.unit_hash.query(mid, length * 0.5 + Projectiles.MAX_UNIT_RADIUS, _scratch):
+	for beam_v: Variant in world.unit_hash.query(mid, length * 0.5 + Projectiles.MAX_UNIT_RADIUS, _scratch):
+		if beam_v == null or not is_instance_valid(beam_v):
+			continue
+		var u := beam_v as Unit
 		if not u.alive or u.team == src.team:
 			continue
 		if src.team == Rules.NEUTRAL and u.team == Rules.NEUTRAL:
@@ -101,10 +105,14 @@ func beam(src: Unit, from: Vector2, dir: Vector2, length: float, dmg: float, kin
 ## damage, weapon kind, who fired). Each victim gets its own copy of the
 ## note with the amount scaled by distance, coming from `pos` (so the
 ## shield zone facing the blast takes it).
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 func area(src_info: DamageInfo, pos: Vector2, r: float, exclude_team: int) -> void:
 	# The search adds the biggest unit radius: the edge of a big hull can be inside
 	# the blast while its centre is not.
-	for u: Unit in world.unit_hash.query(pos, r + Projectiles.MAX_UNIT_RADIUS, _scratch):
+	for area_v: Variant in world.unit_hash.query(pos, r + Projectiles.MAX_UNIT_RADIUS, _scratch):
+		if area_v == null or not is_instance_valid(area_v):
+			continue
+		var u := area_v as Unit
 		if not u.alive or u.team == exclude_team:
 			continue
 		if exclude_team == Rules.NEUTRAL and u.team == Rules.NEUTRAL:

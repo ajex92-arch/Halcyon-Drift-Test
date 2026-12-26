@@ -15,6 +15,8 @@ extends RefCounted
 ## of its own, and the ship holds the state (the engine angle `swivel`, the
 ## spin `ang_vel`). The pilot, human or computer, still asks the same things
 ## through ShipControls: thrust forward or back, strafe, and a point to face.
+## One difference: a computer's ship of the line that is not braking has no
+## sideways push (its asked strafe counts as 0, see fly()).
 ## Flight assist (this file) works out the parts from those:
 ##   1. The nose. The point to face gives a wanted spin: as fast as the hull
 ##      may turn (Ship.f_turn, less at speed), but slowing early enough to stop
@@ -143,13 +145,21 @@ const KICK_KEY_MIN := 0.12
 ## thrust_* values ShipVisual draws.
 static func fly(ship: Ship, dt: float) -> void:
 	var c := ship.controls
-	# Step 1: boost, as in ShipFlight: it needs the button, the ability,
-	# mostly-forward thrust and more than 2 energy, and it is paid every tick.
+	# The strafe this tick flies by. A computer's ship that is not braking asks no sideways push: the side thrusters sit at the
+	# stern, so the push turned the nose more than it moved the ship, and while it was asked the grip was off (DESIGN.md A5).
+	# With S held the strafe stays, as for a human's ship. The controls themselves are not written (a boost reads them).
+	var strafe := 0.0 if ship.flown_by_computer and c.forward >= 0.0 else c.strafe
+	# Step 1: boost, as in ShipFlight: it needs the button or a straight run, the
+	# ability, mostly-forward thrust and more than 2 energy, and it is paid every tick.
 	var sp0 := ship.velocity.length()
 	var speed_frac := minf(1.0, sp0 / ship.f_max) if ship.f_max > 0.0 else 0.0
-	ship.boosting = c.boost and ship.can_boost and c.forward > 0.2 and ship.energy.value > 2.0 and not ship.systems_off()
+	var asked := ShipFlight.boost_asked(ship, c, dt)
+	ship.boosting = asked and ship.drift_wait_t <= 0.0005 and ship.can_boost and c.forward > 0.2 and ship.energy.value > 2.0 and not ship.systems_off()
 	if ship.boosting and not ship.energy.spend(ship.f_boost_drain * dt):
 		ship.boosting = false
+	# As in ShipFlight: a boost that could not be paid starts the straight run again.
+	if asked and not ship.boosting:
+		ship.straight_t = 0.0
 	var main := ship.f_accel * (ship.f_boost_mul if ship.boosting else 1.0)
 	var cap := ship.f_max * (ship.f_boost_cap if ship.boosting else 1.0)
 	var arm_e := ship.f_eng_arm
@@ -173,7 +183,7 @@ static func fly(ship: Ship, dt: float) -> void:
 	# the side thrusters alone, instead of a sideways push. The mouse's point does
 	# not count while the key is held. A brake (S) comes first: while S is held the
 	# key is a strafe as before and the engines toe out for the brake.
-	var kick := ship.kick_keys and absf(c.strafe) >= KICK_KEY_MIN and c.forward >= 0.0
+	var kick := ship.kick_keys and absf(strafe) >= KICK_KEY_MIN and c.forward >= 0.0
 	var help := ship.engine_help
 	if absf(err) > ENGINE_HELP_ERR or absf(ship.ang_vel) > ENGINE_HELP_SPIN * wcap:
 		help = true
@@ -187,7 +197,7 @@ static func fly(ship: Ship, dt: float) -> void:
 	var w_des := 0.0
 	if kick:
 		# A (strafe +1) spins the nose to port, which lowers the rotation.
-		w_des = -c.strafe * ship.f_kick_cap
+		w_des = -strafe * ship.f_kick_cap
 	elif to_face.length_squared() > 4.0:
 		var plan := (a_side + PLAN_ENGINE * a_eng) * PLAN_MARGIN
 		w_des = signf(err) * minf(wcap, minf(sqrt(2.0 * plan * absf(err)), absf(err) / SETTLE_TIME))
@@ -304,7 +314,7 @@ static func fly(ship: Ship, dt: float) -> void:
 	var s_need := (f_yaw - f_eng_y) * arm_e / arm_s
 	# While kicking the key is not a sideways push: its spin is already asked
 	# through f_yaw (adding both would turn the nose the other way).
-	var key_push := 0.0 if kick else c.strafe * ship.f_strafe
+	var key_push := 0.0 if kick else strafe * ship.f_strafe
 	var f_side := clampf(s_need - key_push, -ship.f_strafe, ship.f_strafe)
 	var r := ship.f_reverse * maxf(-push, 0.0)
 
@@ -342,7 +352,7 @@ static func fly(ship: Ship, dt: float) -> void:
 	# Flight assist also trims sideways drift (not while strafing or
 	# boosting), at a small share of the grip other hulls get: the ship keeps
 	# most of its drift until the engines' tilt against it has done its work.
-	if c.assist and absf(c.strafe) < KICK_KEY_MIN and not ship.boosting:
+	if c.assist and absf(strafe) < KICK_KEY_MIN and not ship.boosting:
 		var fspd := ship.velocity.dot(f)
 		var lat := ship.velocity - f * fspd
 		ship.velocity = f * fspd + lat * exp(-ship.f_assist * ship.f_trim * dt)
@@ -353,6 +363,37 @@ static func fly(ship: Ship, dt: float) -> void:
 	var sn := f_side / ship.f_strafe if ship.f_strafe > 0.0 else 0.0
 	ship.thrust_port = -sn if sn < -0.05 else 0.0
 	ship.thrust_star = sn if sn > 0.05 else 0.0
+
+
+## The braking the main engines add `t` seconds after S goes down on a ship of the line moving ahead at `v_fwd` along its nose
+## (world units per second, per second): the split brake of fly() as the engines toe out from the angles they have now. A hull with no
+## split brake swings round first and then brakes at its full strength. TurnCues.key_stop() asks.
+static func brake_push(ship: Ship, t: float, v_fwd: float) -> float:
+	if v_fwd <= BRAKE_MIN_SPEED:
+		return 0.0
+	if ship.f_brake_split <= 0.0:
+		return ship.f_brake - ship.f_reverse if t >= ship.f_brake_lag else 0.0
+	var target := toe_target(ship)
+	var swing := ship.f_swivel_rate * t
+	var sum := 0.0
+	for side: float in [1.0, -1.0]:
+		var from := ship.swivel + side * ship.toe
+		var c := cos(from + clampf(side * target - from, -swing, swing))
+		sum += clampf((-c - BRAKE_BURN_START) / (BRAKE_BURN_FULL - BRAKE_BURN_START), 0.0, 1.0) * -c
+	return ship.f_accel * 0.5 * sum * clampf(v_fwd / (0.15 * ship.f_max), 0.0, 1.0)
+
+
+## The forward push the main engines give `t` seconds after W goes down on a ship of the line: toed-out engines close first, then the
+## pair swings ahead from its present angle, and each pushes only while it points ahead-ish (as in fly()).
+static func ahead_push(ship: Ship, t: float) -> float:
+	var swing := ship.f_swivel_rate * t
+	var toe := maxf(0.0, ship.toe - swing)
+	var mid := move_toward(ship.swivel, 0.0, maxf(0.0, swing - ship.toe))
+	var sum := 0.0
+	for side: float in [1.0, -1.0]:
+		var c := cos(mid + side * toe)
+		sum += clampf((c - 0.2) / 0.6, 0.0, 1.0) * c
+	return ship.f_accel * 0.5 * sum
 
 
 ## The strongest braking against forward motion, in world units per second,

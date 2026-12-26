@@ -35,6 +35,8 @@ signal toast(text: String)
 ## (who hit it, from which team, with what). Sent by combat.gd; the HUD
 ## (kill lines), Sfx (the ping for a unit your own shot killed) and several tests listen.
 signal unit_killed(unit: Node, info: RefCounted)
+## A captain has left their ship (`ship`, now a wreck: ShipWreck.abandon()); the HUD and the death card's log listen.
+signal ship_abandoned(ship: Node)
 ## A turret (a Turret) was destroyed. `by_team` is the other team, which
 ## gets the reward. Sent by economy.gd; the HUD and tests/match_probe.gd
 ## listen.
@@ -79,7 +81,8 @@ signal minion_launched(m: Node, wave_id: float)
 ## about one pixel at normal zoom). Vector2.ZERO means an interface sound
 ## that is always heard. The names sent today: "fire", "pd", "flak",
 ## "shell" and "torp" (weapon shots, by weapon kind), "hit", "shield_hit",
-## "boom", "bump", "launch", "ui", "buy", "warn", "special" and "repair".
+## "boom", "bump", "launch", "ui", "buy", "warn", "special" and "repair", and the Lance's
+## "lance_ready" (your own bolt has recharged; an interface sound) and "lance_fire" (a Lance's bolt leaves).
 ## Sent by weapons, combat, effects, ships, the mothership and the hangar;
 ## only Sfx listens and plays them.
 signal cue(name: String, pos: Vector2)

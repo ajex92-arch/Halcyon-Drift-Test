@@ -7,6 +7,7 @@ extends Node
 ## and none of it touches a ship with the parts switch off. It prints one line per case ("PASS name"
 ## or "FAIL name: what") and then "part_states_check: N checks, K failures" (and, only when K is 0,
 ## "part_states_check: 0 failures").
+## A last case (_case_freed_w3) frees units by hand while they stand in the spatial hashes and checks the beam, the blast and the minions' separation.
 ##
 ## HOW IT WORKS: it builds the normal match, freezes it and launches real Battlecruisers (the worked
 ## example of the design is on one) with empty shields, so every hit reaches the parts and the armour.
@@ -34,6 +35,8 @@ var checks := 0
 var failures := 0
 ## A scout of team 0 that fires the beam.
 var _shooter: Ship = null
+## How many of the two freed-unit scenes reached their point (printed by that case).
+var _w3_reached := 0
 
 
 ## main.gd calls this once, right after the World is built. Freeze the match and start the run
@@ -77,6 +80,7 @@ func _run() -> void:
 		_case_beam_and_flak()
 		_case_determinism()
 		_case_switch_off()
+		_case_freed_w3()
 	print("part_states_check: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("part_states_check: 0 failures")
@@ -183,6 +187,14 @@ func _knock_out(s: Ship, i: int) -> void:
 		_hit(s, 50.0, 50.0, row["off"], Rules.W_SHELL)
 
 
+## The hull of `s` is as `want` says. A ship that dies by function has no hull points of its own: its hull is the
+## picture of what works (a part's wear moves it), so it is held against its meter instead.
+func _hull_as(s: Ship, want: float) -> bool:
+	if s.get("by_function") == true:
+		return is_equal_approx(s.hull, s.hull_max * float(ShipMeter.read(s).get("function", -1.0)))
+	return s.hull == want
+
+
 ## Copy of ship `s`'s section armour, hull and part health, to compare two ships.
 func _state(s: Ship) -> Array:
 	var p = s.get("parts")
@@ -225,16 +237,22 @@ func _case_worked_example() -> void:
 	for _k in 49:
 		_hit(s, 5.5, 5.5, row["off"])
 	var rest := hp_max - 50 * 319
-	_expect(int(p.hp[e]) == rest and s.hull == hull0 and Array(s.armour.a_hp) == sec0, "50 bolts leave 178 units and a whole hull", "hp %d wanted %d" % [int(p.hp[e]), rest])
+	_expect(int(p.hp[e]) == rest and _hull_as(s, hull0) and Array(s.armour.a_hp) == sec0, "50 bolts leave 178 units and a whole hull", "hp %d wanted %d" % [int(p.hp[e]), rest])
 	var t_before := int(p.tick_n)
-	_hit(s, 5.5, 5.5, row["off"])
+	var over := _hit(s, 5.5, 5.5, row["off"])
 	_expect(int(p.hp[e]) == 0 and int(p.offline[e]) == 1 and int(p.since[e]) == t_before, "the 51st bolt takes the part to 0 and offline", "hp %d offline %d" % [int(p.hp[e]), int(p.offline[e])])
 	# The overflow: ru x (loss - held) / loss units go on, converted back to points once, and glance on the section.
 	var over_ru := 1408 * (319 - rest) / 319
 	var floor_u := over_ru * 15 / 100
-	var lost := (hull0 - s.hull) * 256.0
-	_expect(absf(lost - float(floor_u)) < 0.01 and Array(s.armour.a_hp) == sec0, "the overflow went on as a normal hit (a glance: %d units to the hull)" % floor_u, "hull lost %f units, wanted %d" % [lost, floor_u])
-	_expect(int(s.armour.a_hp[host]) == int(s.armour.a_max[host]), "the host section is unworn", "worn")
+	# (A ship that dies by function: its hull is a picture, so the hit's own answer says what went on.)
+	var lost := (over if s.get("by_function") == true else hull0 - s.hull) * 256.0
+	# With damage_model off the host section stays whole; with it on a glancing hit wears it a little (10 units here:
+	# 25 percent of the 41 the curve lets through).
+	var wear := 10 if Game.variant_for(s.team, "damage_model") == "on" else 0
+	var want_sec := sec0.duplicate()
+	want_sec[host] = int(want_sec[host]) - wear
+	_expect(absf(lost - float(floor_u)) < 0.01 and Array(s.armour.a_hp) == want_sec, "the overflow went on as a normal hit (a glance: %d units to the hull)" % floor_u, "hull lost %f units, wanted %d" % [lost, floor_u])
+	_expect(int(s.armour.a_hp[host]) == int(s.armour.a_max[host]) - wear, "the host section lost what a glance wears", "section %d of %d" % [int(s.armour.a_hp[host]), int(s.armour.a_max[host])])
 	_retire(s)
 
 
@@ -282,7 +300,7 @@ func _case_breach() -> void:
 	var arm0: Array = Array(s.armour.a_hp)
 	var took := _hit(s, 5.5, 5.5, row["off"])
 	_expect(hp0 - int(p.hp[c]) == 319, "once its section is black the part takes the hit through its plate (319 units)", "lost %d" % (hp0 - int(p.hp[c])))
-	_expect(took == 0.0 and s.hull == hull0 and Array(s.armour.a_hp) == arm0 and int(p.last_hit) == c, "the section and the hull take nothing from a hit the part held", "hull or section moved")
+	_expect(took == 0.0 and _hull_as(s, hull0) and Array(s.armour.a_hp) == arm0 and int(p.last_hit) == c, "the section and the hull take nothing from a hit the part held", "hull or section moved")
 	# Mended: back on the share.
 	s.armour.repair_armour(host, 1000.0)
 	_expect(not s.armour.is_black(host), "the mended section is not black", "still black")
@@ -402,7 +420,7 @@ func _case_offline_ignores() -> void:
 	var d1 := _hit(s, 5.5, 5.5, row["off"])
 	var d2 := _hit(t, 5.5, 5.5, row["off"])
 	_expect(int(p.hp[e]) == 0 and int(p.since[e]) == since and int(p.offline[e]) == 1, "a further hit changes nothing on an offline part", "hp %d since %d" % [int(p.hp[e]), int(p.since[e])])
-	_expect(d1 == d2 and s.hull == t.hull and Array(s.armour.a_hp) == Array(t.armour.a_hp), "the hit goes on as a normal hit: the section and hull equal a switch-off twin", "hull %f vs %f" % [s.hull, t.hull])
+	_expect(d1 == d2 and _hull_as(s, t.hull) and Array(s.armour.a_hp) == Array(t.armour.a_hp), "the hit goes on as a normal hit: the section and hull equal a switch-off twin", "hull %f vs %f" % [s.hull, t.hull])
 	# A heavy part that is offline takes nothing from a share either.
 	var g := _first_class(p, 1)
 	_knock_out(s, g)
@@ -490,7 +508,7 @@ func _case_gun_only() -> void:
 	var d1 := _hit(s, 50.0, 50.0, at, Rules.W_SHELL)
 	var d2 := _hit(t, 50.0, 50.0, at, Rules.W_SHELL)
 	_expect(int(p.offline[g]) == 1, "the shell took the main gun offline", "not offline")
-	_expect(d1 == d2 and s.hull == t.hull and Array(s.armour.a_hp) == Array(t.armour.a_hp) and Array(s.armour.wound) == Array(t.armour.wound), "knocking a main gun out gives the section and hull exactly what the same hit does with the switch off", "hull %f vs %f" % [s.hull, t.hull])
+	_expect(d1 == d2 and _hull_as(s, t.hull) and Array(s.armour.a_hp) == Array(t.armour.a_hp) and Array(s.armour.wound) == Array(t.armour.wound),"knocking a main gun out gives the section and hull exactly what the same hit does with the switch off", "hull %f vs %f" % [s.hull, t.hull])
 	_retire(s)
 	_retire(t)
 
@@ -544,6 +562,102 @@ func _case_determinism() -> void:
 	_expect(_state(a) == _state(b), "two ships with the same hits have the same part state", "they differ")
 	_retire(a)
 	_retire(b)
+
+
+## How many entries of spatial hash `h` within `rad` of `p` are freed instances.
+func _w3_stale_in(h: SpatialHash, p: Vector2, rad: float) -> int:
+	var found: Array = []
+	h.query(p, rad, found)
+	var n: int = 0
+	for v: Variant in found:
+		if not is_instance_valid(v):
+			n += 1
+	return n
+
+
+## The beam, the blast (area) and the minions' separation read the spatial hash too. A unit freed after the hash was filled stays in it until the next rebuild: each must skip it, raise no error and still act on the live unit filed after it. The world is frozen; the hash is filled and the first unit of each scene freed by hand (Node.free). Every unit of a scene stands in one hash cell, so the freed one is read first.
+func _case_freed_w3() -> void:
+	var cs: float = SpatialHash.CELL
+	var spot: Vector2 = Vector2.ZERO
+	var found_spot: bool = false
+	for k in 9:
+		if found_spot:
+			break
+		var raw: Vector2 = _home + Vector2(-2000.0 + 500.0 * float(k), 2400.0)
+		var cand: Vector2 = Vector2(floorf(raw.x / cs) * cs + cs * 0.5, floorf(raw.y / cs) * cs + cs * 0.5)
+		var quiet: bool = true
+		for uv: Variant in world.units:
+			if uv == null or not is_instance_valid(uv):
+				continue
+			var u: Unit = uv as Unit
+			if u.alive and u.global_position.distance_to(cand) < 1000.0:
+				quiet = false
+		for ms: Mothership in world.motherships:
+			if ms != null and ms.alive and ms.team != _shooter.team and ms.global_position.distance_to(cand) < 400.0:
+				quiet = false
+		if quiet and not world.asteroids.segment_hit(cand + Vector2(-300.0, 0.0), cand + Vector2(300.0, 0.0), 0.0).is_empty():
+			quiet = false
+		if quiet:
+			spot = cand
+			found_spot = true
+	_expect(found_spot, "freed w3: a spot with no live unit within 1000", "none of nine spots was free")
+	if not found_spot:
+		return
+	# Scene one, the beam and the blast: two team-1 minions at the spot; the first one made is filed first and is freed.
+	var gone: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	var live: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	gone.global_position = spot
+	live.global_position = spot
+	world.registry.rebuild_hashes()
+	var from: Vector2 = spot + Vector2(-300.0, 0.0)
+	var e0: Variant = world.combat.beam(_shooter, from, Vector2.RIGHT, 600.0, 1.0, Rules.W_LANCE, false, 20.0)
+	var hit0: bool = e0 is Vector2 and (e0 as Vector2).distance_to(spot) < 60.0
+	_expect(hit0, "freed w3: before, the beam stops at a minion at the spot", str(e0))
+	world.combat.kill_silently(gone)
+	gone.free()
+	var stale: int = _w3_stale_in(world.unit_hash, spot, 100.0)
+	var gone_freed: bool = not is_instance_valid(gone)
+	_expect(gone_freed and stale >= 1, "freed w3: the freed minion is still in the hash", "%d stale" % stale)
+	var e1: Variant = world.combat.beam(_shooter, from, Vector2.RIGHT, 600.0, 1.0, Rules.W_LANCE, false, 20.0)
+	_expect(e1 is Vector2 and (e1 as Vector2).distance_to(spot) < 60.0, "freed w3: the beam stops at the live minion filed after a freed one", str(e1))
+	var h0: float = live.hull
+	var info: DamageInfo = DamageInfo.new()
+	info.amount = 200.0
+	info.kind = Rules.W_FLAK
+	info.source_team = 0
+	world.combat.area(info, spot, 300.0, 0)
+	var h1: float = live.hull
+	_expect(h1 < h0 or not live.alive, "freed w3: the blast hurts the live minion filed after a freed one", "hull %f of %f" % [h1, h0])
+	if live.alive:
+		world.combat.kill_silently(live)
+	var e2: Variant = world.combat.beam(_shooter, from, Vector2.RIGHT, 600.0, 1.0, Rules.W_LANCE, false, 20.0)
+	_expect(e2 is Vector2 and (e2 as Vector2).distance_to(spot + Vector2(300.0, 0.0)) < 1.0, "freed w3: with only dead minions left the beam runs its full length", str(e2))
+	if hit0 and gone_freed and stale >= 1:
+		_w3_reached += 1
+	world.registry.rebuild_hashes()
+	# Scene two, the minions' separation: three team-1 minions, two at the spot (the first is freed) and a third 5 units away.
+	var mg: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	var ma: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	var mb: Minion = world.spawn_minion(1, "fighter", "mid", spot)
+	mg.global_position = spot
+	ma.global_position = spot
+	mb.global_position = spot + Vector2(5.0, 0.0)
+	world.registry.rebuild_hashes()
+	world.combat.kill_silently(mg)
+	mg.free()
+	var stale_m: int = _w3_stale_in(world.unit_hash, spot, 100.0)
+	var mg_freed: bool = not is_instance_valid(mg)
+	_expect(mg_freed and stale_m >= 1, "freed w3: the freed minion of the second scene is still in the hash", "%d stale" % stale_m)
+	world.separation.minion_t = 0.0
+	world.separation.separate(1.0 / 60.0)
+	var d_m: float = ma.global_position.distance_to(mb.global_position)
+	_expect(d_m > 5.5, "freed w3: separation pushes apart the live minions filed after a freed one", "%f apart" % d_m)
+	if mg_freed and stale_m >= 1:
+		_w3_reached += 1
+	world.combat.kill_silently(ma)
+	world.combat.kill_silently(mb)
+	world.registry.rebuild_hashes()
+	print("part_states_check REACHED freed_w3: %d of 2" % _w3_reached)
 
 
 ## With the switch off a ship has no parts and takes hits exactly as the armour alone gives.

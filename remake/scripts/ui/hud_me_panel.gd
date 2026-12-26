@@ -2,8 +2,8 @@ class_name HudMePanel
 extends PanelContainer
 ## WHAT THIS IS: the small panel in the top-left corner of the HUD about
 ## you: your callsign and credits, K/D/A (kills / deaths / assists), last
-## hits, ship and lane. For the Admiral it shows the team treasury, the
-## Admiral's own Personal Wallet, mining drones, ore delivered and current
+## hits, ship and lane. For the Admiral it shows the team funds, the
+## Admiral's own credits, mining drones, ore delivered and current
 ## research instead. Under that is a
 ## short log of what just paid you ("+40 last hit").
 ##
@@ -39,7 +39,7 @@ var world: World
 ## remembers when it was made ("born", in milliseconds) and its total
 ## ("amount", credits) as metadata (extra values stored on the node).
 @onready var earn_box: VBoxContainer = $Rows/Earnings
-## First line: callsign and credits (or "Team treasury ...").
+## First line: callsign and credits (or "Team funds ...").
 @onready var _me_title: Label = $Rows/Title
 ## The lines under it: K/D/A, ship and lane (or the Admiral's economy).
 @onready var _me_line: Label = $Rows/Line
@@ -58,11 +58,11 @@ func refresh(w: World) -> void:
 		visible = w.human_role != "spectator"
 		UiKit.set_text(_me_title, "Spectating")
 		return
-	# The Admiral: the team treasury, their own Personal Wallet, drones, ore and research.
+	# The Admiral: the team funds, their own credits, drones, ore and research.
 	if w.human_role == "admiral":
 		var ts := w.teams[h.team]
-		UiKit.set_text(_me_title, "Team treasury %s" % Util.money(ts.treasury))
-		var line := "Personal Wallet %s\n%d mining drones · %s ore delivered" % [Util.money(h.credits), w.mining_drone_count(h.team), Util.money(ts.ore_delivered)]
+		UiKit.set_text(_me_title, "Team funds %s" % Util.money(ts.treasury))
+		var line := "Your credits %s\n%d mining drones · %s ore delivered" % [Util.money(h.credits), w.mining_drone_count(h.team), Util.money(ts.ore_delivered)]
 		if not ts.research.is_empty():
 			line += "\nResearching %s" % Tech.TECHS[ts.research[0]["id"]]["label"]
 		UiKit.set_text(_me_line, line)
@@ -74,7 +74,21 @@ func refresh(w: World) -> void:
 		ship_txt = String(Ships.HULLS[h.ship.hull_id]["label"])
 	elif h.hull_id != "":
 		ship_txt = "%s (docked)" % Ships.HULLS[h.hull_id]["label"]
-	UiKit.set_text(_me_line, "K/D/A %s · last hits %d\n%s · %s lane" % [h.kda(), h.minion_kills, ship_txt, h.role])
+	UiKit.set_text(_me_line, "K/D/A %s · last hits %d\n%s · %s" % [h.kda(), h.minion_kills, ship_txt, lane_words(h.role)])
+
+
+## A seat's place in one word: "Top", "Mid", "Bottom" or "Jungle", and "" for a seat with none (the Admiral's). The one
+## source of the word: this panel (lane_words), the scoreboard's "Lane" column and the Admiral's name tags read it.
+static func place_word(role: String) -> String:
+	return {"top": "Top", "mid": "Mid", "bot": "Bottom", "jungle": "Jungle"}.get(role, "")
+
+
+## A pilot's role in the words the panel shows: "Top lane", "Mid lane", "Bottom lane" or "Jungle".
+static func lane_words(role: String) -> String:
+	var word := place_word(role)
+	if word == "":
+		return role + " lane"
+	return word if role == "jungle" else word + " lane"
 
 
 ## The panel's height (pixels) without the earnings log. The log is hidden

@@ -37,14 +37,14 @@ const HIT_GLOW_SECS := 0.25
 
 ## One number that changes when the arcs must look different (caps are the sizes of the
 ## four zones, ShieldZones.cap()): for each zone, its
-## fill in thirty-seconds (0 for no zone), six bits each, then a bit for the hit
+## fill in thirty-seconds (0 for no zone, 1 for an empty one, 2 to 34 for any shield at all), six bits each, then a bit for the hit
 ## glow, then (bit 25) whether this is the simple or the full look at zoom `z`.
 static func key(sh: ShieldZones, caps: PackedFloat32Array, z: float) -> int:
 	var bits := 0
 	for zone in 4:
 		var cap := caps[zone]
 		if cap > 0.0:
-			bits |= (1 + int(clampf(sh.values[zone] / cap, 0.0, 1.0) * 32.0)) << (zone * 6)
+			bits |= (1 + int(clampf(sh.values[zone] / cap, 0.0, 1.0) * 32.0) + int(sh.values[zone] > 0.0)) << (zone * 6)
 	if sh.since_hit < HIT_GLOW_SECS:
 		bits |= 1 << 24
 	if not DrawCache.is_close(z):
@@ -60,6 +60,11 @@ static func draw(ci: CanvasItem, sh: ShieldZones, sr: float, px: float, z: float
 		draw_simple(ci, sh, sr, px)
 	else:
 		draw_full(ci, sh, sr, px)
+
+
+## Is the arc of a zone with fill `frac` drawn? Any shield at all is, however little.
+static func arc_shown(frac: float) -> bool:
+	return frac > 0.0
 
 
 ## How bright a zone with fill `frac` (0..1) is: dim when empty, brighter when full,
@@ -79,7 +84,7 @@ static func draw_full(ci: CanvasItem, sh: ShieldZones, sr: float, px: float) -> 
 		if cap <= 0.0:
 			continue
 		var frac := sh.values[zone] / cap
-		if frac <= 0.01:
+		if not arc_shown(frac):
 			continue
 		var centre: float = CENTERS[zone]
 		ci.draw_arc(Vector2.ZERO, sr, centre - HALF_SPAN, centre + HALF_SPAN, 12, Palette.with_alpha(Palette.SHIELD, _alpha(sh, frac)), (1.0 + 2.0 * frac) * px, true)
@@ -102,7 +107,7 @@ static func draw_simple(ci: CanvasItem, sh: ShieldZones, sr: float, px: float) -
 		if cap <= 0.0:
 			continue
 		var frac := sh.values[zone] / cap
-		if frac <= 0.01:
+		if not arc_shown(frac):
 			continue
 		# Step 2: this arc's brightness, thickness and the width of its flat middle.
 		var col := Palette.with_alpha(Palette.SHIELD, _alpha(sh, frac))

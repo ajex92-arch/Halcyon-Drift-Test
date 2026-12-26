@@ -163,6 +163,7 @@ func _on_unit_killed(unit: Node, _info: RefCounted) -> void:
 	if not (unit is Ship):
 		return
 	var ship := unit as Ship
-	if ship.profile == null or ship.profile.get("is_crew") == true:
+	# (A wreck's record was made when its captain left.)
+	if ship.profile == null or ship.profile.get("is_crew") == true or ship.wreck != null:
 		return
 	push({"kind": "ship_lost", "team": ship.team, "pos": point_of(ship.global_position), "uid": ship.uid, "data": {"squad": 0, "wing": 0}})

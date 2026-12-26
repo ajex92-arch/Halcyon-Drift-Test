@@ -34,9 +34,11 @@ extends Node
 const WITHIN := {"minion_cap": "on", "bomber_role": "both", "admiral_sinks": "fleet",
 	"redeploy": "on", "gear_mk2": "on"}
 ## What "pick", the standard rules, switches on: "within", persistent nodes,
-## small ships that leave the enemy mothership alone and the surrender vote.
+## small ships that leave the enemy mothership alone, the surrender vote, camps that grow,
+## catch-up pay and lane speed.
 const PICK := {"minion_cap": "on", "bomber_role": "both", "admiral_sinks": "fleet",
-	"redeploy": "on", "gear_mk2": "on", "node_persist": "on", "ms": "nosmall", "surrender": "vote"}
+	"redeploy": "on", "gear_mk2": "on", "node_persist": "on", "ms": "nosmall", "surrender": "vote", "jungle_scale": "on", "bounties": "on",
+	"slipstream": "on"}
 ## Words a player must not meet on the start screen or in How to play: they
 ## would ask for a choice of rules.
 const FORBIDDEN := "(?i)rule.?set|preset|council|within requirements"
@@ -86,10 +88,10 @@ func _check_match() -> void:
 			if Game.variant(key) != expected:
 				bad.append("%s is %s, wanted %s" % [key, Game.variant(key), expected])
 		_check("every variant is the preset's", bad.is_empty(), "; ".join(bad))
-	# The feature modules: one per variant the preset turned on, none otherwise.
+	# The feature modules: one per switch of PICK that is on in this match (the preset's, or changed on the command line).
 	var missing := PackedStringArray()
 	for key: String in PICK:
-		var on: bool = table.has(key)
+		var on: bool = FeatureRegistry.is_on(key) or FeatureRegistry.is_on_for(0, key) or FeatureRegistry.is_on_for(1, key)
 		if world.features.has(key) != on:
 			missing.append("%s %s" % [key, "missing" if on else "installed"])
 	_check("the feature modules are the preset's", missing.is_empty(), "; ".join(missing))

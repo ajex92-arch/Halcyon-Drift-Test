@@ -5,7 +5,7 @@ extends Node
 ##   (a) X held past 130 ms opens the fleet wheel (never the wing wheel) and holds the aim (wheel_hold); let go over Move it
 ##       gives one MOVE order for the selected squadrons (every squadron when none is selected) at the world point the
 ##       mouse was on when X went down; over Stop one STOP; over Hold one HOLD for each squadron; over a dim slice or the
-##       dead zone no order (a dim slice says "later stage"); the control: with the wheel closed, letting go of X gives none;
+##       dead zone no order (a dim slice says "unavailable"); the control: with the wheel closed, letting go of X gives none;
 ##   (b) a tap of X: the smart order (open ground gives MOVE, an enemy ATTACK), and with nothing selected no order and no pop-up;
 ##   (c) Esc closes the wheel with no order and wheel_hold goes false;
 ##   (d) docking while the wheel is open closes it;
@@ -469,7 +469,7 @@ func _admiral_cases() -> void:
 		got = _orders_since(id0)
 		_check("(a) slice %d (%s) is lit: one %s order" % [int(pair[0]), str((OrderWheel.SLICES[int(pair[0])] as Array)[0]), str(pair[1])], got.size() == 1 and str(got[0]["kind"]) == str(pair[1]), _kinds(got))
 		await _ticks(3)
-	# A dim slice (Attack-move) and the dead zone: no order, and the dim one says "later stage".
+	# A dim slice (Attack-move) and the dead zone: no order, and the dim one says "unavailable".
 	for i in [0]:
 		await _open_wheel(middle)
 		await _mouse_to(_slice_point(i))
@@ -778,19 +778,26 @@ func _middle_cases() -> void:
 	_check("(k) the enemy is there and visible to us", foe_ship != null and foe_ship.visible_to(team), "")
 	if foe_ship == null:
 		return
+	# The enemy stays alive for the case (our guns would shoot it down half way), and its uid is read once.
+	var foe_uid := foe_ship.uid
+	var keep := func() -> void:
+		if is_instance_valid(foe_ship):
+			foe_ship.hull = foe_ship.hull_max
+			foe_ship.shields.fill()
+	get_tree().physics_frame.connect(keep)
 	world.test_mouse = at
 	ship.controls.target_id = TargetKeys.NONE
 	await _mouse_to(click_p)
 	# (i) The control: the wheel closed.
 	await _middle_click(click_p)
-	_check("(k) control: with the wheel closed a middle click at an enemy marks it", ship.controls.target_id == foe_ship.uid, "%d, the enemy is %d" % [ship.controls.target_id, foe_ship.uid])
+	_check("(k) control: with the wheel closed a middle click at an enemy marks it", ship.controls.target_id == foe_uid, "%d, the enemy is %d" % [ship.controls.target_id, foe_uid])
 	# (ii) The wheel open: the wheel passes the press to HudInput, so the enemy is marked, the wheel stays open and no order is filed.
 	ship.controls.target_id = TargetKeys.NONE
 	var opened := await _open_wheel(Vector2(640.0, 330.0))
 	_check("(k) the fleet wheel is open for the click", opened, "")
 	var id0 := world.orders.next_id
 	await _middle_click(click_p)
-	_check("(k) with the wheel open a middle click at an enemy marks it", ship.controls.target_id == foe_ship.uid, "%d, the enemy is %d" % [ship.controls.target_id, foe_ship.uid])
+	_check("(k) with the wheel open a middle click at an enemy marks it", ship.controls.target_id == foe_uid, "%d, the enemy is %d" % [ship.controls.target_id, foe_uid])
 	_check("(k) and the wheel is still open and no order was filed", wheel.is_open and world.orders.next_id == id0, "open %s, orders %d" % [wheel.is_open, world.orders.next_id - id0])
 	wheel.close()
 	hud.router.end_hold()
@@ -825,6 +832,7 @@ func _middle_cases() -> void:
 	_check("(k) and with the wheel closed again a mouse move of 80 px does not move the camera", cam.global_position.distance_to(c1) < 1.0, "%.1f" % cam.global_position.distance_to(c1))
 	cam.free = free_before
 	ship.controls.target_id = TargetKeys.NONE
+	get_tree().physics_frame.disconnect(keep)
 	await _ticks(2)
 
 

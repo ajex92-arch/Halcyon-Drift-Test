@@ -9,7 +9,7 @@ extends RefCounted
 ## waits for a key: ControlsPage.begin_capture), a small Reset that shows only when the player
 ## changed the row, a tag "differs in <mode>" where one of its keys means something else in
 ## another mode, and a grey note: the mouse way to do the same, why the key cannot be changed, what
-## the row comes with when it does not work yet, and any extra keys. Text is never smaller than 14
+## the row says "Unavailable" when it does not work yet, and any extra keys. Text is never smaller than 14
 ## pixels. The key buttons are kept in `buttons` so the page can lock them while a clash waits.
 ##
 ## WHO USES IT: ControlsPage makes one and calls build().
@@ -19,6 +19,9 @@ const GROUP_ORDER := ["Camera", "Selection", "Orders", "Build", "Base", "Pilot",
 
 ## The short names of the modes for the "differs in" tag.
 const MODE_SHORT := {"home": "Home", "flying": "Flying", "flying_board": "Board open", "shared": "Every mode", "wheel": "Holding X"}
+## The home rows whose keys the command view reads from the flying row: they work there, and a change is made on the
+## Flying tab. (The other rows that are in both modes, the hangar's and the team wheel's, are read from the home row there.)
+const HOME_FROM_FLYING := ["help", "center_camera"]
 
 ## The page this part belongs to.
 var page: ControlsPage
@@ -140,7 +143,7 @@ func _add_row(body: VBoxContainer, row_mode: String, r: Dictionary, tab: String,
 	h.add_child(note)
 
 
-## The grey note of a row: why it cannot change, what it follows, what it comes with, extra keys
+## The grey note of a row: why it cannot change, what it follows, whether it is unavailable, extra keys
 ## and the mouse way.
 func _note(row_mode: String, r: Dictionary, slots: Array) -> String:
 	var parts := PackedStringArray()
@@ -151,9 +154,9 @@ func _note(row_mode: String, r: Dictionary, slots: Array) -> String:
 		var target := KeyMap.row(String(followed[0]), String(followed[1]))
 		parts.append("Same keys as %s (changing them here changes both)" % String(target["label"]))
 	if not KeyMap.is_live(r):
-		parts.append("Comes with " + String(KeyMapData.COMES_WITH.get(String(r["since"]), "a later stage")))
-	elif row_mode == "home" and KeyMap.row("flying", String(r["id"])).is_empty() == false:
-		parts.append("A change here takes effect when the command view is built")
+		parts.append("Unavailable")
+	elif row_mode == "home" and HOME_FROM_FLYING.has(String(r["id"])):
+		parts.append("Change it on the Flying tab")
 	if slots.size() > 2:
 		var more := PackedStringArray()
 		for i in range(2, slots.size()):

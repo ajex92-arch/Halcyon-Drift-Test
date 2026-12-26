@@ -30,11 +30,19 @@ extends Control
 ## it.
 ## An empty note is saved too: it marks the moment (the picture and the
 ## match details).
+## In the browser build one more line stands under the hint (BLOCK_ADVICE): how
+## to get the screenshots back when the browser was told to block downloads.
 ##
 ## WHO USES IT: Hud (it makes the box and calls open(); _note_is_open() asks
 ## is_open()), HudInput (opens it on F9, and ignores keys while it is open),
 ## HudBanner (leaves out "Press P to resume" while it is open) and
 ## tests/note_check.gd.
+
+## The browser build's line under the hint. A browser keeps a Block answer to its
+## question about several downloads as a setting of the site and then drops every
+## screenshot of a note without telling the game, so this says how to undo it.
+## DRAFT (the designer's to read).
+const BLOCK_ADVICE := "Screenshot missing? Allow automatic downloads for this site in the browser's site settings."
 
 ## The cover that dims the game (its colour is set in _ready from Palette).
 @onready var _backdrop: ColorRect = $Backdrop
@@ -69,6 +77,15 @@ func _ready() -> void:
 	_line.add_theme_color_override("font_placeholder_color", Palette.MIST)
 	_line.add_theme_color_override("selection_color", Palette.with_alpha(hi, 0.4))
 	_line.text_submitted.connect(_on_submitted)
+	if in_browser():
+		$Card/Col.add_child(UiKit.label(BLOCK_ADVICE, 13, Palette.MIST))
+
+
+## True in the browser build, and on a desktop run started with --web-sim, which
+## acts as the browser build for what the screens show (notes are still handed to
+## the browser only where the game really runs in one).
+static func in_browser() -> bool:
+	return OS.has_feature("web") or Game.opt("web-sim") != null
 
 
 ## Is the box open?

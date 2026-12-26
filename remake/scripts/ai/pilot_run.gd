@@ -65,7 +65,7 @@ extends RefCounted
 ## target, stalled) or what settle() sees (stopped, lost, hidden, other), so the
 ## reasons add up to RunGun's torpedo_runs_cancel_input. A run a rock ended
 ## (RunGun's torpedo_runs_cancel_rock) or an overload or a Vent ended
-## (torpedo_runs_cancel_overload) is counted as "dropped" (it is no cancel input).
+## (torpedo_runs_cancel_overload) is counted as "dropped" (it is no cancel input). A run that a knocked-out gun ended is "part".
 ##
 ## WHO USES IT: PilotAI makes one (brain.run); PilotCombat.fight() calls fly()
 ## for a Bomber, abandon() when the brain stops fighting, settle() at the end
@@ -203,6 +203,10 @@ var _cancelled_now := false
 ## fight let go of the button, so COMMIT stays until the pilot's next look). The
 ## next _cancel() then finds the run gone and does not count it again.
 var _settled := false
+## RunGun.serial when the pilot last committed: while it is still the same, the run of that commitment never started.
+var _start_serial := -1
+## With damage_model on, the run that commitment was made on (kept when the ship is lost); null with the switch off.
+var _start_run: RunGun = null
 
 
 ## Remember which brain we belong to.
@@ -212,6 +216,7 @@ func _init(owner: PilotAI) -> void:
 
 ## A fresh ship starts with nothing going on.
 func reset() -> void:
+	_start_run = null
 	phase = IDLE
 	_ticks = 0
 	_target = null
@@ -223,10 +228,28 @@ func reset() -> void:
 	_settled = false
 
 
+## The ship has left the match (WorldRegistry.remove()): with damage_model on, a commitment it refused is counted here, once.
+func ship_lost() -> void:
+	if phase == COMMIT and not _settled and _start_run != null and _start_run.serial == _start_serial:
+		_count_cancel("dropped")
+		phase = IDLE
+	_start_run = null
+
+
+## With damage_model on: did the pilot's commitment end up with no run at all (the ship refused the start, so RunGun.serial is
+## still the number it had at the commit)? Always false with the switch off.
+func _unstarted() -> bool:
+	var ship: Ship = ai.profile.ship
+	return ship != null and is_instance_valid(ship) and ship.run_mount != null and ship.parts != null and ship.parts.model and ship.run_mount.run.serial == _start_serial
+
+
 ## The brain stopped fighting (it went home, retreats, or lost its target):
-## drop any run. The fire button is let go by PilotCombat anyway; this only
-## forgets the phase.
+## drop any run. The fire button is let go by PilotCombat anyway; this forgets
+## the phase, and counts a commitment whose run never started as dropped.
 func abandon() -> void:
+	# A commitment that ends without its run ever starting is a dropped run.
+	if phase == COMMIT and not _settled and _unstarted():
+		_count_cancel("dropped")
 	phase = IDLE
 	_ticks = 0
 	_target = null
@@ -241,13 +264,22 @@ func abandon() -> void:
 ## launching (the target was lost, the brain went home, a cancel check failed) is
 ## cancelled with the cancel input, because letting go with the bar full would
 ## launch it. A run that _cancel() ended this tick has its reason already; any
-## other is counted here with the reason settle() can tell (see _count_settled()).
+## other is counted here with the reason settle() can tell (see _count_settled()), except a broken rack: that run is "part".
 func settle(ship: Ship) -> void:
 	var c := ship.controls
+	# With damage_model on, a run that started and was then ended from outside (a rock, the rack, an overload) ends the
+	# commitment now, before _hold()'s two ticks of grace, so that a hidden target cannot keep it for a second hold.
+	if phase == COMMIT and not _settled and _start_run != null and _start_run.serial != _start_serial and not _start_run.on and _start_run.ended_by != "":
+		c.fire = false
+		_cancel("part" if _start_run.ended_by == "part" else "dropped")
 	if ship.run_on() and not c.fire and not _launching:
 		c.cancel_run = true
 		if not _cancelled_now:
-			_count_settled()
+			# A rack that broke ends the run for that reason, whatever else happened in the same tick.
+			if ship.rack_out():
+				_cancel("part")
+			else:
+				_count_settled()
 	_launching = false
 	_cancelled_now = false
 
@@ -268,6 +300,14 @@ func _count_settled() -> void:
 		# and must not count it a second time (_cancel("dropped")).
 		_settled = true
 	_count_cancel(why)
+	# With damage_model on the commitment ends here, so the same target seen again at once starts no run on the old one.
+	var s: Ship = ai.profile.ship
+	if why == "hidden" and s != null and s.parts != null and s.parts.model:
+		phase = IDLE
+		_ticks = 0
+		_target = null
+		_settled = false
+		_cool_t = COOL_SECS
 
 
 ## Fly the Bomber's attack on `target` for one tick (see HOW IT WORKS).
@@ -362,7 +402,7 @@ func _line_clear(ship: Ship, tp: Vector2, hs: float) -> bool:
 
 ## How many point-defense guns our team can see stand near `tp` on the other side: the guns of
 ## enemy ships, turrets and repair bays within COVER_RADIUS, one per unit,
-## and two for an enemy mothership whose hull is that near.
+## and two for an enemy mothership in sight whose hull is that near.
 func _pd_cover(ship: Ship, tp: Vector2) -> int:
 	var world := ai.world
 	var n := 0
@@ -377,7 +417,7 @@ func _pd_cover(ship: Ship, tp: Vector2) -> int:
 				n += 1
 				break
 	var ems := world.mothership(1 - ship.team)
-	if ems != null and ems.alive and ems.hull_dist(tp) < COVER_RADIUS:
+	if ems != null and ems.alive and world.teams[ship.team].ms_in_sight(ems) and ems.hull_dist(tp) < COVER_RADIUS:
 		n += 2
 	return n
 
@@ -422,7 +462,7 @@ func _get_ready(ship: Ship, target: Unit, tp: Vector2, d: float, reach: float) -
 		c.forward = 1.0 if ang_err < 0.4 else 0.2
 		return
 	var closing := ship.velocity.dot((tp - ship.global_position).normalized())
-	c.forward = -0.6 if closing > 40.0 else (0.3 if closing < -40.0 else 0.0)
+	c.forward = -0.6 if closing > 40.0 and not PilotFlight.tail_first(ship) else (0.3 if closing < -40.0 else 0.0)
 	# Step 3: in the window: count how long the ship has been touching something
 	# solid, and give the target up when it will not come clear (the pilot holds
 	# still here, so a ship resting against a rock would wait for good).
@@ -433,7 +473,7 @@ func _get_ready(ship: Ship, target: Unit, tp: Vector2, d: float, reach: float) -
 		Game.count_usage("torpedo_runs_ai_declined_touch")
 		return
 	# Then commit if all the conditions hold.
-	if _cool_t > 0.0 or m.run.reload > 0 or ship.energy.value < float(m.def.get("energy", 0.0)) * 1.2:
+	if _cool_t > 0.0 or m.run.reload > 0 or ship.gun_is_out(m) or ship.energy.value < float(m.def.get("energy", 0.0)) * 1.2 or (ship.parts != null and ship.parts.model and (ship.systems_off() or ship.controls.vent)):
 		return
 	# A ship that is touching something solid would see its run end on the same
 	# tick (ShipFlight.move() cancels it): wait until it is clear.
@@ -475,6 +515,8 @@ func _get_ready(ship: Ship, target: Unit, tp: Vector2, d: float, reach: float) -
 	_target = target
 	_word = RunFan.class_word(target)
 	_need = PilotRunFan.need(target)
+	_start_serial = m.run.serial
+	_start_run = m.run if ship.parts != null and ship.parts.model else null
 	c.fire = true
 	c.special = ship.special_ready() and (target.size_class >= Rules.SIZE_MEDIUM or target.is_structure())
 	Game.count_usage("torpedo_runs_ai_commit")
@@ -508,6 +550,13 @@ func _hold(ship: Ship, target: Unit, tp: Vector2) -> bool:
 		Game.count_usage("torpedo_runs_ai_launched")
 		Game.count_usage("torpedo_runs_ai_launched_" + _word)
 		return _break_off(ship, tp)
+	# A torpedo gun that is knocked out: Ship ends the run itself. Let go, and count it as "part", not as dropped.
+	if ship.gun_is_out(m):
+		c.fire = false
+		# A run something else ended first (a rock) was not the rack's doing.
+		if ship.parts.model and not m.run.on and m.run.ended_by != "part":
+			return _cancel("dropped")
+		return _cancel("part")
 	# The run ended without a launch (a rock touched the ship, say).
 	if not m.run.on and _ticks > 2:
 		return _cancel("dropped")
@@ -548,8 +597,11 @@ func _count_cancel(reason: String) -> void:
 
 ## Let go of the run: no torpedo, no waiting (a free cancel). Counts the
 ## reason (unless settle() counted this run already) and waits COOL_SECS before
-## the next. Returns false.
+## the next. Returns false. A commitment whose run never started counts as "dropped", whatever the caller says.
 func _cancel(reason: String) -> bool:
+	# A commitment whose run never started is a dropped run, whatever ended it (the broken-rack exit too).
+	if _unstarted():
+		reason = "dropped"
 	if _settled:
 		_settled = false
 	else:

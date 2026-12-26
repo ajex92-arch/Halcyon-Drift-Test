@@ -120,9 +120,17 @@ var hull_resist := 0.0
 ## worked for it.
 var armour: ArmourSections = null
 ## Its parts (guns, engine pods, sensor; see ShipSystems), or null for a unit with none: a
-## null unit takes hits exactly as before. Only a big pilot hull gets one, while Rules.parts_on().
+## null unit takes hits exactly as before. The four big hulls get one while Rules.parts_on(); the other pilot hulls only with damage_model "on".
 ## (Named `parts`, not `systems`: Ship.systems_off() already means the overload.)
 var parts: ShipSystems = null
+## Its crew and air (ShipCrew), or null: only corvettes and larger pilot ships launched with damage_model "on".
+var air_crew: ShipCrew = null
+## True while air is venting from the ship (a breach open and air left). Ship sets it with its crew's tick; the drawing asks
+## this one flag first, so a ship with no breach costs nothing more.
+var leaking := false
+## True for a pilot ship that dies by lost function (damage_model "on", with a crew or parts): its hull is only the
+## picture of the meter (Ship.follow_meter()), and nothing heals it.
+var by_function := false
 ## The length of its hull's spine, in world units: the line along the ship that
 ## the point of impact is measured from when the shield zone and the armour
 ## section are picked. 0 = the hull is a circle.
@@ -164,12 +172,19 @@ var revealed_until := -1
 
 # --- memory of fights ------------------------------------------------------------------
 
-## Who hurt us: attacker uid -> [total damage, match time of their last hit
-## in seconds, their PilotProfile or null]. Economy uses it to share kill
-## rewards (assists); a Derelict uses it to remember who attacked it.
+## The longest "recent damage" window a reader asks for, in seconds (a derelict's 30; Economy): each attacker's damage is kept by the
+## second for at least this long.
+const DAMAGE_KEEP_S := 30.0
+## Who hurt us: attacker uid -> [total damage, match time of their last hit in seconds, their PilotProfile or null, that damage by
+## the game second as one flat list: newest hit time of the second, its damage, and so on, oldest first]. Economy uses it to share
+## kill rewards (assists; the list, so that only recent damage counts), and a Derelict uses it to remember who attacked it.
 var damage_log := {}
 ## Match time (seconds) of the last hit of any kind. -999 means never.
 var last_damage_time := -999.0
+## Match time (seconds) of the last hit that came from an enemy, shield hits included: a unit or a strike of another team
+## (a neutral one counts), never a crash, a hit from our own side or a hit of 0 points. -999 means never. A repair bay's
+## drone reads it (RepairData.BAY_CALM_S).
+var last_enemy_hit_time := -999.0
 ## Match time (seconds) of the last hit that got through to the hull.
 ## -999 means never.
 var last_hull_damage_time := -999.0
@@ -183,6 +198,12 @@ var aggro_victim_pos := Vector2.ZERO
 ## Seconds left on the "I was hit" flash (only for drawing: the painters turn
 ## the unit's outline toward white while it is above 0).
 var flash := 0.0
+## For drawing only (CameraRig.pos and rot, the render pose layer): where this unit stood and which way it pointed at the start of the
+## last world tick. World writes them for every unit at the start of the tick, before anything moves; the pictures draw a place between
+## these and the current one. The simulation never reads them. Until the first tick they hold a far-away value that the layer treats
+## as "not yet known".
+var prev_pos := Vector2(1.0e12, 1.0e12)
+var prev_rot := 0.0
 ## Feature hook: extra multipliers on all the damage this unit takes, by
 ## name: key -> multiplier (0.2 = takes a fifth of the damage, 1.25 = a
 ## quarter more). Empty (the default) = normal damage. Combat.apply_damage()
@@ -384,6 +405,7 @@ func take_hit(info: DamageInfo, amount: float) -> float:
 	# the hull takes it.
 	# A capsule hull sorts a hit on its flank by where it is along the hull; every
 	# other unit (the mothership included) picks by the angle only.
+	var holed := -1
 	var section := -1
 	if armour != null and raw > 0.0:
 		section = armour.section_on_spine(raw_local, spine_len, spine_off) if hit_r > 0.0 else armour.section_at(local)
@@ -394,21 +416,46 @@ func take_hit(info: DamageInfo, amount: float) -> float:
 	if armour != null and raw > 0.0:
 		if section >= 0:
 			raw = armour.hit(section, strength, raw, _now())
+			holed = section  # the section whose armour this hit reached, for the crew below
 			if parts != null:
 				parts.share(section, raw, armour.last_glance, armour)
 	var hull_dmg := raw * (1.0 - clampf(hull_resist, 0.0, 0.9))
 	if hull_dmg > 0.0:
 		hull -= hull_dmg
 		last_hull_damage_time = _now()
+	if air_crew != null:
+		# The crew a hit through an open breach kills, and the first moment the ship's function reads 0.
+		if holed >= 0 and armour.is_black(holed):  # no armour left there: a new breach, or a hit into an open one
+			if air_crew.is_open(holed):
+				air_crew.hit_inside(holed, hull_dmg, hull_max)
+			else:
+				air_crew.open_breach(holed, info.source_uid, info.source_profile, info.source_size)
+		air_crew.note_zero(parts, armour, world.tick_count if world != null else 0)
+	# (Not for a hit the shield soaked whole: it reached no section and nothing changed, and a reading of the meter costs.)
+	if by_function and (section >= 0 or hull_dmg > 0.0):
+		after_hit(section, hull_dmg)  # the hull is written again from the meter
 	last_damage_time = _now()
+	# An enemy's hit (a crash has no attacker and is neutral; a barrage has a team and no attacking unit).
+	if amount > 0.0 and info.source_team != team and (info.source_uid >= 0 or info.source_team != Rules.NEUTRAL):
+		last_enemy_hit_time = last_damage_time
+	var hit_ship := self as Ship
+	if hit_ship != null and hit_ship.profile != null:
+		hit_ship.profile.taken_at = last_damage_time
 	return hull_dmg
+
+## Called by take_hit() on a unit that dies by function (by_function), after the hit has been through the armour and
+## the parts: `section` is the armour section hit (-1 for none), `hull_dmg` what got through. Ship overrides it.
+func after_hit(_section: int, _hull_dmg: float) -> void:
+	pass
+
 
 ## Repair the hull by `amount` points (never above hull_max). Returns how
 ## much was actually repaired. Dead units can't be healed, and neither can
 ## turrets and defense posts: nothing repairs them (this is the one place every
-## repair goes through: the repair drones and Emergency Repair).
+## repair goes through: the repair drones and Emergency Repair). A ship that dies
+## by function is not healed here either: its hull follows its parts and crew.
 func heal(amount: float) -> float:
-	if not alive or amount <= 0.0 or kind == K_TURRET or kind == K_POST:
+	if not alive or amount <= 0.0 or kind == K_TURRET or kind == K_POST or by_function:
 		return 0.0
 	var before := hull
 	hull = minf(hull_max, hull + amount)
@@ -420,14 +467,34 @@ func heal(amount: float) -> float:
 func log_damage(info: DamageInfo, amount: float) -> void:
 	if info.source_uid < 0:
 		return
-	# Add to the attacker's running total and stamp the time; keep the
-	# pilot's profile once we know it.
-	var e: Array = damage_log.get(info.source_uid, [0.0, 0.0, null])
+	# The attacker's entry, made on their first hit.
+	var uid := info.source_uid
+	if not damage_log.has(uid):
+		damage_log[uid] = [0.0, 0.0, null, []]
+	var e: Array = damage_log[uid]
+	if e.size() < 4:
+		# An entry written by hand (a check): its total so far counts as one second's.
+		e.resize(3)
+		e.append([float(e[1]), float(e[0])])
+	# Add to the running total and stamp the time; keep the pilot's profile once we know it.
+	var now := _now()
 	e[0] = float(e[0]) + amount
-	e[1] = _now()
+	e[1] = now
 	if info.source_profile != null:
 		e[2] = info.source_profile
-	damage_log[info.source_uid] = e
+	var by_second: Array = e[3]
+	var last := by_second.size() - 2
+	if last >= 0 and int(float(by_second[last])) == int(now):
+		by_second[last] = now
+		by_second[last + 1] = float(by_second[last + 1]) + amount
+		return
+	# A new second: first drop the seconds that no window can reach any more.
+	var keep := maxf(DAMAGE_KEEP_S, maxf(float(Rules.tune("assist_window", Rules.ASSIST_WINDOW)), float(Rules.tune("derelict_assist_window", DAMAGE_KEEP_S))))
+	while not by_second.is_empty() and now - float(by_second[0]) > keep:
+		by_second.pop_front()
+		by_second.pop_front()
+	by_second.append(now)
+	by_second.append(amount)
 
 
 ## The match clock in seconds (0 if we are not in a world yet).

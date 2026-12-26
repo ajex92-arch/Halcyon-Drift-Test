@@ -245,8 +245,12 @@ func _check_launch() -> void:
 		for i in rows.size():
 			_expect(int(live.hp[i]) == int((rows[i] as Dictionary)["hp_max"]), "part %d does not start whole" % i)
 	_retire(on)
+	# A small craft has parts only with damage_model on, and then a cockpit among them.
 	var small := _launch("fighter")
-	_expect(small.get("parts") == null, "a Fighter has parts")
+	var model := Game.variant_for(small.team, "damage_model") == "on"
+	_expect((small.get("parts") != null) == model, "a Fighter has parts: %s, with damage_model %s" % [small.get("parts") != null, "on" if model else "off"])
+	if model and small.parts != null:
+		_expect(small.parts.cockpit >= 0, "a Fighter's parts have no cockpit")
 	_retire(small)
 	if was == null:
 		Game.options.erase("parts")

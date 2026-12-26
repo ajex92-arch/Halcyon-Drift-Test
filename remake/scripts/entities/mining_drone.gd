@@ -6,7 +6,10 @@ extends Unit
 ##
 ## HOW IT WORKS: it is always in one of four moods, kept in `state`:
 ##   "out"   fly to the chosen node along the route map's big-ship links
-##           (the lanes), then to the best rock there;
+##           (the lanes), then to the best rock there. With no rock of 20 ore
+##           there it chooses again, but in a human Admiral's team one that
+##           was sent there, or that keeps the node as its own, flies to the
+##           node's edge and waits;
 ##   "mine"  sit at the rock and cut ore (mine_rate per second) until the
 ##           hold is full or the rock runs dry;
 ##   "home"  fly back to the drop-off point beside the mothership and hand
@@ -20,13 +23,16 @@ extends Unit
 ## for a while new trips avoid that node (TeamState.note_drone_loss).
 ##
 ## `assign` is the node the admiral ordered it to ("" = automatic:
-## World.best_node_for_drone() picks the best node each trip).
+## World.best_node_for_drone() picks the best node each trip). In the team of
+## a human Admiral an automatic drone picks once and then stays (`kept`, the
+## rule "drone_stay"): it picks anew only after a release, or when its node is
+## held by the enemy or gone.
 ##
 ## WHO USES IT: TeamState's drone line (TeamDrones: free drones and the ones
 ## the admiral orders) and WorldSetup (the starting drones) make them
 ## through World.spawn_mining_drone -> WorldSpawner, which calls setup().
-## World calls sim_update() every tick. The DRONE_SEND order calls send_to(),
-## which changes `assign` (AdmiralCommand carries it out);
+## World calls sim_update() every tick. The DRONE_SEND order calls send_to() or
+## release(), which change `assign` (AdmiralCommand carries it out);
 ## WorldResearch changes hull_max and capacity after research; WorldMining
 ## counts drones per node (node_id); Economy reads `escorts`; UnitVisual
 ## draws cargo, capacity, state and rock, and the cargo words ("Ore 120/300",
@@ -35,9 +41,15 @@ extends Unit
 ## The screen pixels around a drone's middle inside which the pointer counts as being over it
 ## (cargo_shown).
 const CARGO_HOVER_PX := 14.0
+## How far from a node's middle a drone that waits there may be (world units).
+const WAIT_REACH := MapLayout.NODE_RADIUS + 200.0
+## What Help and the drone box say of the drones that stay (DRAFT).
+const STAY_WORDS := "A drone without your order stays at the first field it picks."
 
 ## The node id the admiral ordered it to, or "" to choose automatically.
 var assign := ""
+## The node it last picked by itself; a free drone of a human Admiral's team stays there (_go_out()).
+var kept := ""
 ## The id of the node it is flying to or mining now ("" for none).
 var node_id := ""
 ## Which rock of that node it is going to or mining (an index into the
@@ -105,12 +117,14 @@ func setup(w: World, t: int, at: Vector2, assigned: String) -> void:
 	_go_out()
 
 
-## Start a trip out: pick the node (the admiral's, or the best one), and get
-## a route there. With no node to go to, wait ("idle").
+## Start a trip out: pick the node (the admiral's, the one it keeps, or the
+## best one), and get a route there. With no node to go to, wait ("idle").
 func _go_out() -> void:
 	state = "out"
 	rock = -1
-	node_id = assign if assign != "" else world.best_node_for_drone(team, global_position)
+	if assign == "" and (not _stays() or _lost(world.node_by_id(kept))):
+		kept = world.best_node_for_drone(team, global_position)
+	node_id = assign if assign != "" else kept
 	var n := world.node_by_id(node_id)
 	if n == null:
 		state = "idle"
@@ -149,6 +163,41 @@ static func cargo_shown(pointer: Vector2, at: Vector2, px: float, radius: float,
 func send_to(target_node: String) -> void:
 	assign = target_node
 	_go_out()
+
+
+## Take the admiral's order off this drone (the DRONE_SEND order with no node): it finishes the trip it
+## is on and chooses its own node for the next one, once more if it keeps one.
+func release() -> void:
+	assign = ""
+	kept = ""
+
+
+## Is this a drone without an order that stays at node `id`? (DroneBox's Release frees these too.)
+func keeps(id: String) -> bool:
+	return assign == "" and node_id == id and kept == id and _stays()
+
+
+## Does this drone keep a node of its own? Only in the team of a human Admiral, and not in a recording made
+## before the rule "drone_stay".
+func _stays() -> bool:
+	return world.teams[team].admiral == "human" and Game.variant("drone_stay") != "off"
+
+
+## Is node `n` lost to a drone that keeps it: gone, or held by the enemy?
+func _lost(n: ResourceNode) -> bool:
+	return n == null or n.owner_team() == Rules.enemy_of(team)
+
+
+## Would it wait at its node while that is dry? A human Admiral's drone does at the node it was sent to, and a
+## free one at the node it keeps; neither in a recording made before the rule "drone_stay".
+func _holds_node() -> bool:
+	return _stays() and (assign == node_id or (assign == "" and kept == node_id))
+
+
+## Is it waiting at its node now: by it, with no rock there to mine? (AlertRules and DroneBox ask.)
+func waits() -> bool:
+	var n := world.node_by_id(node_id)
+	return alive and state == "out" and rock < 0 and n != null and _holds_node() and n.best_rock(global_position) < 0 and global_position.distance_to(n.global_position) <= WAIT_REACH
 
 
 ## Start the trip home: get a route to the drop-off point beside our
@@ -198,6 +247,20 @@ func sim_update(dt: float) -> void:
 			if rock < 0:
 				rock = n.best_rock(global_position)
 				if rock < 0:
+					# A person's drone with a node of its own flies on to its edge and waits there for a rock to fill.
+					if _holds_node():
+						# A kept node the enemy has taken: leave it, when there is another to go to.
+						if assign == "" and _lost(n) and world.best_node_for_drone(team, global_position) != node_id:
+							_go_out()
+							return
+						# Brake where the braking ends at the edge.
+						if global_position.distance_to(n.global_position) > MapLayout.NODE_RADIUS + velocity.length_squared() / (2.0 * accel):
+							_follow(n.global_position, dt)
+						else:
+							path_i = maxi(0, path.size() - 1)  # the route is done: a rock that fills is flown to directly
+							velocity = velocity.move_toward(Vector2.ZERO, accel * dt)
+							position += velocity * dt
+						return
 					# Node is dry; try somewhere else.
 					node_id = ""
 					_go_out()

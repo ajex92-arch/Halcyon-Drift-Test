@@ -13,7 +13,8 @@ extends RefCounted
 ## does not swing the whole shape. A wingman's slot is the leader's position, plus LEAD_TIME
 ## seconds of the leader's velocity, plus the slot's offset turned into that frame
 ## (slot_target()). The wingman then flies the velocity that closes on the slot
-## (wanted_velocity()) and the sticks that make it (stick_values()). A guard slot is worked
+## (wanted_velocity()) and the sticks that make it (stick_values()). Behind a ship that boosts, or far from its place, it may
+## ask for its own boosted top speed and boosts (closes_up(), drive()). A guard slot is worked
 ## from the ward's hull: the biggest swing of its aimed guns decides how wide the clear
 ## pocket behind it is (guard_cone()), and the slots sit in that pocket (guard_slot(),
 ## mothership_slot()). in_fire_lane() says whether a point lies on the line the ward is
@@ -63,6 +64,11 @@ const BOOST_S := 4.0
 const TRAVEL_FAR := 1200.0
 ## In the jungle the wanted speed is the leader's speed plus this (world units a second).
 const JUNGLE_SPEED_PLUS := 40.0
+## A ship that closes up keeps W full up to this many times the speed asked, so a trace of overspeed does not drop its boost.
+const PUSH_SLACK := 1.05
+## Farther than this (world units) from its place, the first ship of a squadron on a Move boosts to get there (as far as the
+## pilots' own boost key asks).
+const MOVE_BOOST_DIST := 3500.0
 ## More than this many world units from the leader for STRAGGLER_TICKS ticks, a wingman goes
 ## home.
 const STRAGGLER_DIST := 6000.0
@@ -236,6 +242,32 @@ static func catching_up(dist: float, s: float) -> bool:
 ## both its own place and the slot.
 static func may_boost(dist: float, s: float, open_at_ship: bool, open_at_slot: bool) -> bool:
 	return dist > BOOST_S * s and open_at_ship and open_at_slot
+
+
+## Does `ship`, `d` from its place, close up by boosting? It does when the unit it follows (`led`; null: none) is a ship that
+## boosts or its place is beyond the catch-up distance of spacing `s`, or with `far` (a long Move). Never without a booster, off
+## open ground (`open`) or on the lane road (Ship.slip). The battery floor holds back only the key, so the ship never brakes for it.
+static func closes_up(ship: Ship, led: Variant, d: float, s: float, open: bool, far := false) -> bool:
+	var wants := far or (is_instance_valid(led) and (catching_up(d, s) or (led is Ship and (led as Ship).boosting)))
+	return wants and open and ship.can_boost and not ship.slip
+
+
+## Set the sticks of `ship` for the velocity `wanted`. While it closes up (closes_up()) and wants more than its ordinary top
+## speed, W is full until it has that speed along its nose, so that the boost engages.
+static func drive(ship: Ship, wanted: Vector2, closing: bool) -> void:
+	# stick_values() written out, with the heading and the nose worked out once for both uses. The Vector2 is kept: it
+	# cuts both sticks to 32 bits, as the call did.
+	var rot := ship.rotation
+	var nose := Vector2.from_angle(rot)
+	var err := wanted - ship.velocity
+	var sticks := Vector2(clampf(err.dot(nose) / FORWARD_PER_SPEED, -1.0, 1.0), clampf(err.dot(Util.port_of(rot)) / STRAFE_PER_SPEED, -1.0, 1.0))
+	var forward := sticks.x
+	if closing:
+		var along := wanted.dot(nose)
+		if along > ship.f_max and ship.velocity.dot(nose) <= along * PUSH_SLACK:
+			forward = 1.0
+	ship.controls.forward = forward
+	ship.controls.strafe = sticks.y
 
 
 ## True when a wingman `dist` from its slot should fly by the route finder: very far, or a rock

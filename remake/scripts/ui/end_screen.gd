@@ -90,7 +90,7 @@ func _ready() -> void:
 	var enemy_mult := Difficulty.tag_mult(world)
 	$Center/Card/Col/Difficulty.visible = enemy_mult >= 0.0
 	if enemy_mult >= 0.0:
-		$Center/Card/Col/Difficulty.text = Difficulty.result_line(enemy_mult)
+		$Center/Card/Col/Difficulty.text = Difficulty.result_line(enemy_mult, Difficulty.tag_level(world))
 	# Step 3: one column of totals per team.
 	for t in 2:
 		_fill_team_totals(t)

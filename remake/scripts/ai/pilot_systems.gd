@@ -12,11 +12,11 @@ extends RefCounted
 ##     target that is still far away), thrusters when the goal is far, and
 ##     balanced the rest of the time;
 ##   - shield focus: the side facing the nearest threat (an enemy ship,
-##     turret or minion within the threat range, or the jungle monster we are
-##     fighting)
+##     turret or minion within the threat range that our team sees, just after a
+##     hit an unseen one too, or the jungle monster we are fighting)
 ##     when we were just hit, or always for large and capital ships;
 ##     otherwise balanced.
-## Only skilled pilots touch the switches: energy routing needs a skill above
+## A pilot touches the switches by skill (both numbers are 0.0, so all do): energy routing needs a skill above
 ## the energy skill number, shield focus a skill above the focus skill number.
 ## (PilotEnergyRules holds those two numbers, the low-hull share, the far-goal
 ## distance and the threat range: one row, read once per think. Rules.ENERGY_*
@@ -77,17 +77,24 @@ func set_energy_and_shields(ship: Ship) -> void:
 	# Step 2: face the shields toward whoever is shooting at us. We turn the
 	# threat's position into the ship's own frame (as if the ship always
 	# pointed east) to find which side it is on: front, rear, left or right.
+	# (A pilot without the skill asks for nothing, so nothing is looked for.)
+	if brain.skill <= float(rules["focus_skill"]):
+		return
 	var want_focus := Rules.FOCUS_BALANCED
-	var threat := world.nearest_enemy(ship.global_position, threat_range, ship.team, func(u: Unit) -> bool: return u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION)
-	# nearest_enemy() skips neutral units, so a jungler hit by a derelict or a
-	# snub fighter found no threat: use the monster we are fighting when it is
-	# close.
-	if threat == null and brain.target != null and is_instance_valid(brain.target) and brain.target.team == Rules.NEUTRAL and brain.target.global_position.distance_to(ship.global_position) < threat_range:
-		threat = brain.target
-	if threat != null and (hit_recently or ship.size_class >= Rules.SIZE_LARGE):
-		var local := ArmourSections.from_spine((threat.global_position - ship.global_position).rotated(-ship.rotation), ship.spine_len, ship.spine_off)
-		var zone := ShieldZones.zone_for_local(local)
-		want_focus = [Rules.FOCUS_FRONT, Rules.FOCUS_REAR, Rules.FOCUS_LEFT, Rules.FOCUS_RIGHT][zone]
+	# Only a ship just hit, or a large one, turns its shields to a threat: for every other one the answer is Balanced
+	# whoever is near, so the search for a threat is made only when it counts.
+	if hit_recently or ship.size_class >= Rules.SIZE_LARGE:
+		# Only enemies our team sees; but a hit is felt, so just after one the unseen count too.
+		var threat := world.nearest_enemy(ship.global_position, threat_range, ship.team, func(u: Unit) -> bool: return (hit_recently or u.visible_to(ship.team)) and (u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION))
+		# nearest_enemy() skips neutral units, so a jungler hit by a derelict or a
+		# snub fighter found no threat: use the monster we are fighting when it is
+		# close.
+		if threat == null and brain.target != null and is_instance_valid(brain.target) and brain.target.team == Rules.NEUTRAL and brain.target.global_position.distance_to(ship.global_position) < threat_range:
+			threat = brain.target
+		if threat != null:
+			var local := ArmourSections.from_spine((threat.global_position - ship.global_position).rotated(-ship.rotation), ship.spine_len, ship.spine_off)
+			var zone := ShieldZones.zone_for_local(local)
+			want_focus = [Rules.FOCUS_FRONT, Rules.FOCUS_REAR, Rules.FOCUS_LEFT, Rules.FOCUS_RIGHT][zone]
 	# Ask only when it differs from the current focus.
-	if brain.skill > float(rules["focus_skill"]) and want_focus != ship.shields.focus:
+	if want_focus != ship.shields.focus:
 		c.focus_request = want_focus

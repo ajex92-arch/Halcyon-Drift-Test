@@ -17,8 +17,10 @@ extends Label
 const TEXT_SIZE := 14
 ## The strip's width (pixels), centred under the top bar.
 const WIDTH := 360.0
-## How far (pixels) from the top of the screen the strip sits (under the top bar).
+## Where the strip starts, pixels from the top of the screen, until _place() puts it under the top bar.
 const TOP := 66.0
+## Pixels between the strip and the piece above it.
+const GAP := 2.0
 
 ## The world the words are read from.
 var world: World
@@ -42,14 +44,43 @@ func setup(w: World) -> void:
 	visible = false
 
 
-## Every frame: show for a pilot seat while the match is played, and keep the words current.
+## The strip's own rule: it shows for a pilot seat while the match is played. HudLayout.panel_top() asks this, not
+## `visible`, so the room is kept from the first layout pass, before this node's first frame.
+func will_show() -> bool:
+	return world != null and world.human != null and world.human_role == "pilot" and world.phase == "play"
+
+
+## Every frame: show by that rule, and keep the words current.
 func _process(_dt: float) -> void:
-	var show_it := world != null and world.human != null and world.human_role == "pilot" and world.phase == "play"
+	var show_it := will_show()
+	var was := visible
 	visible = show_it
 	if show_it:
 		var words := line_of(world, world.human_team)
 		if words != text:
 			text = words
+		_place()
+	# Showing or hiding changes the room over the big panels: have them laid out again in this same frame.
+	if visible != was:
+		var layout_hud := get_parent() as Hud
+		if layout_hud != null and layout_hud.layout != null:
+			layout_hud.layout.apply()
+
+
+## Sit centred under the top bar, however tall it is (the wave line, the difficulty word), and under the practice score
+## line while that shows. HudLayout.panel_top() leaves the same room over the big panels.
+func _place() -> void:
+	var hud := get_parent() as Hud
+	if hud == null or hud.top_bar == null:
+		return
+	var bar := hud.top_bar.get_global_rect()
+	var y := bar.end.y
+	var score := hud.get_node_or_null("PracticeStatus") as Control
+	if score != null and score.visible:
+		y = maxf(y, score.get_global_rect().end.y)
+	var want := Vector2(bar.position.x + (bar.size.x - size.x) * 0.5, y + GAP)
+	if position.distance_to(want) > 0.5:
+		position = want
 
 
 ## The words of the strip for team `team` of world `w`: "<building> | <researching> | <used>/<limit>" with a part left out

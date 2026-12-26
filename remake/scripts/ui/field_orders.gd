@@ -3,7 +3,7 @@ extends RefCounted
 ## WHAT THIS IS: the orders the Admiral gives while flying (field mode and mode 3) from the fleet wheel (OrderWheel):
 ## Move here, Hold here, Stop, Defend here (the snapped point under the mouse), Escort me (the Admiral's own ship) and Push this lane
 ## (the lane under the mouse) and Retreat (fly home and dock) to the chosen squadrons, and the hulls of the build strip. The wheel's
-## other slice (Attack-move) is an order that comes with a later stage: it sends nothing and answers with the "later stage" text.
+## other slice (Attack-move) is an order that is not built: it sends nothing and answers with the "Unavailable" text.
 ##
 ## HOW IT WORKS: only static functions that take the World, so a script (the order replay test) can use them with no
 ## HUD. Every order is `world.orders.submit(Order.make(kind, team, Rules.ADMIRAL_SEAT, true, ...))` with human = true,
@@ -34,6 +34,33 @@ static func ids_for(overlay: CommandOverlay, world: World) -> Array[int]:
 		for rec: Squad in RtsSelect.our_squads(world, world.human_team):
 			ids.append(rec.id)
 	return ids
+
+
+## Give order `name` of the wheel to the ships of the build row picked on the map layer, as their first order
+## (RtsSquadOrders.send_first(); no squadron that exists gets anything). Hold and Retreat cannot be a first order. Returns
+## the refusal text, "" when it went in; the answer line of the map layer then says what was given.
+static func give_first(overlay: CommandOverlay, world: World, name: String, aim: Vector2) -> String:
+	match name:
+		"move":
+			return RtsSquadOrders.send_first(overlay, OrderKinds.MOVE, "point", aim)
+		"stop":
+			return RtsSquadOrders.send_first(overlay, OrderKinds.STOP, "none", 0)
+		"defend":
+			return RtsSquadOrders.send_first(overlay, OrderKinds.DEFEND, "point", GoalPoints.snap(world, aim))
+		"escort":
+			var me: Ship = world.human.ship if world.human != null else null
+			if me == null or not is_instance_valid(me) or not me.alive:
+				return OrderKinds.TEXT_GONE_UNIT
+			return RtsSquadOrders.send_first(overlay, OrderKinds.ESCORT, "unit", me.uid)
+		"push":
+			var lane := GoalPoints.lane_at(world, aim)
+			if lane == "":
+				return "%s: no lane there" % OrderKinds.TEXT_VALUE
+			return RtsSquadOrders.send_first(overlay, OrderKinds.PUSH_LANE, "lane", lane)
+		"hold", "retreat":
+			overlay.next_mode = "replace"
+			return RtsSquadOrders.TEXT_NOT_BUILT
+	return OrderKinds.TEXT_UNBUILT
 
 
 ## Give order `name` ("move", "hold", "stop", "defend", "escort", "push" or "retreat") to squadrons `ids`, `aim` being the world point Move goes to. Returns the
@@ -107,7 +134,7 @@ static func queue_hull(world: World, view: CommandView, hull: String, shift: boo
 	if made == 0:
 		return why
 	var name := str(Ships.HULLS[hull]["label"])
-	return "%s%s%s" % [QUEUED, name if made == 1 else "%d %s items" % [made, name], "" if why == "" else " (then: %s)" % why]
+	return "%s%s%s" % [QUEUED, name if made == 1 else "%d %s orders" % [made, name], "" if why == "" else " (then: %s)" % why]
 
 
 ## Did the text queue_hull() returned say something was queued (not a refusal)?

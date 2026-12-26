@@ -22,7 +22,9 @@ extends Node
 ## folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --all-ai --seed=301 --skill-jitter --test=kill_audit --secs=1800
 ##
-## HOW TO READ THE OUTPUT: one "KILL_AUDIT_JSON {...}" line: seed, minutes
+## HOW TO READ THE OUTPUT: one "KILL_AUDIT_JSON {...}" line: seed, map (the
+## map played, "standard" or "trace"), "overloads_started" and "vents_started"
+## (how many the match had), minutes
 ## played, whether the match ended and who won (team 0 = Aurelian, 1 =
 ## Vhorr, -1 = none), "kills" (weapon family -> class -> number), "deaths_by"
 ## (cause -> number of pilot ship deaths), "big" (one entry per big ship
@@ -161,6 +163,8 @@ func _physics_process(_dt: float) -> void:
 			var e: Array = damage[fam]
 			rounded[fam] = [snappedf(float(e[0]), 1.0), snappedf(float(e[1]), 1.0)]
 		print("KILL_AUDIT_JSON ", JSON.stringify({"probe": "kill_audit", "seed": int(Game.opt("seed", -1)),
+			"map": str(MapLayout._plan.id), "overloads_started": int(Game.usage.get("overloads_started", 0)),
+			"vents_started": int(Game.usage.get("vents_started", 0)),
 			"minutes": snappedf(world.time / 60.0, 0.01), "ended": world.phase != "play", "winner": world.winner,
 			"kills": kills, "deaths_by": deaths_by, "big": big, "turrets_lost": turrets_lost,
 			"motherships_lost": motherships_lost, "damage": rounded}))

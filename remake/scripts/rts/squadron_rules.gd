@@ -46,10 +46,19 @@ const ROAM_SCAN := 2000.0
 
 ## A guide this close to its anchor counts as arrived, and the ships hold slots round the anchor.
 const ANCHOR_NEAR := 300.0
-## A guide farther than this from its anchor is on its way again (the arrived mark is dropped).
+## A guide farther than this from its anchor is on its way again (the arrived mark is dropped); under "move_net" a guide
+## that has arrived is measured from its own place in the shape, not from the anchor.
 const ANCHOR_FAR := 900.0
 ## A one-off Move ends when the guide is this close to the point (and no enemy has been near for RESUME_TICKS).
 const MOVE_END := 600.0
+## The unpark job (the fleet layer's own Attack) ends when the team has not seen the target for this many ticks, 3 s (DRAFT).
+const UNPARK_UNSEEN_TICKS := 180
+## The unpark job ends when the squadron's centre is more than this far (world units) from where it stood as the job began (DRAFT).
+const UNPARK_LEASH := 4000.0
+## A person's Attack on a ship or a drone ends when the team has not seen the target for this many ticks, 5 s (DRAFT).
+const CHASE_UNSEEN_TICKS := 300
+## ... or when the squadron's centre is farther from where the job began than the target was then, plus this (DRAFT).
+const CHASE_PAST := 3000.0
 ## While any member is catching up the guide flies at this fraction of the throttle.
 const CATCH_THROTTLE := 0.85
 ## An enemy that hurt a member this many seconds ago still counts for "return fire".
@@ -68,13 +77,39 @@ const FRONT_BAND := 2500.0
 
 ## A guide that gains less than this on its anchor ...
 const BLOCKED_GAIN := 300.0
-## ... in this many ticks counts as blocked (no route).
+## ... in this many ticks counts as blocked (no route). (A heavy hull of a person under "move_net" has NET_TICKS: it
+## may need longer than this to turn round and get under way.)
 const BLOCKED_TICKS := 600
 ## A blocked squadron tries again every this many ticks.
 const RETRY_TICKS := 1800
+## Under "move_net": a person's Move that comes no BLOCKED_GAIN nearer its point, on the way still to fly, in this many
+## ticks, with no enemy in reach, is blocked too.
+const NET_TICKS := 1200
+## A route of the leading ship counts as its way to the point while its goal is this near the point (a new point within
+## this distance of the old one keeps the old route: wingman_ai.gd's ROUTE_GOAL_STEP).
+const NET_ROUTE_NEAR := 2500.0
+## The most times one order's count starts again because its way changed (a route come or gone, a longer road).
+const NET_AGAIN := 3
+## Under "move_net": a person's squadron says "blocked" at most once for one order in this many ticks.
+const BLOCKED_SAY := 3600
+## A person's order to a point goes this far past a ship's radius from every rock, or to the nearest place that does.
+const ROCK_PAD := 30.0
+## That place is looked for on rings this far apart round the point,
+const FREE_STEP := 25.0
+## this many rings (so up to 2,500 away),
+const FREE_RINGS := 100
+## at this many places on each ring.
+const FREE_SPOKES := 48
 
 ## Goal order words (the same words as the order kinds).
 const GOAL_KINDS := [OrderKinds.DEFEND, OrderKinds.ESCORT, OrderKinds.PUSH_LANE]
+
+
+## True: an away deputy's fleet layer leaves alone a squadron whose standing order is a person's Move, Hold, Attack or
+## Stop (AdmiralFleet.free_squads()). False: it may order them.
+const DEPUTY_LEAVES_ORDERED := true
+## The order kinds that end a squadron's goal when a person gives them as a plain order (SquadOrders).
+const GOAL_ENDERS: Array[String] = [OrderKinds.MOVE, OrderKinds.ATTACK]
 
 
 ## Is `kind` one of the goal order words (Defend, Escort, Push lane)?

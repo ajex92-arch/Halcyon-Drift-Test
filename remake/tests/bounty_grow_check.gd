@@ -96,6 +96,9 @@ var _size_mismatch := 0
 ## minion waves and listens to the payments; the live case adds its hook.
 func setup(w: World) -> void:
 	world = w
+	# This check is of the plain kill pay. The catch-up switch of the standard rules replaces the streak bonus: put it aside.
+	w.bounty_hooks.clear()
+	Game.tunables.erase("shutdown_per_streak")
 	_case = str(Game.opt("bounty-case", "logic"))
 	if _case == "live":
 		_secs = float(Game.opt("secs", 900.0))

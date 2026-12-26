@@ -10,7 +10,7 @@ extends Node
 ## boosts, the stand-in numbers, the four new words and the recorder's shot count. The third stage
 ## holds the computer pilots: a computer-flown Lance facing a still enemy presses and lands the
 ## bolt, and does not press with a rock on the line. The fourth stage holds the hull: the radius,
-## the size class, the handling floors and the numbers the user chose (hull, shield, turn).
+## the size class, the handling floors and the chosen numbers (hull, shield, turn).
 ##
 ## HOW IT WORKS: setup() freezes the match and starts the run on the next frame. Each case makes
 ## real ships (launched like a player's) and calls the real code: Ship._requests() for the ability
@@ -342,7 +342,7 @@ func _case_energy() -> void:
 
 
 ## B5 (1 check): a press during the delay or during the recharge does nothing and is not kept
-## (the user's choice): presses on ticks 0, 2 (in the delay), 20 (in the recharge) and 130 (after
+## (the chosen rule): presses on ticks 0, 2 (in the delay), 20 (in the recharge) and 130 (after
 ## it) give bolts on ticks 6 and 136 only, none when the recharge ends.
 func _case_early_press() -> void:
 	var s := _lance()
@@ -489,13 +489,13 @@ func _case_boost() -> void:
 	_expect(ok, "recharge ticks %d at 1.0 and %d at 1.25 (90 and 72 wanted), damage %s and %s (63 both wanted)" % [n1, n2, str(damage[1.0]), str(damage[1.25])])
 
 
-## B19 (1 check): the bolt's range is 800 (the user's choice), in the weapon row and as the reach.
+## B19 (1 check): the bolt's range is 800 (the chosen value), in the weapon row and as the reach.
 func _case_range() -> void:
 	var d: Dictionary = Weapons.WEAPONS["lance_beam"]
 	_expect(is_equal_approx(float(d.get("range", 0.0)), 800.0) and is_equal_approx(Weapons.reach(d), 800.0), "the Lance bolt's range is %s, reach %s (800 wanted)" % [str(d.get("range", "none")), str(Weapons.reach(d))])
 
 
-## B20 (4 checks): the four words the user chose: the research name, the weapon's name, the kill
+## B20 (4 checks): the four chosen words: the research name, the weapon's name, the kill
 ## legend's text and the shot-down line's weapon name.
 func _case_words() -> void:
 	var research := String((Tech.TECHS["lanceBeams"] as Dictionary).get("label", ""))
@@ -523,7 +523,7 @@ func _case_numbers() -> void:
 ## floor and the widening, with the table's own numbers: against the Fighter the Lance's top speed
 ## and turn rate are at most 600 / 640 and 2.9 / 3.2 (so the Lance is never as agile as the
 ## Fighter), and its turn share is below its speed share (the turn falls further than the speed).
-## B23: the numbers the user chose, one check a key: radius 15 (a stand-in until the measurement),
+## B23: the chosen numbers, one check a key: radius 15 (a stand-in until the measurement),
 ## hull 130, shield 240, drawn length 30 (as today) and turn 2.6.
 func _case_hull() -> void:
 	var row: Dictionary = Ships.HULLS["lance"]

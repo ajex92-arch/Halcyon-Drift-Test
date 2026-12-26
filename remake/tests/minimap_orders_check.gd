@@ -311,7 +311,7 @@ func _exit_tree() -> void:
 	var q := world.orders
 	# A replay that was asked for but could not start (the log file is missing or unreadable) would fall into the non-replay branch
 	# below and blame the wrong thing; this names the real cause.
-	if Game.opt("replay") is String or Game.opt("admiral-replay") is String:
+	if Game.options.has("replay") or Game.options.has("admiral-replay"):
 		_check("scripted: the replay started (the log could be read)", q.replay != null)
 	var replaying := q.replay != null
 	if not replaying:
@@ -340,4 +340,15 @@ func _exit_tree() -> void:
 		_check("scripted: the replay's header agreed with the match", r.header_ok)
 		_check("scripted: no fingerprint line differed (%d differ)" % r.mismatches, r.mismatches == 0)
 		_check("scripted: every order of the log was played (%d left over)" % r.left_over(), r.left_over() == 0)
+		# A recording cut short has no whole end line ("<tick> <units> <hash8>"), and a playback of a human's recording that was
+		# not asked to stop early ends on that tick. (A computer Admiral's playback does not stop by itself.)
+		var end := str(r.data.get("end", ""))
+		var words := end.split(" ", false)
+		var whole := words.size() == 3 and words[0].is_valid_int() and words[1].is_valid_int() and words[2].length() == 8
+		_check("scripted: the recording's end line is whole (\"%s\")" % end, whole)
+		if whole and not r.as_computer and r.until < 0.0:
+			_check("scripted: the run ended on the recording's last tick (%d, recorded %s)" % [world.tick_count, words[0]], world.tick_count == int(words[0]))
+		# The playback's own verdict is given when the queue closes (the first call wins): close it here, then read it.
+		q.close(world)
+		_check("scripted: the playback's own verdict", r.verdict_ok)
 	print("minimap_orders_check: %d failures (%d checks)" % [fails, checks])

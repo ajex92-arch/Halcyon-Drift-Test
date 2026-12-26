@@ -26,7 +26,7 @@ extends RefCounted
 ##   route    a button, menu or panel that does the same with the mouse; "" is
 ##            allowed for now and counted as a warning by the key check
 ##   since    the stage that makes the row work: "today", "RT2" or "wingmen" (LIVE_STAGES)
-##            work now; any later name only labels the "comes with" column
+##            work now; the pages call a row of any other stage (COMES_WITH) unavailable
 ##   group    where the page files it: Camera, Selection, Orders, Build, Base,
 ##            Pilot or Shared
 ## and, only when they differ from the default:
@@ -41,9 +41,8 @@ extends RefCounted
 ##   web_skip key texts left out in the web build (the browser keeps F11)
 ##   note     one more plain line for the page
 ## Only rows whose stage is in LIVE_STAGES, in the shared and flying modes,
-## become InputMap actions (KeyMap.apply_to_input_map); the other modes and
-## every link row are data for the page and the check until the screens that use
-## them are built.
+## become InputMap actions (KeyMap.apply_to_input_map); the command view reads
+## the keys of the home, wheel and board rows itself (KeyMap.effective_keys).
 ##
 ## PRESETS are groups of alternative key sets for part of the game. Each
 ## preset lists, per mode, the rows it changes: "action": "KEY1|KEY2", or a
@@ -80,6 +79,7 @@ const COMES_WITH := {
 	"RT10": "the research board",
 	"RT11": "the team wheel",
 	"RT12": "squadron groups",
+	"later": "a later stage",
 }
 
 ## Notes on Vent (the pilot's vent key, bound to Z): the flying row "vent" has keys "Z".
@@ -196,10 +196,10 @@ const ROWS := [
 	{"id": "team_wheel", "mode": "home", "label": "Team wheel", "keys": "T|Mouse4", "route": "Team strip", "since": "RT11", "group": "Shared"},
 	# The command card: every action of the card, unbound here; the chosen layout (PRESETS) gives them keys.
 	{"id": "order_move", "mode": "home", "label": "Move", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
-	{"id": "order_attack_move", "mode": "home", "label": "Attack-move", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
+	{"id": "order_attack_move", "mode": "home", "label": "Attack-move", "keys": "", "route": "Command card", "since": "later", "group": "Orders", "page": "orders"},
 	{"id": "order_hold", "mode": "home", "label": "Hold position", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_stop", "mode": "home", "label": "Stop", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
-	{"id": "order_patrol", "mode": "home", "label": "Patrol", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
+	{"id": "order_patrol", "mode": "home", "label": "Patrol", "keys": "", "route": "Command card", "since": "later", "group": "Orders", "page": "orders"},
 	{"id": "order_retreat", "mode": "home", "label": "Retreat and dock", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_defend", "mode": "home", "label": "Defend (guard) a point or structure", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_goal", "mode": "home", "label": "Goal (then click the target)", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
@@ -211,7 +211,7 @@ const ROWS := [
 	{"id": "order_merge", "mode": "home", "label": "Merge short squadrons", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_full_assault", "mode": "home", "label": "Full assault", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
 	{"id": "order_full_retreat", "mode": "home", "label": "Full retreat", "keys": "", "route": "Command card", "since": "RT4", "group": "Orders", "page": "orders"},
-	{"id": "order_rally_all", "mode": "home", "label": "Rally all", "keys": "", "route": "Command card", "since": "RT13", "group": "Orders", "page": "orders"},
+	{"id": "order_rally_all", "mode": "home", "label": "Gather fleet", "keys": "", "route": "Command card", "since": "RT13", "group": "Orders", "page": "orders"},
 	{"id": "build_scout", "mode": "home", "label": "Scout squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
 	{"id": "build_fighter", "mode": "home", "label": "Fighter squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
 	{"id": "build_lance", "mode": "home", "label": "Lance squadron", "keys": "", "route": "Command card", "since": "RT4", "group": "Build", "page": "build"},
@@ -233,9 +233,9 @@ const ROWS := [
 	{"id": "base_repair", "mode": "home", "label": "Repair bay tool", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
 	{"id": "base_ward", "mode": "home", "label": "Ward tool", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
 	{"id": "base_waypoint", "mode": "home", "label": "Waypoint tool", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
-	{"id": "base_rally", "mode": "home", "label": "Rally point for new ships", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
+	{"id": "base_rally", "mode": "home", "label": "New ships", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
 	{"id": "base_move", "mode": "home", "label": "Move the mothership", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
-	{"id": "base_cancel", "mode": "home", "label": "Cancel the newest item", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
+	{"id": "base_cancel", "mode": "home", "label": "Cancel the newest order", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
 	{"id": "base_production", "mode": "home", "label": "Production panel open or closed", "keys": "", "route": "Command card", "since": "RT4", "group": "Base", "page": "base"},
 
 	# --- wheel: while X is held (the Admiral's fleet wheel is open): the build strip's digits ---------------
@@ -265,10 +265,9 @@ const MASS_KEY_RALLY := "Ctrl+Y"
 ## is {label, text (one plain line under the picker), rows: {mode: {action: ...}}}.
 ## "home_layout" is the home keys: B (W A S D move the camera, a 3x3 grid R T Y / F G H
 ## / V B N beside them), A (the classic grid Q W E R / A S D F / Z X C V, the camera on
-## the arrows) and C (a letter for each order, no grid). Until the command view exists
-## the home layouts change the page, the Keys help page and the key check, not what a key
-## does in play. "wing_commands" (the second group) does change play: preset B sends
-## the wing orders.
+## the arrows) and C (a letter for each order, no grid). The command card reads the
+## chosen home layout's keys live (ui/rts/command_card.gd). "wing_commands" (the second
+## group) is the pilot's: preset B sends the wing orders.
 const PRESETS := [
 	{
 		"id": "home_layout",
@@ -293,7 +292,7 @@ const PRESETS := [
 			},
 			"A": {
 				"label": "A: the classic grid Q W E R / A S D F / Z X C V",
-				"text": "The command card sits on Q W E R / A S D F / Z X C V with the classic letters (A attack-move, S stop, D defend, F escort, R retreat), X is the order wheel, and the camera moves on the arrow keys.",
+				"text": "The command card sits on Q W E R / A S D F / Z X C V with the classic letters (S stop, D defend, F escort, R retreat), X is the order wheel, and the camera moves on the arrow keys.",
 				"rows": {"home": {
 					"camera_up": "Up", "camera_down": "Down", "camera_left": "Left", "camera_right": "Right", "center_camera": "",
 					"order_move": "Q", "order_hold": "W", "order_patrol": "E", "order_retreat": "R", "order_attack_move": "A",
@@ -309,7 +308,7 @@ const PRESETS := [
 			},
 			"C": {
 				"label": "C: a letter for each order, no grid",
-				"text": "No grid to learn: every order is a word around W A S D (R attack-move, G guard, V patrol, Z hold, F retreat, N merge, Shift+Z stop). The ships are on the number row only. The base tools have no key; use the mouse.",
+				"text": "No grid to learn: every order is a word around W A S D (G guard, Z hold, F retreat, N merge, Shift+Z stop). The ships are on the number row only. The base tools have no key; use the mouse.",
 				"rows": {"home": {
 					"order_attack_move": "R", "order_defend": "G", "order_patrol": "V", "order_hold": "Z", "order_stop": "Shift+Z",
 					"order_retreat": "F", "order_merge": "N", "order_position": "Ctrl+Z", "order_stance": "Ctrl+X",

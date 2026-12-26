@@ -72,12 +72,14 @@ var _rock_rad := 0.0
 var _run_dir := Vector2.RIGHT
 var _run_start := Vector2.ZERO
 var _fighter: Ship
-## What the coast step saw: the smallest gap to the rock, how many ticks the ship touched anything, whether it had stopped when
-## the view closed, whether the view was open at all, and whether the ship was placed.
+## What the coast step saw: the smallest gap to the rock, how many ticks the ship touched anything, the ship's speed at the
+## tick the view opened, the highest speed while it was open, whether the view was open at all, and whether the ship was placed.
 var _min_gap := INF
 var _touches := 0
-var _stopped := false
-## The ship's speed when the view closed (in this match the W press turns the Fighter, so it ends sliding sideways at about 19 units a second past the rock, 277 units off: the coast only brakes motion that is aimed at something solid, so it is judged slow, not stopped; coast_check's Fighter run judges it stopped).
+var _open_speed := 0.0
+var _high_speed := 0.0
+## The ship's speed when the view closed (the coast only brakes motion that is aimed at something solid, so the ship is not
+## asked to have stopped here; coast_check's Fighter run judges that).
 var _end_speed := 0.0
 var _view_ticks := 0
 var _placed := false
@@ -261,13 +263,14 @@ func _coast_tick() -> void:
 		elif at == 1160:
 			Input.action_release("thrust_back")
 	if at == 100:
+		_open_speed = _fighter.velocity.length()
 		world.view_open = true
 	elif at == 1100:
 		_end_speed = _fighter.velocity.length()
-		_stopped = _end_speed < COAST_SPEED * 0.25
 		world.view_open = false
 	if _placed and world.view_open:
 		_view_ticks += 1
+		_high_speed = maxf(_high_speed, _fighter.velocity.length())
 		_min_gap = minf(_min_gap, _fighter.global_position.distance_to(_rock_pos) - _rock_rad - _fighter.radius)
 		if _fighter.get_slide_collision_count() > 0:
 			_touches += 1
@@ -321,7 +324,7 @@ func _exit_tree() -> void:
 		_check_fleet_log(q)
 	# A replay that was asked for but could not start (the log file is missing or unreadable) leaves q.replay empty; without this
 	# check an all-computer row would end with no failure having replayed nothing.
-	if Game.opt("replay") is String or Game.opt("admiral-replay") is String:
+	if Game.options.has("replay") or Game.options.has("admiral-replay"):
 		_check("the replay started (the log could be read)", q.replay != null)
 	if q.replay != null:
 		var r := q.replay
@@ -335,6 +338,17 @@ func _exit_tree() -> void:
 		_check("the replay's header agreed with the match", r.header_ok)
 		_check("no fingerprint line differed (%d differ)" % r.mismatches, r.mismatches == 0)
 		_check("every order of the log was played (%d left over)" % r.left_over(), r.left_over() == 0)
+		# A recording cut short has no whole end line ("<tick> <units> <hash8>"), and a playback of a human's recording that was
+		# not asked to stop early ends on that tick. (A computer Admiral's playback does not stop by itself.)
+		var end := str(r.data.get("end", ""))
+		var words := end.split(" ", false)
+		var whole := words.size() == 3 and words[0].is_valid_int() and words[1].is_valid_int() and words[2].length() == 8
+		_check("the recording's end line is whole (\"%s\")" % end, whole)
+		if whole and not r.as_computer and r.until < 0.0:
+			_check("the run ended on the recording's last tick (%d, recorded %s)" % [world.tick_count, words[0]], world.tick_count == int(words[0]))
+		# The playback's own verdict is given when the queue closes (the first call wins): close it here, then read it.
+		q.close(world)
+		_check("the playback's own verdict", r.verdict_ok)
 	if _coast:
 		_check_coast()
 	if _pos:
@@ -350,13 +364,22 @@ func _check(what: String, ok: bool) -> void:
 
 
 ## The coast step's own verdict (both runs): the Fighter was launched and put by the rock, mode 3 was open for the coast
-## (about 1000 ticks), the ship was coasting slowly when the view closed (under a quarter of its start speed) and nothing on its line was hit.
+## (about 1000 ticks), the ship coasted while it was open (it was not driven, see _coasted()) and nothing on its line was hit.
 ## It does not test the rock guard's brake: the controls are zero while the view is open, so the guard never has to act (coast_check tests it).
 func _check_coast() -> void:
 	_check("the coast step: the Fighter was launched and put by the rock", _placed)
 	_check("the coast step: mode 3 was open for %d ticks" % _view_ticks, _view_ticks >= 900)
-	_check("the coast step: the ship coasted at under a quarter of its start speed when the view closed (speed %.1f)" % _end_speed, _stopped)
+	_check("the coast step: the ship was not driven while the view was open (speed %.1f at the opening, %.1f at the highest, %.1f at the close)" % [_open_speed, _high_speed, _end_speed], _coasted(_open_speed, _high_speed, _end_speed))
+	# The rule must be able to fail: made-up driven ships, one that gains speed and one whose engine holds it.
+	_check("the coast step's rule refuses a made-up driven ship that gains speed", not _coasted(100.0, 140.0, 140.0))
+	_check("the coast step's rule refuses a made-up driven ship that holds its speed", not _coasted(100.0, 100.0, 100.0))
 	_check("the coast step: nothing on its line was hit while the view was open (closest gap to the rock %.0f, %d touches)" % [_min_gap, _touches], _min_gap > 0.0 and _touches == 0)
+
+
+## The coast's own rule, a ship coasts while the view is open, it is not driven: its highest speed in the view is not above
+## the speed at the opening by more than 1.0, and at the close it is under the speed at the opening.
+func _coasted(open_speed: float, high_speed: float, end_speed: float) -> bool:
+	return high_speed <= open_speed + 1.0 and end_speed < open_speed
 
 ## An all-computer --order-log run whose Admiral has the fleet play on (RT8 build 8c): its log must hold at least one delayed fleet
 ## order, a computer line with the d word (the decision tick), or the replay of it proves nothing about the delay, and (build 8d) at

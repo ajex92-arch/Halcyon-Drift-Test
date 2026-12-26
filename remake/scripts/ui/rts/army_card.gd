@@ -94,11 +94,14 @@ func _place_tag() -> void:
 ## Write snapshot `d`: {kind, key, tag, count, state ("" or a sign of RtsGlyphs), hull (0..1 or -1 for no bar), danger, picked,
 ## tip, odds ("", "win", "even" or "loss": the win-odds mark, optional)}. Only what differs from the last snapshot is written.
 func show_data(d: Dictionary) -> void:
+	# The record and the tooltip follow every snapshot: they can change while nothing the card draws does.
+	data = d
+	if tooltip_text != str(d["tip"]):
+		tooltip_text = str(d["tip"])
 	var sig := "%s|%s|%s|%s|%s|%d|%s|%s|%d|%s" % [d["kind"], d["key"], d["tag"], d["count"], d["state"], int(float(d["hull"]) * 50.0), d["danger"], d["picked"], int(size.x), d.get("odds", "")]
 	if sig == _shown:
 		return
 	_shown = sig
-	data = d
 	kind = str(d["kind"])
 	RtsBeat.set_if_changed(_key, str(d["key"]))
 	RtsBeat.set_if_changed(_tag, str(d["tag"]))
@@ -108,7 +111,6 @@ func show_data(d: Dictionary) -> void:
 	var muted := kind == "save"
 	_tag.add_theme_color_override("font_color", Palette.MIST if muted else Palette.ICE)
 	theme_type_variation = &"RtsRowPicked" if bool(d["picked"]) else &"RtsCell"
-	tooltip_text = str(d["tip"])
 	_art.queue_redraw()
 
 

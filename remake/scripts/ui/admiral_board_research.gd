@@ -102,6 +102,12 @@ static func tech_card(b: AdmiralBoard, id: String, w: float) -> CardButton:
 	c.foot.add_theme_font_size_override("font_size", 11)
 	c.foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	UiKit.pin_width(c.foot, w - 20.0)
+	# A bomber's research says on its card which bomber it unlocks.
+	for hull_id: String in TechEffects.hulls_unlocked_by(id):
+		if Ships.has_role(hull_id, "torpedo"):
+			c.sub.add_theme_font_size_override("font_size", 11)
+			UiKit.pin_width(c.sub, w - 20.0)
+			c.set_lines(String(d["label"]), "Unlocks the %s" % Ships.HULLS[hull_id]["label"], "")
 	# A click researches it, if we may give orders.
 	c.pressed.connect(func() -> void:
 		if b._ok():
@@ -118,15 +124,24 @@ static func tech_card(b: AdmiralBoard, id: String, w: float) -> CardButton:
 	return c
 
 
-## The details line of research `id` for team `ts`: "Name (cost, time): blurb", then the plain before-and-after lines of what
-## it gives (TechEffects.lines) joined with " · ", and "Done" first among them once it is finished.
+## The details line of research `id` for team `ts`: "Name (cost, time): blurb", then "Done" and TechEffects.lines, joined
+## with " · ". An unlock the blurb says is not said again; a hull not in Ships.ORDER is said to be bought in the hangar.
 static func _tip(ts: TeamState, id: String) -> String:
 	var d: Dictionary = Tech.TECHS[id]
+	var blurb: String = Tech.blurb(id)
 	var parts: Array[String] = []
 	if ts.done.has(id):
 		parts.append("Done")
-	parts.append_array(TechEffects.lines(ts, id))
-	return "%s (%d, %ds): %s · %s" % [d["label"], int(d["cost"]), int(d["time"]), Tech.blurb(id), " · ".join(parts)]
+	var said := blurb.contains("Unlocks the ")
+	for l: String in TechEffects.lines(ts, id):
+		if not (said and l.begins_with(str(TechEffects.ROWS["unlock_ship"]["label"]))):
+			parts.append(l)
+	for hull_id: String in TechEffects.hulls_unlocked_by(id):
+		if not Ships.ORDER.has(hull_id):
+			parts.append("Pilots buy it in the hangar")
+			break
+	var line := "%s (%d, %ds): %s" % [d["label"], int(d["cost"]), int(d["time"]), blurb]
+	return line if parts.is_empty() else "%s · %s" % [line, " · ".join(parts)]
 
 
 ## Update every research-type card on board `b`: module cards ("fac:"),

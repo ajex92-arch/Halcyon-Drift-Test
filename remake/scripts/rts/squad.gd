@@ -72,8 +72,9 @@ var order_list: Array = []
 ## The goal a bought squadron is working towards, as a Dictionary: {kind, target_kind, target, tick, settings, phase}. kind is
 ## Defend, Escort or Push lane (the order words), target_kind and target are the order's (a whole-number point, a unit
 ## id or a lane id), tick the tick it applied, settings {} and phase a short word the think may note. Empty means no goal.
-## A Hold keeps it and pauses it, a one-off Move or Attack goes back to it when it ends, a Stop or a new goal clears it. Set by
-## the goal order path (SquadOrders); read by SquadronThink.
+## A Hold keeps it and pauses it, a person's plain Move or Attack cancels it (SquadronThink.person_rules()), any other
+## one-off Move or Attack goes back to it when it ends, a Stop or a new goal clears it. Set by the goal order path
+## (SquadOrders); read by SquadronThink.
 var goal: Dictionary = {}
 
 ## How many ships of the record are inside the mothership (docked after a Retreat). They are not in `member_uids`, which keeps
@@ -109,6 +110,15 @@ var wing_id: int = -1
 ## For a wing: the formation slot, 0 to 2. It never changes while the wingman lives.
 ## For any other kind: -1. Set by the maker.
 var slot_index: int = -1
+
+## For a wing bought in the wing shop: what its owner paid for it, in whole credits (0 for the free Scout and for
+## an unlocked pilot); -1 for a wingman that was not bought (a test wing, or a place whose wingman was sold). Set by
+## Squads.buy_wingman(), read by Squads.sell_wingman().
+var paid: int = -1
+
+## For a wing: true once the wingman has launched (Squads.launch_wingman()); a sale then gives back Rules.SELL_BACK
+## of what was paid (Ledger.refund()). Squads.buy_wingman() sets it back to false for a new wingman.
+var flown: bool = false
 
 ## The squad engine's and the new brain's private notes (the plan SquadronThink writes: mode, anchor, target, leash and more,
 ## see its header): smoothed heading, straggler, re-form, regroup

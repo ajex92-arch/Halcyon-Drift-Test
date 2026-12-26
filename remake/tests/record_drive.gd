@@ -4,7 +4,7 @@ extends Node
 ## the special, kit, shield focus and energy routing, flies home to dock, shops in the hangar and
 ## launches again), so that a recording has every kind of `c` and `b` line in it. The same test,
 ## started with --replay=<recording>, does not play: it only checks that the replay reproduced
-## the match.
+## the match (and a --replay that could not be read is a failure, not a match it plays).
 ##
 ## HOW IT WORKS: setup() adds the det_hash test as its child (it prints the hash lines the
 ## recorded run and its replay are compared by) and, when no replay is running, starts playing.
@@ -15,8 +15,12 @@ extends Node
 ## thrust, fires when the target is close and taps the other keys on a fixed schedule. Nothing here
 ## draws a random number from the game's shared sequence. When the run ends it prints "record_drive: N
 ## failures": playing, it checks that the recording is on and has `c` and `b` lines; replaying, that
-## the replay compared fingerprints, that the header agreed, that none differed and that every order,
-## control and command of the recording was played (with --replay-until: that it stopped there).
+## the replay compared fingerprints, that the header agreed, that none differed, that every order,
+## control and command of the recording was played, and that the recording was made by the wanted
+## build and ended on the tick the run ended on (with --replay-until: that it stopped there). The wanted
+## build: with --rec-build=<id> the recording must name exactly that one; without it this run's own
+## build, where a recording that names none passes, and a run whose own build is unknown compares
+## nothing and says "build not compared: this run's build is unknown".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program; the recording lands in <dir>):
 ##   record: godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --seed=7 --secs=330 --record --recordings-dir=<dir> --record-name=drive1 --test=record_drive
@@ -46,6 +50,9 @@ var _release := {}
 var _fire_until := 0
 ## How many ships the pilot has launched in this run.
 var _launches := 0
+## The number carried from one "exact" line to the next, and the tick of the last one.
+var _exact := 0
+var _exact_tick := -1
 
 
 ## main.gd calls this once, right after the World is built.
@@ -56,11 +63,12 @@ func setup(w: World) -> void:
 	_det = load("res://tests/det_hash.gd").new()
 	add_child(_det)
 	_det.call("setup", w)
-	_driving = not w.orders.replaying
+	_driving = not Game.options.has("replay")
 
 
 ## Godot calls this every tick, before the World's: play the human's seat.
 func _physics_process(_dt: float) -> void:
+	_note_exact()
 	if world == null or not _driving or world.human == null:
 		return
 	var n := world.tick_count
@@ -76,6 +84,19 @@ func _physics_process(_dt: float) -> void:
 		_fly(n, h.ship)
 	else:
 		_stop_keys()
+
+
+## Every 60 ticks, playing or replaying: a number over every unit's kind, team, place, rotation, velocity and hull as bytes,
+## carried on from the last one (the log's fingerprint rounds places). Two runs of one recording must print the same lines.
+func _note_exact() -> void:
+	if world == null or world.tick_count % 60 != 0 or world.tick_count == _exact_tick:
+		return
+	_exact_tick = world.tick_count
+	for u in world.units:
+		if not is_instance_valid(u):
+			continue
+		_exact = hash([_exact, var_to_bytes([u.kind, u.team, u.global_position, u.rotation, u.velocity, u.hull])])
+	print("record_drive: exact %d %d" % [world.tick_count, _exact])
 
 
 ## Docked: every 90 ticks buy something from a rotation (some purchases are refused: that is
@@ -206,8 +227,10 @@ func _exit_tree() -> void:
 		return
 	if _driving:
 		_check_recording(q)
-	elif q.replay != null:
-		_check_replay(q)
+	else:
+		_check("the replay started (the log could be read)", q.replay != null)
+		if q.replay != null:
+			_check_replay(q)
 	print("record_drive: %d failures" % fails)
 
 
@@ -255,6 +278,17 @@ func _check_replay(q: OrderQueue) -> void:
 	_check("no fingerprint line differed (%d differ)" % r.mismatches, r.mismatches == 0)
 	_check("no hangar command gave another result (%d differ)" % r.command_diffs, r.command_diffs == 0)
 	_check("flight controls were played (%d ticks)" % r.controls_played, r.controls_played > 100)
+	var logged_build := str(head.get("build", ""))
+	var typed := Game.options.has("rec-build")
+	var wanted := str(Game.opt("rec-build", BuildId.get_id()))
+	if not typed and wanted == BuildId.UNKNOWN:
+		print("build not compared: this run's build is unknown")
+	else:
+		var known := logged_build != "" and logged_build != BuildId.UNKNOWN
+		_check("the recording's build is the wanted one (log %s, wanted %s)" % [logged_build, wanted], logged_build == wanted or (not typed and not known))
+	if r.until < 0.0:
+		var end := str(r.data.get("end", ""))
+		_check("the recording has its end line and the run ended on its tick (end \"%s\", run at tick %d)" % [end, world.tick_count], end != "" and int(end.get_slice(" ", 0)) == world.tick_count)
 	if r.until >= 0.0:
 		_check("the replay stopped at the match time asked for (%.2f, asked %.2f)" % [world.time, r.until], q.replay_stopped() and world.time >= r.until and world.time < r.until + 0.1)
 	else:

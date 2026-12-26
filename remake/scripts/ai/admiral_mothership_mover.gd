@@ -25,9 +25,9 @@ extends RefCounted
 ## AdmiralField asks fallback_due(): while it is due the admiral does not
 ## launch, and a ship in the field is recalled at once. The order then goes
 ## out in the think after the seat is back in the chair.
-## No new order is given while the last move is still under way. Apart from
-## the fall-back when hurt, a new move order comes at most once every
-## 2 minutes (120 s, MOVE_GAP). ADVANCE_FRAC and MOVE_GAP are tuned
+## No new advance is ordered while the last move is still under way; the
+## fall-back when hurt breaks off the trip, once. Apart from it, a new move
+## order comes at most once every 2 minutes (120 s, MOVE_GAP). ADVANCE_FRAC and MOVE_GAP are tuned
 ## numbers: a feature module may change them for one match
 ## ("mothership_advance_frac", "mothership_move_gap"; see Rules.tune).
 ##
@@ -96,23 +96,28 @@ static func fallback_due(world: World, team: int, prof: AdmiralProfile = null) -
 ## Decide whether to move our mothership now, and order the move if so.
 ## (See the notes at the top for the rules.)
 func maybe_move() -> void:
-	# Step 1: no mothership, or it is still flying to its last target
-	# (move_target is "INF", meaning "none", when it isn't moving).
+	# Step 1: no mothership, or the admiral is out in its own ship: no move
+	# order is possible now.
 	var ms := view.own_ms()
-	if ms == null or ms.move_target != Vector2.INF:
+	if ms == null:
 		return
 	var ts := world.teams[team]
-	# The admiral is out in its own ship: no move order is possible now.
 	if not ts.admiral_docked:
 		return
 	# Step 2: under attack or badly hurt: fall back to the home position
-	# (where it started the match).
+	# (where it started the match). The fall-back does not wait for a trip to
+	# end; it is not ordered again while the mothership is already on its way
+	# home, as each order starts the route afresh.
 	var home: Vector2 = world.map.mothership_pos[team]
 	if ms.hull_frac() < prof.f("fallback_hull") or ts.defending(world.time):
-		if fallback_due(world, team, prof):
+		if ms.move_target != home and fallback_due(world, team, prof):
 			AdmiralLog.of(world).expect(team, "MOTHERSHIP_MOVE", "mover.fallback", "pulls the mothership back home", "staying and fighting", "its hull is at %d%% and it is far from home" % roundi(ms.hull_frac() * 100.0))
 			AdmiralLog.of(world).feed(world, team, "The %s mothership is falling back to its home position." % Rules.TEAM_DISPLAY[team])
 			world.command.move_mothership(team, home)
+		return
+	# It is still flying to its last target (move_target is "INF", meaning
+	# "none", when it isn't moving): no new advance until it arrives.
+	if ms.move_target != Vector2.INF:
 		return
 	# Step 3: advance up the mid lane (ADVANCE_LANE) when we're at least
 	# even, whatever lane we are pushing or sieging. That means shorter trips

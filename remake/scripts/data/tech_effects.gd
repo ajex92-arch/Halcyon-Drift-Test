@@ -45,7 +45,7 @@ const ROWS := {
 	"armor": {"label": "Hull", "kind": K_LEVEL, "field": "armor", "unit": ""},
 	"fan_gain": {"label": "Bomber fan score a tick", "kind": K_BONUS, "field": "fan_gain", "unit": ""},
 	"torp_hp": {"label": "Torpedo hit points", "kind": K_PERCENT, "field": "torp_hp_bonus", "unit": ""},
-	"scout_emp": {"label": "Scout Ping stalls engines", "kind": K_SWITCH, "field": "scout_emp", "unit": ""},
+	"scout_emp": {"label": "Ping cuts thrust and blocks boost", "kind": K_SWITCH, "field": "scout_emp", "unit": ""},
 	"repair_bays": {"label": "Repair bays", "kind": K_SWITCH, "field": "repair_bays", "unit": ""},
 	"bay_drones": {"label": "Repair drones in each bay", "kind": K_COUNT, "field": "bay_drones", "unit": ""},
 	"bay_defenses": {"label": "Bay shield and point defense", "kind": K_SWITCH, "field": "bay_defenses", "unit": ""},
@@ -82,7 +82,7 @@ static func lines(ts: TeamState, id: String) -> Array[String]:
 		var v: Variant = effect[key]
 		match int(row["kind"]):
 			K_UNLOCK:
-				out.append("%s: %s" % [row["label"], hull_label(str(v))])
+				pass # the one "Unlocks:" line is written after the loop, from the hull rows
 			K_LEVEL:
 				out.append_array(_level_lines(ts, key, str(v), done))
 			K_SWITCH:
@@ -94,6 +94,11 @@ static func lines(ts: TeamState, id: String) -> Array[String]:
 					out.append("%s: %s now" % [row["label"], now])
 				else:
 					out.append("%s: %s -> %s" % [row["label"], now, _number(row, float(ts.get(str(row["field"]))) + float(v))])
+	var opened: Array[String] = []
+	for hull_id: String in hulls_unlocked_by(id):
+		opened.append(hull_label(hull_id))
+	if not opened.is_empty():
+		out.append("%s: %s" % [ROWS["unlock_ship"]["label"], name_list(opened)])
 	if out.is_empty():
 		out.append("No bonus of its own")
 	return out
@@ -130,10 +135,26 @@ static func level_text(ts: TeamState, tier: String) -> String:
 static func tier_label(tier: String) -> String:
 	var size := Tech.TIERS.find(tier)
 	var names: Array[String] = []
-	for hull_id: String in Ships.ORDER:
+	for hull_id: String in Ships.HANGAR_LIST:
 		if Ships.size_of(hull_id) == size:
 			names.append(hull_label(hull_id))
 	return ", ".join(names)
+
+
+## Every hull of the hangar list (Ships.HANGAR_LIST) whose "unlock" is research `id`, in the list's order.
+static func hulls_unlocked_by(id: String) -> Array[String]:
+	var out: Array[String] = []
+	for hull_id: String in Ships.HANGAR_LIST:
+		if str(Ships.HULLS[hull_id]["unlock"]) == id:
+			out.append(hull_id)
+	return out
+
+
+## Names as one phrase: "", "A", "A and B", "A, B and C".
+static func name_list(names: Array) -> String:
+	if names.size() <= 1:
+		return "" if names.is_empty() else str(names[0])
+	return "%s and %s" % [", ".join(PackedStringArray(names.slice(0, names.size() - 1))), names[names.size() - 1]]
 
 
 ## The name of hull `hull_id` as the hangar shows it ("?" for an id the table does not know).

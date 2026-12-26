@@ -22,10 +22,10 @@ extends RefCounted
 ## WHO USES IT: PilotSystems.set_energy_and_shields(), once per call;
 ## tests/pilot_energy_rules_check.gd.
 
-## The row every pilot uses (the fields are explained at the top of this file).
+## The row every pilot uses (the fields are explained at the top of this file). Both skill numbers are 0.0: every computer pilot switches.
 const DEFAULT := {
-	"energy_skill": 0.55,
-	"focus_skill": 0.6,
+	"energy_skill": 0.0,
+	"focus_skill": 0.0,
 	"low_hull": 0.4,
 	"far_goal": 3000.0,
 	"threat_range": 1600.0,

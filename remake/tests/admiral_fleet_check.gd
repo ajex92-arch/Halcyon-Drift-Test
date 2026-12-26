@@ -25,6 +25,9 @@ extends Node
 ##     lines (one every 10 s at most, the lowest rank first, none with log_feed off or during the alarm).
 ##   - HELP: the lane in worst need first and a human pilot's lane wins a tie (the recommended rule), or a human pilot's lane first
 ##     (the other rule); no lane under the edge gets help.
+##   - A STANDING RETREAT ON A HUMAN ADMIRAL'S TEAM (the deputy plays it while the human is away): a squadron under the pull-back
+##     rule's Retreat, or under one the human gave by hand, is not a free squadron and gets no order from the layer while a free
+##     squadron still does; a computer team's squadron under a Retreat stays free as before (_deputy_retreat_cases).
 ##   - THE FLEET: free squadrons get one Move to the goal lane's attack point (one order for all of them, none again inside the
 ##     resend gap); while the base alarm is on nothing is ordered; a squadron RT5's reaction called home or sent to fill in is
 ##     never ordered; in the retreat posture every group goes to the nearest own turret or the base, and the lockout keeps the
@@ -49,6 +52,8 @@ var fails := 0
 var checks := 0  # how many checks were made
 ## True once the cases have run.
 var _ran := false
+## How many of the deputy-retreat scenes reached their point (printed before the end line).
+var _dr_reached := 0
 ## The lines heard on the team feed while _listen(true) is on: [text, tone, team].
 var _heard: Array = []
 ## The profile switches decision_log and log_feed of team 0's Admiral before _listen(true) turned them on.
@@ -77,15 +82,20 @@ func _physics_process(_dt: float) -> void:
 	_rules_cases()
 	_lane_cases()
 	_talk_cases()
+	_posture_line_cases()
+	_going_back_cases()
 	_stuck_cases()
 	_near_cases()
 	_unpark_cases()
 	_unpark_path_cases()
+	_chase_cases()
 	_merge_cases()
 	_dword_cases()
 	_goal_replay_cases()
+	_deputy_retreat_cases()
 	_reset(0.0, 0.0)
 	world.time = saved_time
+	print("admiral_fleet_check REACHED deputy_retreat: %d of 3" % _dr_reached)
 	print("admiral_fleet_check: %d failures (%d checks)" % [fails, checks])
 	get_tree().quit()
 
@@ -444,7 +454,10 @@ func _fleet_cases() -> void:
 	_check("filler: the squadron RT5 sent to fill in is not ordered (the others are)", s2.order == o2 and _target(s1) != Vector2.INF and _target(s3) != Vector2.INF)
 	react._filler_id = 0
 	# The retreat posture, and the lockout. From here the team feed is listened to (the Admiral's profile has its decision log and
-	# log feed on): only the switch back in speaks, once.
+	# log feed on): only the switch back in speaks, once. The retreat is set by hand, so its line is said here first (unheard):
+	# "Going back in" only answers one that was said.
+	fleet._said_at = -1000000.0
+	fleet._say("Fall back to our turrets", 540.0)
 	_listen(true)
 	world.time = 540.0
 	for rec: Squad in [s1, s2, s3]:
@@ -832,7 +845,7 @@ func _talk_cases() -> void:
 	_heard.clear()
 	world.time = 5000.0
 	g.think(ts)
-	_check("talk: the first goal pick says \"Pushing <lane>\" (the first pick from nothing counts, and changes no count)", _heard.size() == 1 and str(_heard[0][0]) == "Pushing " + g.influence.goal and g.influence.changes == 0, str(_heard))
+	_check("talk: the first goal pick says \"Pushing <lane>\" (the first pick from nothing counts, and changes no count)", _heard.size() == 1 and str(_heard[0][0]) == AdmiralFleet.goal_line("", g.influence.goal) and g.influence.changes == 0, str(_heard))
 	g.influence.goal = ""
 	world.time = 5003.0
 	g.think(ts)
@@ -840,7 +853,7 @@ func _talk_cases() -> void:
 	g.influence.goal = ""
 	world.time = 5010.0
 	g.think(ts)
-	_check("talk: ... and the same pick 10 s after the first line is said", _heard.size() == 2 and str(_heard[1][0]) == "Pushing " + g.influence.goal, str(_heard))
+	_check("talk: ... and the same pick 10 s after the first line is said", _heard.size() == 2 and str(_heard[1][0]) == AdmiralFleet.goal_line("", g.influence.goal), str(_heard))
 	_check("talk: the lines go to team 0's feed with the tone team", int(_heard[1][2]) == 0 and str(_heard[1][1]) == "team")
 	# The help line, where a new help group is picked.
 	g._lines.clear()
@@ -850,7 +863,7 @@ func _talk_cases() -> void:
 	g._help_think(g.free_squads(), world.time, {"bot": {"need": 4.0, "centre": ai.lanes.lane_point("bot", 0.4), "human": false}})
 	g.outbox.end_think()
 	g._speak(world.time)
-	_check("talk: a new help group says \"Help coming to bot\"", _heard.size() == 3 and str(_heard[2][0]) == "Help coming to bot", str(_heard))
+	_check("talk: a new help group says \"Help coming to bottom\"", _heard.size() == 3 and str(_heard[2][0]) == "Help coming to bottom", str(_heard))
 	# No line while the base alarm is on.
 	world.time = 5200.0
 	_alarm(P, true)
@@ -865,6 +878,88 @@ func _talk_cases() -> void:
 	world.time = 5300.0
 	g.think(ts)
 	_check("talk: with log_feed off no line reaches the feed", _heard.size() == 3, str(_heard))
+	_listen(false)
+	_reset(0.0, 0.0)
+
+
+# --- the posture line and the squadrons it is about -----------------------------------------------------------------------
+
+## A posture whose share is 1 in 3 whatever is on the field (two ships against two beside one enemy turret), so its first
+## think falls back. With `enemy` set to 0 the share is 1 and it goes back in.
+class OneInThree extends AdmiralPosture:
+	var enemy := 2.0
+
+	func think(now: float, _own: float, _enemy: float) -> String:
+		return super.think(now, 1.0, enemy)
+
+
+## One play of `f` by hand at match second `at` against the enemy strength `enemy`: the texts it said.
+func _play_said(f: AdmiralFleet, at: float, enemy: float) -> Array:
+	world.time = at
+	(f.posture as OneInThree).enemy = enemy
+	_heard.clear()
+	f._lines.clear()
+	f.outbox.begin_think()
+	f._play(at)
+	f.outbox.end_think()
+	f._speak(at)
+	return _heard.map(func(line: Array) -> String: return str(line[0]))
+
+
+## "Going back in" answers a "Fall back to our turrets" that was said: not one that was never said, for want of a squadron or
+## inside the gap after another line.
+func _going_back_cases() -> void:
+	var ai := _ai()
+	_listen(true)
+	_reset(9000.0, 6000.0)
+	var f := AdmiralFleet.new(world, 0, ai.lanes, null, _prof())
+	f.posture = OneInThree.new(world, 0, ai.lanes, _prof())
+	f.influence.goal = "mid"
+	var silent := _play_said(f, 6000.0, 2.0)
+	var rec := _squad("fighter", 3)
+	if rec == null:
+		_check("talk: a squadron was made", false)
+	else:
+		_place(rec, ai.lanes.lane_point("mid", 0.3))
+		var late := _play_said(f, 6020.0, 2.0)
+		var back := _play_said(f, 6040.0, 0.0)
+		_check("talk: after a fall back with no word, nothing late and no \"Going back in\"", silent.is_empty() and late.is_empty() and back.is_empty() and f.posture.switches == 2, "%s %s %s, switches %d" % [str(silent), str(late), str(back), f.posture.switches])
+		var fall := _play_said(f, 6060.0, 2.0)
+		var again := _play_said(f, 6080.0, 0.0)
+		_check("talk: a fall back that was said is answered by \"Going back in\"", fall == ["Fall back to our turrets"] and again == ["Going back in"], "%s %s" % [str(fall), str(again)])
+		f._said_at = 6099.0
+		var dropped := _play_said(f, 6100.0, 2.0)
+		var after := _play_said(f, 6120.0, 0.0)
+		_check("talk: a fall back dropped by the gap was not said, so going back in is silent", dropped.is_empty() and after.is_empty() and f.posture.switches == 6, "%s %s, switches %d" % [str(dropped), str(after), f.posture.switches])
+	_listen(false)
+	_reset(0.0, 0.0)
+
+
+## The posture line is said only when the Admiral has a free squadron to fall back with; the posture switches either way.
+func _posture_line_cases() -> void:
+	var ai := _ai()
+	_listen(true)
+	for count: int in [0, 1]:
+		_reset(9000.0, 6000.0)
+		_heard.clear()
+		if count == 1:
+			var rec := _squad("fighter", 3)
+			if rec == null:
+				_check("talk: a squadron was made", false)
+				break
+			_place(rec, ai.lanes.lane_point("mid", 0.3))
+		var f := AdmiralFleet.new(world, 0, ai.lanes, null, _prof())
+		f.posture = OneInThree.new(world, 0, ai.lanes, _prof())
+		f.influence.goal = "mid"
+		f.outbox.begin_think()
+		f._play(world.time)
+		f.outbox.end_think()
+		f._speak(world.time)
+		var fell := f.posture.state == AdmiralPosture.RETREAT and f.posture.switches == 1
+		if count == 0:
+			_check("talk: with no squadron a share of 0.33 falls back without a word", fell and _heard.is_empty(), str(_heard))
+		else:
+			_check("talk: with one squadron the same share says \"Fall back to our turrets\"", fell and _heard.size() == 1 and str(_heard[0][0]) == "Fall back to our turrets", str(_heard))
 	_listen(false)
 	_reset(0.0, 0.0)
 
@@ -960,7 +1055,9 @@ func _unpark_cases() -> void:
 	var see := func(at: Vector2) -> void:
 		foe.global_position = at
 	var react := AdmiralReactions.new(world, 0, ai.lanes, ai.field, _prof())
-	var off := AdmiralFleet.new(world, 0, ai.lanes, react, _prof())
+	var off_prof := _prof()
+	off_prof.set_value("fleet_unpark_s", 0)
+	var off := AdmiralFleet.new(world, 0, ai.lanes, react, off_prof)
 	var on_prof := _prof()
 	on_prof.set_value("fleet_unpark_s", 30000)
 	var on := AdmiralFleet.new(world, 0, ai.lanes, react, on_prof)
@@ -1011,9 +1108,10 @@ var _up_ships: Array = []
 var _up_minions: Array = []
 
 
-## The unpark step driven through fleet.think (not _unpark directly), so a deleted call or filter in _play turns a case red. Ten cases
-## (T1 to T10, the names start "unpark2:"): the call, the filter, the sight test, the resend gap, a squadron still travelling, a minion
-## as the target, the nearest of either kind, the reach row, the view off, a dead target skipped. The team view is switched on for
+## The unpark step driven through fleet.think (not _unpark directly), so a deleted call or filter in _play turns a case red. Eleven cases
+## (T1 to T11, the names start "unpark2:"): the call, the filter, the sight test, the resend gap, a squadron still travelling, a minion
+## as the target, the nearest of either kind, the reach row, the view off, a dead target skipped, and the profile of a computer seat
+## with no option typed. The team view is switched on for
 ## the cases and put back, the enemy units are killed at the end.
 func _unpark_path_cases() -> void:
 	var ai := _ai()
@@ -1041,6 +1139,7 @@ func _unpark_path_cases() -> void:
 		_up_t8()
 		_up_t9()
 		_up_t10()
+		_up_t11()
 	for u: Variant in _up_ships + _up_minions:
 		if u != null and is_instance_valid(u):
 			(u as Unit).alive = false
@@ -1052,14 +1151,17 @@ func _unpark_path_cases() -> void:
 ## view (made afresh), every enemy unit hidden away, and the first think (world time 500 s), which gives the squadron its Move. The
 ## returned Dictionary holds "ok" (the squadron and its Move exist), "rec", "fleet", "prof", "target" (the Move's target) and
 ## "target_check" (true once the squadron stands on the target: every think then checks that the target did not move).
-func _up_scene(label: String, view_on: bool = true) -> Dictionary:
+## A profile passed as `untouched` is used as it is, with the unpark row not set here.
+func _up_scene(label: String, view_on: bool = true, untouched: AdmiralProfile = null) -> Dictionary:
 	var ai := _ai()
 	var sc := {"ok": false, "label": label, "target_check": false}
 	_reset(9000.0, 500.0)
 	ai.lanes.view.prof.set_value("team_view", 1 if view_on else 0)
 	ai.lanes.view.reset()
-	var prof := _prof()
-	prof.set_value("fleet_unpark_s", 30000)
+	var prof := untouched
+	if prof == null:
+		prof = _prof()
+		prof.set_value("fleet_unpark_s", 30000)
 	sc["prof"] = prof
 	var rec := _squad("fighter", 3)
 	if rec == null:
@@ -1423,6 +1525,351 @@ func _up_t10() -> void:
 	_up_end(sc)
 
 
+## T11 (no option typed): the profile a match gives a computer seat, with the unpark row left as it comes, orders a parked
+## squadron at the enemy ship after 30 s. Only the order delay is set to 0, so that the order can be read straight after a think.
+func _up_t11() -> void:
+	# The second enemy ship: T10 leaves the first one dead.
+	var sa := _up_ships[1] as Ship
+	var prof := AdmiralProfile.for_team(0, {})
+	prof.set_value("fleet_order_delay_ticks", 0)
+	var sc := _up_scene("T11", true, prof)
+	if bool(sc["ok"]):
+		_up_park(sc)
+		_up_put(sc, sa, Vector2(800.0, 0.0))
+		_up_go(sc, [510.0, 530.0])
+		_check("unpark2: T11 no option typed, parked 20 s: no Attack", _up_kind(sc) == OrderKinds.MOVE and _up_count(sc, "unpark_orders") == 0, str((sc["rec"] as Squad).order))
+		_up_go(sc, [550.0])
+		_check("unpark2: T11 no option typed, parked 40 s: an Attack naming the ship", _up_hit(sc, sa) and _up_count(sc, "unpark_orders") == 1, str([(sc["rec"] as Squad).order, (sc["fleet"] as AdmiralFleet).counters]))
+	_up_end(sc)
+
+
+# --- the end of the unpark job's chase ----------------------------------------------------------------------------------
+
+## The chase of an unpark job ends: a target out of sight for 3 s (and no flight to its unseen place meanwhile), a squadron more than
+## 4,000 from where the job began, a target under an enemy turret (not chosen, and left when it gets there), a second squadron not
+## called back, and a person's Attack as before. The squadron engine is stepped by hand (the world's other clocks stand still).
+func _chase_cases() -> void:
+	var ai := _ai()
+	var tv_saved := ai.lanes.view.prof.raw("team_view")
+	var tick_saved := world.tick_count
+	ai.lanes.view.prof.set_value("team_view", 1)
+	var made := world.teams[1].production.spawn_now("fighter", 2)
+	var enemy_squad: Squad = world.squads.get(int(made.get("squad", -1))) as Squad
+	_up_ships = []
+	_up_minions = []
+	if enemy_squad != null:
+		for uid: int in enemy_squad.member_uids:
+			_up_ships.append(world.by_uid.get(uid))
+	var made_ok := _up_ships.size() == 2 and _up_ships[0] is Ship and _up_ships[1] is Ship
+	_check("chase: set-up two enemy ships were made", made_ok)
+	if made_ok:
+		_ch_sight()
+		_ch_leash()
+		_ch_turret()
+		_ch_turret_runs()
+		_ch_turret_person()
+		_ch_two()
+		_ch_person()
+	for u: Variant in _up_ships:
+		if u != null and is_instance_valid(u):
+			(u as Unit).alive = false
+	world.tick_count = tick_saved
+	ai.lanes.view.prof.set_value("team_view", tv_saved)
+	_reset(0.0, 0.0)
+
+
+## One think of squadron `rec`'s engine `ticks` physics ticks later.
+func _ch_step(rec: Squad, ticks: int) -> void:
+	world.tick_count += ticks
+	SquadronThink.think(world, rec)
+
+
+## A scene with the unpark job given: parked on the Move's target, the ship `foe` seen 800 away, thinks at 510 and 541 s, and one
+## think of the engine under the new order. "ok" is false when there is no job.
+func _ch_job(label: String, foe: Ship) -> Dictionary:
+	var sc := _up_scene(label)
+	if not bool(sc["ok"]):
+		return sc
+	_up_park(sc)
+	_up_put(sc, foe, Vector2(800.0, 0.0))
+	_up_go(sc, [510.0, 541.0])
+	sc["ok"] = _up_hit(sc, foe)
+	sc["target_check"] = false
+	_check("chase: set-up the unpark job was given", bool(sc["ok"]), "%s: %s" % [label, str((sc["rec"] as Squad).order)])
+	if bool(sc["ok"]):
+		_ch_step(sc["rec"] as Squad, 15)
+	return sc
+
+
+## The squadron's guide (its first living ship).
+func _ch_guide(rec: Squad) -> Vector2:
+	return SquadronThink.live_ships(world, rec)[0].global_position
+
+
+func _ch_sight() -> void:
+	var foe := _up_ships[0] as Ship
+	var sc := _ch_job("sight", foe)
+	if not bool(sc["ok"]):
+		_up_end(sc)
+		return
+	var rec: Squad = sc["rec"]
+	# Out of sight for 2 s and seen again: the 3 s start anew.
+	foe.visible_mask &= ~1
+	_ch_step(rec, 120)
+	foe.visible_mask |= 1
+	_ch_step(rec, 30)
+	foe.visible_mask &= ~1
+	_ch_step(rec, 120)
+	_check("chase: sight lost for 2 s, seen, lost for 2 s: the job goes on", _up_hit(sc, foe), str(rec.order))
+	foe.visible_mask |= 1
+	_ch_step(rec, 30)
+	# Out of sight, and the target moves away.
+	var unseen := _up_centre(sc) + Vector2(2500.0, 0.0)
+	foe.global_position = unseen
+	foe.visible_mask &= ~1
+	var start := _ch_guide(rec).distance_to(unseen)
+	var nearest := INF
+	_ch_step(rec, 15)
+	for k in 10:
+		nearest = minf(nearest, (rec.engine.get("anchor", unseen) as Vector2).distance_to(unseen))
+		_ch_step(rec, 15)
+	_check("chase: 2.75 s out of sight the order still stands", _up_hit(sc, foe), str(rec.order))
+	_check("chase: ... and the squadron's place to fly to is no nearer the unseen place than it was", nearest >= start - 1.0, "nearest %d, start %d" % [roundi(nearest), roundi(start)])
+	_ch_step(rec, 30)
+	_check("chase: 3 s out of sight the job is over", not _up_hit(sc, foe) and str(rec.engine.get("unpark_end", "")) == "unseen", str([rec.order, rec.engine.get("unpark_end", "")]))
+	_check("chase: ... and it still does not fly to the unseen place", (rec.engine.get("anchor", unseen) as Vector2).distance_to(unseen) >= start - 1.0, str(rec.engine.get("anchor")))
+	# The goal lane sends it back (after the resend gap, as after any order's end), and a new job waits the row's 30 s again.
+	_up_go(sc, [550.0, 556.0])
+	var back := _target(rec)
+	_check("chase: the attack point's Move takes it back", back != Vector2.INF, str(rec.order))
+	if back != Vector2.INF:
+		_place(rec, back)
+		_up_put(sc, foe, Vector2(800.0, 0.0))
+		_up_go(sc, [560.0, 575.0])
+		_check("chase: parked 15 s again: no new job", _up_kind(sc) == OrderKinds.MOVE and _up_count(sc, "unpark_orders") == 1, str(rec.order))
+		_up_go(sc, [595.0])
+		_check("chase: parked 35 s again: a new job", _up_hit(sc, foe) and _up_count(sc, "unpark_orders") == 2, str(rec.order))
+	_up_end(sc)
+
+
+func _ch_leash() -> void:
+	var foe := _up_ships[0] as Ship
+	var sc := _ch_job("leash", foe)
+	if not bool(sc["ok"]):
+		_up_end(sc)
+		return
+	var rec: Squad = sc["rec"]
+	var from := _up_centre(sc)
+	var spread := from - (SquadronThink.live_ships(world, rec)[0] as Ship).global_position
+	_place(rec, from + Vector2(3900.0, 0.0) - spread)
+	_up_put(sc, foe, Vector2(800.0, 0.0))
+	_ch_step(rec, 15)
+	_check("chase: 3,900 from where the job began it goes on", _up_hit(sc, foe), str([rec.order, _up_centre(sc).distance_to(from)]))
+	_place(rec, from + Vector2(4100.0, 0.0) - spread)
+	_up_put(sc, foe, Vector2(800.0, 0.0))
+	_ch_step(rec, 15)
+	_check("chase: 4,100 from where the job began it is over, the target in sight", not _up_hit(sc, foe) and str(rec.engine.get("unpark_end", "")) == "far", str([rec.order, rec.engine.get("unpark_end", ""), _up_centre(sc).distance_to(from)]))
+	_up_end(sc)
+
+
+func _ch_turret() -> void:
+	var ai := _ai()
+	var under := _up_ships[0] as Ship
+	var clear := _up_ships[1] as Ship
+	_reset(9000.0, 500.0)
+	ai.lanes.view.reset()
+	var prof := _prof()
+	prof.set_value("fleet_unpark_s", 30000)
+	var react := AdmiralReactions.new(world, 0, ai.lanes, ai.field, _prof())
+	var fleet := AdmiralFleet.new(world, 0, ai.lanes, react, prof)
+	var rec := _squad("fighter", 3)
+	var turrets := fleet.view.enemy_turret_points()
+	if rec == null or turrets.is_empty():
+		_check("chase: set-up a squadron and an enemy turret", false, str(turrets.size()))
+		return
+	var home := MapLayout.mothership_pos(0)
+	var tp: Vector2 = turrets[0]
+	for p: Vector2 in turrets:
+		if p.distance_to(home) < tp.distance_to(home):
+			tp = p
+	var d := (home - tp).normalized()
+	var spot := tp + d * 3200.0
+	var minions := []
+	for m in fleet.view.own_minions():
+		minions.append((m as Node2D).global_position)
+	_check("chase: set-up 2,400 from that turret is in its reach, 4,600 is not", AdmiralPosture.in_reach(tp + d * 2400.0, turrets, minions, 2500.0) and not AdmiralPosture.in_reach(tp + d * 4600.0, turrets, minions, 2500.0), str([tp, minions.size()]))
+	var park := func() -> void:
+		rec.order = {}
+		world.orders.apply_now(Order.make(OrderKinds.MOVE, 0, Rules.ADMIRAL_SEAT, false, {}, [rec.id], "point", Order.point(spot)))
+		_place(rec, spot - Vector2(60.0, 0.0))
+	var think := func(at: float) -> void:
+		fleet.view.refresh()
+		var rest: Array[Squad] = [rec]
+		fleet.outbox.begin_think()
+		fleet._unpark(rest, at)
+		fleet.outbox.end_think()
+	under.global_position = tp + d * 2400.0
+	under.visible_mask |= 1
+	clear.global_position = spot + Vector2(0.0, 9000.0)
+	clear.visible_mask &= ~1
+	park.call()
+	think.call(600.0)
+	think.call(640.0)
+	_check("chase: the only foe stands under an enemy turret: no job", str(rec.order.get("kind", "")) == OrderKinds.MOVE, str(rec.order))
+	clear.global_position = tp + d * 4600.0
+	clear.visible_mask |= 1
+	park.call()
+	fleet._parked_since.clear()
+	fleet._sent.clear()
+	think.call(700.0)
+	think.call(740.0)
+	var named := int(rec.order.get("target", 0)) if str(rec.order.get("kind", "")) == OrderKinds.ATTACK else 0
+	_check("chase: the nearer foe under the turret is passed over for the one in the clear", named == clear.uid, str(rec.order))
+	if named == clear.uid:
+		_ch_step(rec, 15)
+		_check("chase: ... a job on a foe in the clear goes on", str(rec.order.get("kind", "")) == OrderKinds.ATTACK, str(rec.order))
+	for uid: int in rec.member_uids:
+		var s: Variant = world.by_uid.get(uid)
+		if s != null and is_instance_valid(s):
+			(s as Unit).alive = false
+
+
+## A job running, and its target goes under an enemy turret: the fleet layer asks at its own think and ends it with a Stop order
+## (a logged order, so a playback without Admiral thinks plays the same); the squadron engine itself does not ask.
+func _ch_turret_runs() -> void:
+	var foe := _up_ships[0] as Ship
+	var sc := _ch_job("turret runs", foe)
+	if not bool(sc["ok"]):
+		_up_end(sc)
+		return
+	var rec: Squad = sc["rec"]
+	var fleet: AdmiralFleet = sc["fleet"]
+	var home := MapLayout.mothership_pos(0)
+	var turrets := fleet.view.enemy_turret_points()
+	var tp: Vector2 = turrets[0]
+	for p: Vector2 in turrets:
+		if p.distance_to(home) < tp.distance_to(home):
+			tp = p
+	foe.global_position = tp + (home - tp).normalized() * 2000.0
+	foe.visible_mask |= 1
+	_ch_step(rec, 15)
+	_check("chase: the squadron engine does not ask the turret question", _up_hit(sc, foe), str(rec.order))
+	_up_go(sc, [550.0])
+	_check("chase: the target under an enemy turret: the fleet layer's think ends the job with a Stop order", _up_kind(sc) == OrderKinds.STOP and int(fleet.outbox.stats().get("unpark_stop_ok", 0)) == 1, str([rec.order, fleet.outbox.stats()]))
+	_up_go(sc, [556.0])
+	_check("chase: ... and the attack point's Move takes it back", _up_kind(sc) == OrderKinds.MOVE and _up_count(sc, "unpark_orders") == 1, str(rec.order))
+	_up_end(sc)
+
+
+## A deputy-covered team: a squadron with a person's standing goal, or an order waiting in its list, gets no turret Stop, which
+## would erase them.
+func _ch_turret_person() -> void:
+	var foe := _up_ships[0] as Ship
+	var admiral_saved := _ts().admiral
+	for what: String in ["a Defend order", "an order in its list"]:
+		var sc := _up_scene("turret, " + what)
+		if not bool(sc["ok"]):
+			_up_end(sc)
+			continue
+		_ts().admiral = "human"
+		var rec: Squad = sc["rec"]
+		var fleet: AdmiralFleet = sc["fleet"]
+		var theirs := {"kind": OrderKinds.DEFEND, "target_kind": "point", "target": Order.point(P), "tick": world.tick_count, "settings": {}, "phase": ""}
+		if what == "a Defend order":
+			rec.goal = theirs.duplicate()
+		_up_park(sc)
+		_up_put(sc, foe, Vector2(800.0, 0.0))
+		_up_go(sc, [510.0, 541.0])
+		sc["target_check"] = false
+		_check("chase: set-up the deputy gave the unpark job, %s" % what, _up_hit(sc, foe), str([rec.order, rec.goal]))
+		if what == "an order in its list":
+			rec.order_list = [{"kind": OrderKinds.MOVE, "target_kind": "point", "target": Order.point(P), "tick": world.tick_count, "settings": {}}]
+		_ch_step(rec, 15)
+		var home := MapLayout.mothership_pos(0)
+		var turrets := fleet.view.enemy_turret_points()
+		var tp: Vector2 = turrets[0]
+		for p: Vector2 in turrets:
+			if p.distance_to(home) < tp.distance_to(home):
+				tp = p
+		foe.global_position = tp + (home - tp).normalized() * 2000.0
+		foe.visible_mask |= 1
+		_up_go(sc, [550.0])
+		var kept: bool = str(rec.goal.get("kind", "")) == OrderKinds.DEFEND if what == "a Defend order" else rec.order_list.size() == 1
+		_check("chase: a squadron with %s gets no turret Stop, and keeps it" % what, kept and _up_hit(sc, foe) and int(fleet.outbox.stats().get("unpark_stop_ok", 0)) == 0, str([rec.order, rec.goal, rec.order_list, fleet.outbox.stats()]))
+		_ts().admiral = admiral_saved
+		_up_end(sc)
+
+
+## Two squadrons parked at different seconds: the one sent first stays counted, so the other keeps the advance point of two together.
+func _ch_two() -> void:
+	var foe := _up_ships[0] as Ship
+	var prof := _prof()
+	prof.set_value("fleet_unpark_s", 30000)
+	prof.set_value("fleet_mid_frac", 200)
+	var sc := _up_scene("two", true, prof)
+	if not bool(sc["ok"]):
+		_up_end(sc)
+		return
+	var first: Squad = sc["rec"]
+	var second := _squad("fighter", 3)
+	if second == null:
+		_check("chase: set-up the second squadron was made", false)
+		_up_end(sc)
+		return
+	_place(second, P + Vector2(0.0, 500.0))
+	_up_think(sc, 506.0)
+	var alone := sc["target"] as Vector2
+	var both := _target(first)
+	_check("chase: set-up two together get a farther advance point than one alone", both != Vector2.INF and _target(second) == both and both.distance_to(alone) > 2000.0, str([alone, both, _target(second)]))
+	_place(first, both)
+	_place(second, both + Vector2(0.0, 2500.0))
+	_up_put(sc, foe, Vector2(800.0, 0.0))
+	_up_think(sc, 520.0)
+	_place(second, both)
+	_up_think(sc, 540.0)
+	_up_think(sc, 551.0)
+	_check("chase: set-up the first squadron is on the job, the second still waits", _up_hit(sc, foe) and _target(second) == both, str([first.order, second.order]))
+	_up_think(sc, 558.0)
+	_check("chase: the second squadron is not sent back", _target(second) == both, str([second.order, alone, both]))
+	# The first is now 3,900 from where its job began and 5,400 from the second: it counts where the job began.
+	_ch_step(first, 15)
+	_place(first, both + Vector2(0.0, -3900.0))
+	_place(second, both + Vector2(0.0, 1500.0))
+	_up_think(sc, 565.0)
+	_check("chase: a job squadron far off counts where its job began: the second is not sent back", _up_hit(sc, foe) and _target(second) == both, str([first.order, second.order, alone, both]))
+	for uid: int in second.member_uids:
+		var s: Variant = world.by_uid.get(uid)
+		if s != null and is_instance_valid(s):
+			(s as Unit).alive = false
+	_up_end(sc)
+
+
+## A person's Attack on a ship out of sight: it stands, and the squadron flies to the ship as before.
+func _ch_person() -> void:
+	var ai := _ai()
+	var foe := _up_ships[0] as Ship
+	_reset(9000.0, 500.0)
+	ai.lanes.view.reset()
+	var rec := _squad("fighter", 3)
+	if rec == null:
+		_check("chase: set-up the person's squadron was made", false)
+		return
+	_place(rec, P)
+	foe.global_position = P + Vector2(800.0, 0.0)
+	foe.visible_mask |= 1
+	world.orders.apply_now(Order.make(OrderKinds.ATTACK, 0, Rules.ADMIRAL_SEAT, true, {}, [rec.id], "unit", foe.uid))
+	_ch_step(rec, 15)
+	foe.global_position = P + Vector2(9000.0, 0.0)
+	foe.visible_mask &= ~1
+	for k in 20:
+		_ch_step(rec, 30)
+	_check("chase: a person's Attack on a ship out of sight stands as before and flies to it", str(rec.order.get("kind", "")) == OrderKinds.ATTACK and (rec.engine.get("anchor", Vector2.ZERO) as Vector2).distance_to(foe.global_position) < 1.0, str([rec.order, rec.engine.get("anchor")]))
+	for uid: int in rec.member_uids:
+		var s: Variant = world.by_uid.get(uid)
+		if s != null and is_instance_valid(s):
+			(s as Unit).alive = false
+
+
 # --- the merge step through the whole layer -----------------------------------------------------------------------------------
 
 ## The merge step's cases (admiral-builds-1208), driven through fleet.think so that a deleted call or filter in _play turns one red:
@@ -1674,8 +2121,8 @@ func _mg_m9c() -> void:
 	_mg_end(sc)
 
 
-## M10 (the user's "No, leave mine alone"): a profile made the way the Deputy's Admiral is (AdmiralProfile.make of a preset, no match
-## switch) has fleet_merge off, and M1's scene with that profile sends no MERGE.
+## M10 (the deputy leaves the human's fleet alone): a profile made the way the Deputy's Admiral is (AdmiralProfile.make of a preset, no match
+## switch; the Deputy adds team_view, which this check does not need, and fleet_play while it is away (AdmiralAI.set_fleet), which this check sets itself below) has fleet_merge off, and M1's scene with that profile sends no MERGE.
 func _mg_m10() -> void:
 	var dp := AdmiralProfile.make("balanced", 0)
 	_check("merge: M10 the profile a Deputy's Admiral is made with (make of a preset) has fleet_merge off", dp != null and not dp.on("fleet_merge"))
@@ -1891,6 +2338,144 @@ func _sh_h10() -> void:
 		world.time = 501.0 + 240.0
 		_check("sendhome: H10 at the limit the host is free again", _sh_free_has(sc, a))
 	_mg_end(sc)
+
+
+# --- a standing Retreat on a human Admiral's team: the fleet layer leaves it alone ---------------------------------------------------
+
+## The deputy's fleet layer and a standing Retreat. A human Admiral's team is played by the deputy while the human is away, and a squadron there may stand under a Retreat (the pull-back rule's, or one the human gave by hand): the layer must not replace it with a Move, because the rule reads a lost Retreat as the Admiral's cancel. R: the rule sends the last-ship squadron home, the layer neither frees nor orders it (not at once, not at a later think past the resend gap) and the rule reads no cancel, while a free control squadron still gets its Move; M: the same for a Retreat given by hand; C: a computer team's squadron under a Retreat stays free and is ordered as before. Every scene runs in the first tick: the pull-back rule is called by hand as the squadron think calls it, and the order delay is 0, so an order is carried out inside the think that sends it.
+func _deputy_retreat_cases() -> void:
+	_dr_rule_scene()
+	_dr_hand_scene()
+	_dr_computer_scene()
+	_reset(0.0, 0.0)
+
+
+## A fresh scene: team 0 reset (world time 500 s), its Admiral's seat "human" when `human`, a bought squadron "a" of three Fighters (the one that gets a Retreat), a control squadron "c" of three Fighters 500 units from it, and a fleet made afresh. The Dictionary holds "ok", "label", "a", "c", "fleet" and "recs" (for _mg_end); no think has run.
+func _dr_scene(label: String, human: bool) -> Dictionary:
+	var ai := _ai()
+	var sc := {"ok": false, "label": label, "recs": []}
+	_reset(9000.0, 500.0)
+	var a := _squad("fighter", 3)
+	var c := _squad("fighter", 3)
+	if a != null:
+		(sc["recs"] as Array).append(a)
+	if c != null:
+		(sc["recs"] as Array).append(c)
+	if a == null or c == null:
+		_check("deputy retreat: set-up the two squadrons were made", false, label)
+		return sc
+	_place(a, P)
+	_place(c, P + Vector2(500.0, 0.0))
+	if human:
+		_ts().admiral = "human"
+	var react := AdmiralReactions.new(world, 0, ai.lanes, ai.field, _prof())
+	sc["a"] = a
+	sc["c"] = c
+	sc["fleet"] = AdmiralFleet.new(world, 0, ai.lanes, react, _prof())
+	sc["ok"] = true
+	return sc
+
+
+## One think of the scene's fleet at world time `at`.
+func _dr_think(sc: Dictionary, at: float) -> void:
+	world.time = at
+	(sc["fleet"] as AdmiralFleet).think(_ts())
+
+
+## End a scene: the seat goes back to "ai" and the ships of the scene's squadrons die.
+func _dr_end(sc: Dictionary) -> void:
+	_ts().admiral = "ai"
+	_mg_end(sc)
+
+
+## True when an order the scene fleet's last think carried out named squadron `rec`.
+func _dr_named(sc: Dictionary, rec: Squad) -> bool:
+	return (sc["fleet"] as AdmiralFleet).outbox.last_sent_ids.has(rec.id)
+
+
+## Mark the first `n` living ships of `rec` dead by hand (as _mg_end does), so that the first tick reads them dead at once.
+func _dr_lose(rec: Squad, n: int) -> void:
+	var left := n
+	for uid: int in rec.member_uids:
+		var s: Variant = world.by_uid.get(uid)
+		if left > 0 and s != null and is_instance_valid(s) and (s as Unit).alive:
+			(s as Unit).alive = false
+			left -= 1
+
+
+## True when the pull-back note of `rec` holds `key` (peak, auto or hold) as true.
+func _dr_note(rec: Squad, key: String) -> bool:
+	var v: Variant = rec.engine.get("auto_retreat", {})
+	return v is Dictionary and bool((v as Dictionary).get(key, false))
+
+
+## Scene R: the pull-back rule's Retreat on a human team's last-ship squadron (checks R1 to R7).
+func _dr_rule_scene() -> void:
+	var sc := _dr_scene("R", true)
+	if not bool(sc["ok"]):
+		_dr_end(sc)
+		return
+	var a: Squad = sc["a"]
+	var c: Squad = sc["c"]
+	# The rule as the squadron think calls it: three living ships (the peak), two lost, then one living: it sends the squadron home.
+	SquadronThink._pull_back(world, a, 3)
+	_dr_lose(a, 2)
+	SquadronThink._pull_back(world, a, 1)
+	var stood := _mg_kind(a) == OrderKinds.RETREAT and _dr_note(a, "auto")
+	_check("deputy retreat: R1 the pull-back rule sent the last-ship squadron of a human Admiral's team home (a Retreat stands, the note says auto)", stood, "%s %s" % [_mg_kind(a), str(a.engine.get("auto_retreat", {}))])
+	_check("deputy retreat: R2 the squadron under the Retreat is not a free squadron, the control squadron is", not _sh_free_has(sc, a) and _sh_free_has(sc, c), "a free %s, c free %s" % [str(_sh_free_has(sc, a)), str(_sh_free_has(sc, c))])
+	_dr_think(sc, 500.0)
+	_check("deputy retreat: R3 after a think of the layer the Retreat still stands on the squadron", _mg_kind(a) == OrderKinds.RETREAT, "order %s, outbox %s" % [_mg_kind(a), str((sc["fleet"] as AdmiralFleet).outbox.stats())])
+	_check("deputy retreat: R4 no order of that think named the squadron", not _dr_named(sc, a), str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids))
+	var moved := _dr_named(sc, c) and _target(c) != Vector2.INF
+	_check("deputy retreat: R5 the control squadron still got its Move (the layer played)", moved, "sent %s, target %s" % [str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids), str(_target(c))])
+	# R6 shares R3's cause at the unfixed game (the Move of the first think still stands) and does not exercise the in-play path that holds a squadron whose order was changed by something else: a second reading of the same fault, not an independent red.
+	_dr_think(sc, 700.0)
+	_check("deputy retreat: R6 a later think, far past the resend gap, leaves the squadron under the Retreat and orders it nothing", _mg_kind(a) == OrderKinds.RETREAT and not _dr_named(sc, a), "order %s, sent %s, hold %s" % [_mg_kind(a), str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids), str(_dr_note(a, "hold"))])
+	SquadronThink._pull_back(world, a, 1)
+	_check("deputy retreat: R7 the rule's next look reads no cancel: the hold stays off and the Retreat stands", not _dr_note(a, "hold") and _mg_kind(a) == OrderKinds.RETREAT, "order %s, note %s" % [_mg_kind(a), str(a.engine.get("auto_retreat", {}))])
+	if stood and moved:
+		_dr_reached += 1
+	_dr_end(sc)
+
+
+## Scene M: a Retreat the human gave by hand on a human team's squadron (checks M1 to M3).
+func _dr_hand_scene() -> void:
+	var sc := _dr_scene("M", true)
+	if not bool(sc["ok"]):
+		_dr_end(sc)
+		return
+	var a: Squad = sc["a"]
+	var c: Squad = sc["c"]
+	var why := world.orders.apply_now(Order.make(OrderKinds.RETREAT, 0, Rules.ADMIRAL_SEAT, true, {}, [a.id], "none", 0))
+	var stood := why == "" and _mg_kind(a) == OrderKinds.RETREAT
+	_check("deputy retreat: M1 a Retreat the human gave by hand is accepted and stands", stood, "answer '%s', order %s" % [why, _mg_kind(a)])
+	_dr_think(sc, 500.0)
+	_check("deputy retreat: M2 after a think of the layer the human's Retreat still stands and no order named the squadron", _mg_kind(a) == OrderKinds.RETREAT and not _dr_named(sc, a), "order %s, sent %s" % [_mg_kind(a), str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids)])
+	var moved := _dr_named(sc, c) and _target(c) != Vector2.INF
+	_check("deputy retreat: M3 the control squadron still got its Move", moved, "sent %s, target %s" % [str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids), str(_target(c))])
+	if stood and moved:
+		_dr_reached += 1
+	_dr_end(sc)
+
+
+## Scene C: a computer team's squadron under a Retreat that is not on the layer's own send-home list stays free and is ordered as before (the Retreat check is for a human Admiral's team only; checks C1 and C2).
+func _dr_computer_scene() -> void:
+	var sc := _dr_scene("C", false)
+	if not bool(sc["ok"]):
+		_dr_end(sc)
+		return
+	var a: Squad = sc["a"]
+	var c: Squad = sc["c"]
+	var why := world.orders.apply_now(Order.make(OrderKinds.RETREAT, 0, Rules.ADMIRAL_SEAT, false, {}, [a.id], "none", 0))
+	var stood := why == "" and _mg_kind(a) == OrderKinds.RETREAT
+	_check("deputy retreat: C1 a Retreat stands on a computer team's squadron", stood, "answer '%s', order %s" % [why, _mg_kind(a)])
+	_dr_think(sc, 500.0)
+	var ordered := _dr_named(sc, a) and _mg_kind(a) == OrderKinds.MOVE
+	_check("deputy retreat: C2 a computer team's squadron under a Retreat stays free and gets the fleet's Move (unchanged on purpose)", ordered and _dr_named(sc, c), "order %s, sent %s" % [_mg_kind(a), str((sc["fleet"] as AdmiralFleet).outbox.last_sent_ids)])
+	if stood and _dr_named(sc, c):
+		_dr_reached += 1
+	_dr_end(sc)
 
 
 # --- the d word of the match log -------------------------------------------------------------------------------------------

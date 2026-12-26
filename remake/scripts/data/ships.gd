@@ -125,8 +125,9 @@ extends RefCounted
 ##                   "special"; empty for a hull with no ability)
 ##     slots         the places a part can go, in this order: one slot per entry
 ##                   of mounts (the mount's own id, else "m" plus its place in
-##                   the list), then util1 and util2, engine, active and ancient.
-##                   Each slot is {id, kind: gun|ordnance|utility|engine|active|
+##                   the list), then util1 and util2, engine, reactor, shield, armour, active
+##                   and ancient (reactor, shield and armour are the three core slots; each holds its Standard part, never sold, until a later stage).
+##                   Each slot is {id, kind: gun|ordnance|utility|engine|reactor|shield|armour|active|
 ##                   ancient, size: 1 small .. 4 capital (a part of this size or
 ##                   smaller fits), types: the mount types a gun slot takes (empty
 ##                   for the other kinds), stock: the part id a slot holds when the
@@ -154,7 +155,15 @@ extends RefCounted
 
 ## Every hull id, in the order the hangar lists them (TeamState also returns
 ## the unlocked hulls in this order).
+## A hull that is a row of HULLS and is not named here (the two bomber hulls built ahead of their sale, CS5 slice 1) has no place in this list (the hangar's Ships tab lists the two anyway, through HANGAR_LIST below)
+## and is never in a list of unlocked hulls.
 const ORDER := ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion", "destroyer", "battlecruiser"]
+
+## The hulls the hangar's Ships tab lists, in its order: the ten of ORDER, then the Light Bomber and the Heavy Bomber (the bomber
+## listing). Only HangarShips reads it. The two bomber hulls stay out of ORDER, so no ten-hull table, list or check
+## changes (they have no drawing, no flight-time row and no yard cell yet); a computer striker picks among the three bombers
+## by PilotChoiceRules.
+const HANGAR_LIST := ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion", "destroyer", "battlecruiser", "bomber_light", "bomber_heavy"]
 
 ## Every pilot hull: hull id -> its facts (the fields are explained at the
 ## top of this file). Do not reorder or change these without a playtest.
@@ -166,7 +175,7 @@ const HULLS := {
 		"roles": ["no_hunt"],
 		"blurb": "Fastest ship, widest vision",
 		"hull": 70.0, "shield": 120.0, "shield_regen": 16.0, "hull_resist": 0.0, "shield_resist": 0.0,
-		# Thin rear (starting value, tuned with the user)
+		# Thin rear (starting value, tuned with the designer)
 		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 100.0, "energy_regen": 30.0,
 		"vision": 3000.0, "radius": 9.0, "length": 20.0,
@@ -176,6 +185,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "ping"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -192,7 +204,7 @@ const HULLS := {
 		"blurb": "Agile dogfighter",
 		"blurb_removed": "Agile dogfighter",
 		"hull": 100.0, "shield": 200.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
-		# Thin rear (starting value, tuned with the user)
+		# Thin rear (starting value, tuned with the designer)
 		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 100.0, "energy_regen": 26.0,
 		"vision": 2400.0, "radius": 12.0, "length": 26.0,
@@ -202,12 +214,15 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "snap"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
 		"mounts": [{"w": "fighter_cannon", "type": "fixed", "off": Vector2(12, 0), "arc": 0.0}],
 		"special": "snap", "special_cd": 8.0, "special_energy": 20.0,
-		"special_label": "Snap turn", "special_info": "turns twice as fast for 1.5s",
+		"special_label": "Snap turn", "special_info": "turns 90% faster for 1.5s",
 	},
 	# Lance Fighter (small): a heavy fighter with one committed bolt and a recharge, unlocked by Lance Bolts research.
 	"lance": {
@@ -216,7 +231,7 @@ const HULLS := {
 		"blurb": "Heavy Strike Craft",
 		"blurb_removed": "Heavy Strike Craft",
 		"hull": 130.0, "shield": 240.0, "shield_regen": 18.0, "hull_resist": 0.0, "shield_resist": 0.0,
-		# Thin rear (starting value, tuned with the user)
+		# Thin rear (starting value, tuned with the designer)
 		"shield_weights": [[0.28, 0.16, 0.28, 0.28], [0.50, 0.10, 0.20, 0.20], [0.20, 0.30, 0.25, 0.25], [0.25, 0.10, 0.50, 0.15], [0.25, 0.10, 0.15, 0.50]],
 		"energy": 120.0, "energy_regen": 32.0,
 		"vision": 2400.0, "radius": 15.0, "length": 30.0,
@@ -226,6 +241,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": ""},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -249,11 +267,69 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "focus"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
 		"mounts": [{"w": "torpedo", "type": "fixed", "off": Vector2(24, 0), "arc": 0.0},
 				{"w": "tail_gun", "type": "auto", "off": Vector2(-10.9, 0), "arc": 60.0, "face": 180.0}],
+		"special": "focus", "special_cd": 7.0, "special_energy": 25.0,
+		"special_label": "Focus shot", "special_info": "next run's torpedoes deal +45% damage",
+	},
+	# Light Bomber (small, built ahead of its sale: CS5 slice 1): the sneak strike, one fast torpedo, in and out. A row of HULLS and not of
+	# ORDER, so it is in no ten-hull list; the hangar lists it through HANGAR_LIST and sells it once Strike Torpedoes, its own research, is done; a computer striker picks among the three bombers by PilotChoiceRules.
+	"bomber_light": {
+		"label": "Light Bomber", "size": 0, "price": 280.0, "unlock": "lancetTorps",
+		"roles": ["torpedo", "heavy_hitter"],
+		"blurb": "Fast single-torpedo strike craft",
+		"blurb_removed": "Fast single-torpedo strike craft",
+		"hull": 120.0, "shield": 200.0, "shield_regen": 16.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		"energy": 110.0, "energy_regen": 24.0,
+		"vision": 2300.0, "radius": 13.0, "length": 36.0,
+		"sections": [1, 1, 1], "spine": 0.0, "armour": 2,
+		"tonnage": 999, "actives": ["focus"], "slots": [
+			{"id": "m1", "kind": "ordnance", "size": 2, "types": ["fixed"], "stock": "lancet"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+			{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+			{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "focus"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
+		"mounts": [{"w": "lancet", "type": "fixed", "off": Vector2(18, 0), "arc": 0.0}],
+		"special": "focus", "special_cd": 7.0, "special_energy": 25.0,
+		"special_label": "Focus shot", "special_info": "next run's torpedoes deal +45% damage",
+	},
+	# Heavy Bomber (small, radius 17 like the Medium Bomber but a longer hull; built ahead of its sale: CS5 slice 1): the siege, a
+	# five-torpedo salvo and two auto guns (tail and nose side); needs escort. Not in ORDER, like the Light Bomber.
+	"bomber_heavy": {
+		"label": "Heavy Bomber", "size": 0, "price": 480.0, "unlock": "improvedBombs",
+		"roles": ["torpedo", "siege", "heavy_hitter"],
+		"blurb": "Slow five-torpedo siege craft",
+		"blurb_removed": "Slow five-torpedo siege craft",
+		"hull": 230.0, "shield": 300.0, "shield_regen": 16.0, "hull_resist": 0.0, "shield_resist": 0.0,
+		"energy": 140.0, "energy_regen": 22.0,
+		"vision": 2300.0, "radius": 17.0, "length": 60.0,
+		"sections": [1, 1, 1], "spine": 0.0, "armour": 4,
+		"tonnage": 999, "actives": ["focus"], "slots": [
+			{"id": "m1", "kind": "ordnance", "size": 3, "types": ["fixed"], "stock": "heavy_salvo"},
+			{"id": "m2", "kind": "gun", "size": 1, "types": ["auto"], "stock": "tail_gun"},
+			{"id": "m3", "kind": "gun", "size": 1, "types": ["auto"], "stock": "tail_gun"},
+			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
+			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+			{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+			{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+			{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
+			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "focus"},
+			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
+		],
+		"mounts": [{"w": "heavy_salvo", "type": "fixed", "off": Vector2(30, 0), "arc": 0.0},
+				{"w": "tail_gun", "type": "auto", "off": Vector2(-14.0, 0), "arc": 60.0, "face": 180.0},
+				{"w": "tail_gun", "type": "auto", "off": Vector2(8.0, 0), "arc": 90.0, "face": 0.0}],
 		"special": "focus", "special_cd": 7.0, "special_energy": 25.0,
 		"special_label": "Focus shot", "special_info": "next run's torpedoes deal +45% damage",
 	},
@@ -272,6 +348,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "emergency_repair"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -296,6 +375,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "jam"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -322,13 +404,16 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "brace"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
 		"mounts": [
 			{"w": "flak_battery", "type": "turret", "off": Vector2(50, 0), "arc": 160.0},
-			{"w": "pd_gun", "type": "auto", "off": Vector2(-62.5, -50), "arc": 180.0},
-			{"w": "pd_gun", "type": "auto", "off": Vector2(-62.5, 50), "arc": 180.0},
+			{"w": "pd_gun", "type": "auto", "off": Vector2(-62.5, -50), "arc": 90.0, "face": -90.0},
+			{"w": "pd_gun", "type": "auto", "off": Vector2(-62.5, 50), "arc": 90.0, "face": 90.0},
 		],
 		"special": "brace", "special_cd": 14.0, "special_energy": 50.0,
 		"special_label": "Brace", "special_info": "takes 38% less damage for 5s",
@@ -338,8 +423,8 @@ const HULLS := {
 	"ion": {
 		"label": "Ion Frigate", "size": 2, "price": 1250.0, "unlock": "ionCannons",
 		"roles": ["heavy_hitter", "fixed_beam"],
-		"blurb": "Ion beam frigate",
-		"blurb_removed": "Ion beam frigate",
+		"blurb": "Aim the nose. The ion beam hits shields only.",
+		"blurb_removed": "Aim the nose. The ion beam hits shields only.",
 		"hull": 850.0, "shield": 1000.0, "shield_regen": 30.0, "hull_resist": 0.0, "shield_resist": 0.05,
 		"energy": 220.0, "energy_regen": 30.0,
 		"vision": 2900.0, "radius": 85.0, "length": 275.0,
@@ -350,6 +435,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "capdump"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -385,6 +473,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "overcharge"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -436,6 +527,9 @@ const HULLS := {
 			{"id": "util1", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "util2", "kind": "utility", "size": 1, "types": [], "stock": ""},
 			{"id": "engine", "kind": "engine", "size": 1, "types": [], "stock": "standard"},
+				{"id": "reactor", "kind": "reactor", "size": 1, "types": [], "stock": "standard_reactor"},
+				{"id": "shield", "kind": "shield", "size": 1, "types": [], "stock": "standard_shield"},
+				{"id": "armour", "kind": "armour", "size": 1, "types": [], "stock": "standard_armour"},
 			{"id": "active", "kind": "active", "size": 1, "types": [], "stock": "broadside"},
 			{"id": "ancient", "kind": "ancient", "size": 1, "types": [], "stock": ""},
 		],
@@ -485,6 +579,15 @@ static func blurb(id: String) -> String:
 	if Rules.damage_modifiers_removed() and d.has("blurb_removed"):
 		return String(d["blurb_removed"])
 	return String(d["blurb"])
+
+
+## What the special of hull `id` does, in words for players: its "special_info". With damage_model "on" (`model`) the
+## emergency repair works on ships that die by function, so it is said as drone repairs; structures still get hull.
+static func special_info(id: String, model: bool) -> String:
+	var d: Dictionary = HULLS[id]
+	if model and String(d.get("special", "")) == "emergency_repair":
+		return "8 s of drone repairs at once on allied ships within 650 (yours too at 40% crew or more); bases and repair bays get 12% of their hull"
+	return String(d.get("special_info", ""))
 
 
 ## The role tags a hull row may carry in its "roles" list. Each tag is one
@@ -558,3 +661,11 @@ const WISH_CALL_FIRST := "flak"
 
 ## The wing the two switches give: a Scout, a Fighter and a Bomber.
 const TEST_WING := ["scout", "fighter", "bomber"]
+
+## The hulls a pilot may buy as wingmen in the wing shop, in the shop's order: the Scout (free) and the Fighter, the Lance and
+## the Bomber (each at its stock build's value). Squads.WING_HULLS is this list (the wing shop reads it there).
+const WING_HULLS := ["scout", "fighter", "lance", "bomber"]
+
+## The corvettes a jungle pilot may put first on its wish list on the new map, in the order PilotShopping.jungle_corvette()
+## tries them: the first one the team has unlocked is the pick (the Logistics Corvette, else the Support Corvette).
+const JUNGLE_CORVETTES := ["logistics", "support"]

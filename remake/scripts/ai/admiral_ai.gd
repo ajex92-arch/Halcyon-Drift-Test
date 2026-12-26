@@ -246,6 +246,8 @@ func tick(dt: float) -> void:
 		lg.expect(team, "DRONE", "drones.target", "orders a mining drone", "keeping the money", "%d drones against %d wanted and %d credits to spare" % [drones, want_drones, int(spare)])
 		cmd.build_drone(team)
 		spare -= profile.f("drone_cost")
+	# The drone rule (AdmiralDroneRule, through _drone_rule): with its switch on, one free drone is sent to the richest node below its limit; never a deputy's.
+	_drone_rule()
 	# ...a repair bay (once researched, a try at most every 40 s) with over
 	# 500 spare, and a ward (a try at most every 45 s) while the treasury
 	# holds over 300. (A weak admiral places neither.)
@@ -291,6 +293,8 @@ func tick(dt: float) -> void:
 func set_fleet(on: bool) -> void:
 	if on == (fleet != null):
 		return
+	# The Deputy's call home (the base alarm) goes with the fleet layer.
+	react.lead_home(on and deputy != null)
 	if on:
 		profile.set_value("fleet_play", 1)
 		fleet = AdmiralFleet.new(world, team, lanes, react, profile)
@@ -299,6 +303,15 @@ func set_fleet(on: bool) -> void:
 		profile.set_value("fleet_play", 0)
 		fleet = null
 		waypoint.fleet = null
+
+
+## Step 4b: the drone rule (AdmiralDroneRule.sends), once a think. Never a deputy's: the AdmiralAI the deputy builds for a human
+## Admiral's team (its deputy field is set, deputy.gd:221) leaves the human's free drones alone; a drone a human sent is never touched either way.
+## Returns how many drones the rule sent (0 or 1).
+func _drone_rule() -> int:
+	if deputy != null:
+		return 0
+	return AdmiralDroneRule.sends(team, world)
 
 
 ## The siege step (other files' notes, such as TeamState's, point here).

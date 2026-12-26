@@ -237,9 +237,9 @@ func _draw() -> void:
 		var col := Palette.team(ship.team)
 		var pulse := 0.5 + 0.5 * sin(world.time * 6.0)
 		var r := ship.radius + 70.0 + 14.0 * pulse
-		draw_arc(ship.global_position, r, 0.0, TAU, 40, Color(col.r, col.g, col.b, 0.25 + 0.3 * pulse), 4.0, true)
+		draw_arc(CameraRig.pos(ship), r, 0.0, TAU, 40, Color(col.r, col.g, col.b, 0.25 + 0.3 * pulse), 4.0, true)
 		var frac := clampf(float(ch["t"]) / float(ch["total"]), 0.0, 1.0)
-		draw_arc(ship.global_position, r + 10.0, -PI / 2.0, -PI / 2.0 + TAU * frac, 40, Color(col.r, col.g, col.b, 0.9), 5.0, true)
+		draw_arc(CameraRig.pos(ship), r + 10.0, -PI / 2.0, -PI / 2.0 + TAU * frac, 40, Color(col.r, col.g, col.b, 0.9), 5.0, true)
 
 
 ## Seconds left and total seconds of the human pilot's recall as

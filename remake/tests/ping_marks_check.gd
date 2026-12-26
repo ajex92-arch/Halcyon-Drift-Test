@@ -355,9 +355,9 @@ func _body_of(src: String, fn: String) -> String:
 	return src.substr(start, end - start)
 
 
-## P12: the map's draw path calls PingGlyphs.draw_mark and no longer calls the old per-line mark; the minimap's _draw()
-## reaches PingGlyphs.draw_mark once per mark: one call site, inside a loop, in the new function that _draw() calls
-## (guarded by vt >= 0), and not inside _draw_marks.
+## P12: the map's draw path calls PingGlyphs.draw_mark and no longer calls the old per-line mark; the minimap's moving
+## layer (_draw_live()) reaches PingGlyphs.draw_mark once per mark: one call site, inside a loop, in the new function
+## that _draw_live() calls (guarded by vt >= 0), and not inside _draw_marks.
 func _p12() -> void:
 	var draw_src := FileAccess.get_file_as_string(DRAW_PATH)
 	var draw_body := _body_of(draw_src, "_draw")
@@ -390,8 +390,9 @@ func _p12() -> void:
 			if lines[i].lstrip("\t").begins_with("for ") and ind < indent:
 				in_loop = true
 	_check("P12 the call site is inside a for loop of its own function", in_loop, "function '%s'" % fname)
-	var draw_all := _body_of(mm_src, "_draw")
-	_check("P12 the minimap _draw() calls that function (%s)" % fname, not fname.is_empty() and draw_all.contains("%s(" % fname), fname)
+	var draw_all := _body_of(mm_src, "_draw_live")
+	_check("P12 the minimap _draw_live() is the draw of its moving layer", mm_src.contains("_live.draw.connect(_draw_live)"), "no connect in the file")
+	_check("P12 the minimap _draw_live() calls that function (%s)" % fname, not fname.is_empty() and draw_all.contains("%s(" % fname), fname)
 	var guarded := false
 	var dlines := draw_all.split("\n")
 	for i in dlines.size():

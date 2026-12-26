@@ -5,7 +5,7 @@ extends RefCounted
 ## key reminder at the bottom left of the HUD.
 ##
 ## HOW IT WORKS: help_table() turns the rows of one mode into display rows (name, first
-## key, second key, and for a row that does not work yet, what it comes with). help_text()
+## key, second key, and for a row that does not work, "unavailable"). help_text()
 ## writes every mode (five, the "wheel" mode's build strip digits included) as plain text; the test builds it twice to prove it does not
 ## depend on anything but the list. key_line() fills a template with the first key of each
 ## action: with the standard keys the three lines (Admiral, pilot, spectator) read exactly
@@ -63,8 +63,8 @@ static func key_line(role: String) -> String:
 
 
 ## The rows of `mode` for the Keys page: [{label, key1, key2, more, comes, live, note}], keys in
-## the short form, `more` any keys after the first two, `comes` what a row that is not live yet
-## comes with.
+## the short form, `more` any keys after the first two, `comes` "unavailable" on a row that is not
+## live yet.
 static func help_table(mode: String) -> Array:
 	var out := []
 	for r: Dictionary in KeyMap.visible_rows(mode):
@@ -76,7 +76,7 @@ static func help_table(mode: String) -> Array:
 		out.append({
 			"label": String(r["label"]), "key1": KeyCodes.display(String(k[0])), "key2": KeyCodes.display(String(k[1])),
 			"more": ", ".join(more), "live": live,
-			"comes": "" if live else "comes with " + String(KeyMapData.COMES_WITH.get(String(r["since"]), "a later stage")),
+			"comes": "" if live else "unavailable",
 			"note": String(r["note"]),
 		})
 	return out

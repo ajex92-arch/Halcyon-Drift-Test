@@ -1,5 +1,5 @@
 extends Node
-## WHAT THIS IS: the jungle-minion check (a player's F9 note: "a minion shouldnt be in the jungle like this"). It
+## WHAT THIS IS: the jungle-minion check (a reported fault: a minion far inside the jungle). It
 ## asks one question: a lane minion that has strayed out of its lane's corridor with nobody to fight, how long does it
 ## take to fly back inside? Before the fix a minion flew straight at the lane's far corner, so one that had chased
 ## a target 1,600 units out of a top or bottom lane stayed outside the corridor for about 16 seconds, walking along

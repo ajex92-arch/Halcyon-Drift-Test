@@ -48,14 +48,22 @@ func _ready() -> void:
 
 
 ## Show `text` for 3.5 seconds (a new hint replaces the old one). With `danger` it is a refusal: the text
-## in the danger colour with the danger triangle at its left.
+## in the danger colour with the danger triangle at its left. Every word goes through
+## Rules.display_label(), so no caller has to.
 func show_text(text: String, danger: bool = false) -> void:
 	_set_danger(danger)
-	_label.text = text
+	_label.text = Rules.display_label(text)
 	_t = 3.5
 	visible = true
 	modulate.a = 1.0
 	place()
+
+
+## Take the hint down at once if it still reads `text` (a hint that replaced it stays).
+func drop(text: String) -> void:
+	if _label.text == Rules.display_label(text):
+		_t = 0.0
+		visible = false
 
 
 ## Put the box in refusal dress (danger colour, room for the triangle) or back to normal.

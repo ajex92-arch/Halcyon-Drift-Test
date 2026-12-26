@@ -6,8 +6,8 @@ extends Node
 ## bare, with its preferred modules, with the PD Module where it fits, with the Boost Cell, and
 ## the Lance with its two modules in both orders) and compares each with an answer written out
 ## from the old code, which calls no Fit: the guns, the base gun count, the stat totals, the
-## two worths and the boost flag. It also checks the gun swap of a refit (Ship.rebuild_module_mounts,
-## and the real swap in a repair bay), the test switch that leaves the Bomber's rear gun off,
+## two worths and the boost flag. It also checks the gun swap of a refit (Ship.rebuild_module_mounts),
+## that the repair-bay swap is gone, the test switch that leaves the Bomber's rear gun off,
 ## and that the module count and the utility slots agree.
 ##
 ## HOW IT WORKS: it builds the normal match and freezes it (no physics), then launches the ships
@@ -17,7 +17,7 @@ extends Node
 ## is the number of checks the run must make: 38 ships x 6 (guns, base guns, stats, ship worth,
 ## profile worth, boost flag) + 6 (the refit swap, 3 hulls x 2) + 2 (the Bomber's rear gun
 ## switch) + 9 (the switch on every other hull) + 11 (module count, then the utility slots of
-## the 10 hulls) + 2 (the swap in a repair bay) = 258. A different count is itself a failure,
+## the 10 hulls) + 2 (the repair-bay swap is gone) = 258. A different count is itself a failure,
 ## so a check that quietly stops running cannot pass.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
@@ -71,7 +71,7 @@ func _run() -> void:
 	_group_swap()
 	_group_tail_switch()
 	_group_invariants()
-	_group_bay_swap()
+	_group_bay_swap_gone()
 	if checks != EXPECTED_CHECKS:
 		failures += 1
 		print("ship_fit_check: FAIL check count %d, expected %d" % [checks, EXPECTED_CHECKS])
@@ -177,30 +177,11 @@ func _group_invariants() -> void:
 		_expect(ids.has("util1") and ids.has("util2"), "hull %s util slots" % hull)
 
 
-## 2 checks: the real swap in a working repair bay (WorldHangar.swap_module_in_bay): a flak ship
-## buys the PD Module and holds the guns of a ship launched with it, then the same call sells it
-## and the ship holds its own guns again.
-func _group_bay_swap() -> void:
-	var s := _ship("flak", [])
-	var stock := _snap(s)
-	var fresh := _ship("flak", ["pd_module"])
-	var with_pd := _snap(fresh)
-	var p := s.profile
-	p.ship = s
-	p.credits = 1000000.0
-	var bay := world.spawn_bay(p.team, s.global_position)
-	bay.state = "anchored"
-	bay.velocity = Vector2.ZERO
-	bay.global_position = s.global_position
-	var in_bay := world.bay_at(p.team, s.global_position) != null
-	var err := world.swap_module_in_bay(p, "pd_module")
-	_expect(in_bay and err == "" and _snap_equal(_snap(s), with_pd) and s.mounts.size() == s.base_mounts + 1, "bay swap add flak: %s" % err)
-	err = world.swap_module_in_bay(p, "pd_module")
-	_expect(err == "" and _snap_equal(_snap(s), stock) and s.mounts.size() == s.base_mounts, "bay swap remove flak: %s" % err)
-	bay.global_position = Vector2(-5000.0, -5000.0)
-	bay.alive = false
-	_retire(s)
-	_retire(fresh)
+## 2 checks: the repair-bay swap is gone: World and its hangar part (WorldHangar) no longer
+## have swap_module_in_bay. Each is asked by name (has_method), so this file loads with or without it.
+func _group_bay_swap_gone() -> void:
+	_expect(not world.has_method("swap_module_in_bay"), "bay swap gone: World still has swap_module_in_bay")
+	_expect(not world.hangar.has_method("swap_module_in_bay"), "bay swap gone: WorldHangar still has swap_module_in_bay")
 
 
 # --- helpers ----------------------------------------------------------------------------

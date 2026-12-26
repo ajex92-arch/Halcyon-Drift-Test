@@ -23,10 +23,10 @@ static func strip(tour: Node) -> void:
 	view.refresh()
 	var ts: TeamState = world.teams[view.team]
 	var cap := ts.production.capacity
-	tour.check("strip: ORE says the treasury", (s._b["ore"] as Button).text.begins_with("ORE %s" % Util.money(ts.treasury)), (s._b["ore"] as Button).text)
+	tour.check("strip: Team funds says the treasury", (s._b["ore"] as Button).text.begins_with("Team funds %s" % Util.money(ts.treasury)), (s._b["ore"] as Button).text)
 	tour.check("strip: FLEET says used of the limit", (s._b["fleet"] as Button).text.begins_with("FLEET %d/%d" % [cap.used(), cap.limit()]), (s._b["fleet"] as Button).text)
 	tour.check("strip: the clock says the match time", (s._b["clock"] as Button).text == Util.clock(world.time) or (s._b["clock"] as Button).text == "PAUSED", (s._b["clock"] as Button).text)
-	tour.check("strip: the LIST button has words", (s._b["list"] as Button).text.begins_with("LIST"), (s._b["list"] as Button).text)
+	tour.check("strip: the queue button has words", (s._b["list"] as Button).text.begins_with("Queue") or (s._b["list"] as Button).text == "No unpaid orders", (s._b["list"] as Button).text)
 	tour.check("strip: the deputy says off", (s._b["deputy"] as Button).text == "DEPUTY off")
 	tour.check("strip: the speed button says the speed", (s._b["speed"] as Button).text == SpeedControl.label_of(SpeedControl.current(world)))
 	var wide := true

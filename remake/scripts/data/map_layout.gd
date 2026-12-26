@@ -124,7 +124,7 @@ const NODE_RADIUS := 560.0
 const ORE_ROCKS := 5
 ## Ore in one full rock, before the node's value multiplier (1 ore is
 ## worth 1 credit when a drone brings it home).
-const ORE_PER_ROCK := 1600.0
+const ORE_PER_ROCK := 1200.0
 ## Ore each rock regrows per second (times the node's value), up to full.
 const ORE_REGEN := 6.0
 
@@ -336,6 +336,18 @@ static func partner(p: Vector2) -> Vector2:
 ## mid lane is its own partner in both.
 static func partner_lane(lane: String) -> String:
 	return str(LANE_PARTNER.get(lane, lane))
+
+
+## The name Vhorr's copy of a lane turret site gets. `plan_name` is the copy's name still saying the authored lane `lane`
+## ("Cinder Top Inner"). The copy stands on partner_lane(lane), so the lane word becomes that lane's ("Cinder Bottom
+## Inner" under the half-turn). Where the lane is its own partner the name comes back unchanged.
+static func partner_site_name(plan_name: String, lane: String) -> String:
+	var other := partner_lane(lane)
+	if other == lane:
+		return plan_name
+	var from := str(LANES[lane]["label"]).trim_suffix(" lane")
+	var to := str(LANES[other]["label"]).trim_suffix(" lane")
+	return plan_name.replace(" %s " % from, " %s " % to)
 
 
 ## The jungle quarter that is quarter `q`'s partner: under the mirror "tl" and

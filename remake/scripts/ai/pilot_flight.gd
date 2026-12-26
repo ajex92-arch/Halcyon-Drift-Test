@@ -87,6 +87,9 @@ var _ai_ref: WeakRef
 var _stuck_t := 0.0
 ## Seconds left backing off to get unstuck (0 = not unsticking).
 var _unstick_t := 0.0
+## Did that back-off start in a fast slide tail first? Then it brakes instead of reversing. Chosen once, in stall():
+## a ship that reverses is moving tail first itself a moment later.
+var _unstick_brakes := false
 ## The waypoint we are measuring progress toward (INF = none yet).
 var _prog_wp := Vector2.INF
 ## The closest we have come to that waypoint so far (world units).
@@ -111,6 +114,8 @@ var _line_blocked := false
 var hidden_t := 0.0
 ## Calls until target_hidden() checks again (about 4 times a second).
 var _hid_t := 0
+## The instance id of the target the hidden time is counted for (0: none yet).
+var _hid_of := 0
 ## The target position that the last hidden check was made for.
 var _hid_goal := Vector2.INF
 ## The answer of the last hidden check: true = a rock stops a shot.
@@ -150,12 +155,25 @@ var _pin_t := 0.0
 ## Route dots that the ship's routes go round for a while: dot number -> game
 ## time (seconds) the ban ends.
 var _banned := {}
+## The world tick of the last thrust decision travel() made for a ship of the line (-1 = none yet) and
+## what ruled it: 0 none (or an early return of travel()), 1 braking on the last leg, 2 at the wanted
+## velocity already, 3 nose 0.6 rad or more off the velocity error with the error ahead of the nose, 4 the
+## same with the error behind it, 5 pushing, 6 on a route leg or a narrow-gap detour with the nose 1.4 rad
+## or more off the waypoint, 7 the same with the nose nearer. Only the audit reads them; no rule does.
+var last_fwd_tick := -1
+var last_fwd_why := 0
 
 
 ## On the last leg a ship of the line keeps this much speed (world units per
 ## second) above the speed it could still stop from, so that it creeps into the
 ## arrival circle instead of hanging at its edge.
 const LINE_CREEP := 12.0
+## Cruising on the last leg (the speed a ship of the line should have there is its top speed, so no stop
+## is near), a ship below CRUISE_PUSH_SPEED times its top speed pushes whenever its nose is within
+## CRUISE_CONE radians of the goal direction, as travel() does when it is lined up, even while its nose
+## swings after a small velocity error (see _guide_line).
+const CRUISE_CONE := 0.6
+const CRUISE_PUSH_SPEED := 0.95 # Fraction of top speed below which cruising can push.
 ## A ship of the line that moves faster than this (world units per second) is
 ## not counted as stuck, however slowly it gets to the goal.
 const LINE_STUCK_SPEED := 30.0
@@ -168,6 +186,9 @@ const LINE_REACH_MAX := 1100.0
 ## less than the 0.6 seconds every ship looks ahead), but never farther than
 ## this many world units.
 const LINE_LOOK_MAX := 1200.0
+## A drifting ship also looks for rocks this far ahead (seconds of flight), nearer and farther than the 0.6 every ship looks.
+const DRIFT_LOOK_NEAR := 0.3
+const DRIFT_LOOK_FAR := 1.0
 ## A ship of the line that cannot stop short of a rock goes back along its own
 ## trail and plans its way again, but at most once in this many seconds (the
 ## backing off takes a second, so a ship must not do it on every look).
@@ -312,13 +333,17 @@ func _banned_dots() -> PackedInt32Array:
 
 
 ## Can the ship join the route graph from where it is, on its way to `to`: is
-## there a dot it can fly to (RouteGraph.entry(), leaving out banned dots)?
+## there a dot it can fly to (RouteGraph.entry(), or on the new map entry_level() at the brain's route level, leaving out banned dots)?
 ## PilotEscape asks it to know when a retrace has brought the ship far enough
 ## out of the rocks.
 func can_join_route(ship: Ship, to: Vector2) -> bool:
 	var route := ai.world.map.route
+	if JungleBigFeature.new_map_levels():
+		var lv := ai.route_level(ship)
+		return route.entry_level(ship.global_position, route.end_dot(ship.global_position, to, lv, ai.sight_pad(ship, to)), lv, ship.radius, _banned_dots()) >= 0
 	var small := JungleBigFeature.route_small(ship)
-	return route.entry(ship.global_position, route.nearest(to, small), small, ship.radius, _banned_dots()) >= 0
+	var b := route.end_dot(ship.global_position, to, RouteGraph.LEVEL_STRIKE if small else RouteGraph.LEVEL_LANES, ai.sight_pad(ship, to))
+	return route.entry(ship.global_position, b, small, ship.radius, _banned_dots()) >= 0
 
 
 ## The ship is stalled: the stuck timer of travel() fired (no real progress
@@ -331,11 +356,15 @@ func can_join_route(ship: Ship, to: Vector2) -> bool:
 ## away and planned again.
 func stall(ship: Ship, to: Vector2, ban_dot := true) -> void:
 	var brain := ai
+	# Stopped on the last leg of its road: from now on a person's squadron may go round to the point (PilotAI.sight_pad()).
+	if not brain.path.is_empty() and brain.path_i >= brain.path.size() - 1:
+		brain.pinned_on_last_leg(to)
 	if ban_dot and brain.path_i < brain.path.size() - 1:
 		var dot := brain.world.map.route.dot_at(brain.path[brain.path_i])
 		if dot >= 0:
 			_banned[dot] = brain.world.time + BAN_T
 	_unstick_t = 1.0
+	_unstick_brakes = tail_first(ship) and ship.velocity.length() > 60.0
 	brain.path = PackedVector2Array()
 	brain.path_goal = Vector2.INF
 	escape.note_unstick(ship, to)
@@ -364,7 +393,13 @@ func watch_pinned(ship: Ship) -> bool:
 ## the ship to `to`? Checked about 4 times a second (or when `to` moves 150
 ## units); called once per tick while fighting, which also times how long
 ## the target has been hidden (hidden_t).
-func target_hidden(ship: Ship, to: Vector2) -> bool:
+func target_hidden(ship: Ship, to: Vector2, of: int = 0) -> bool:
+	# A new target (`of`, its instance id) starts its own count.
+	if of != _hid_of:
+		if _hid_of != 0:
+			hidden_t = 0.0
+			_hid_clear = 0
+		_hid_of = of
 	_hid_t -= 1
 	if _hid_t <= 0 or to.distance_to(_hid_goal) > 150.0:
 		_hid_t = 15
@@ -380,6 +415,12 @@ func target_hidden(ship: Ship, to: Vector2) -> bool:
 	return _hid
 
 
+## Do this computer pilot's own limits allow a boost on the way to its goal: a booster, more than half the battery,
+## more than `need` to go and no jungle? The key needs 3,500; the boost that starts by itself 2,000.
+static func boost_room(ship: Ship, left: float, in_jungle: bool, need := 3500.0) -> bool:
+	return ship.can_boost and ship.energy.fraction() > 0.5 and left > need and not in_jungle
+
+
 ## Fly to a point and arrive slow (as in version 1 of the game): brake when
 ## the stopping distance would overshoot; kill sideways drift while lined
 ## up. Long trips follow the route graph (jungle paths for strike craft).
@@ -392,6 +433,7 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	var c := ship.controls
 	var p := ship.global_position
 	var waypoint := to
+	c.auto_ok = 0
 	# Step 0: while an escape path is on (see PilotEscape), follow it and
 	# nothing else.
 	if escape.is_active() and escape.follow(ship):
@@ -403,7 +445,9 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# straight at its camp from a gate and clipped the wall beside it). Plan a
 	# new route when we have none (after a plan that found no way onto the graph,
 	# only once REPLAN_WAIT seconds have passed) or the goal moved over 600.
-	var use_route := p.distance_to(to) > 2500.0 or not world.map.in_open_lane(p)
+	# The map is asked about the ship's own place once; every step below reads the answer.
+	var open_p := world.map.in_open_lane(p)
+	var use_route := p.distance_to(to) > 2500.0 or not open_p
 	if not use_route:
 		_line_t -= 1
 		if _line_t <= 0 or to.distance_to(_line_goal) > 150.0:
@@ -415,10 +459,10 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 		_replan_t = maxf(0.0, _replan_t - 1.0 / 60.0)
 		if brain.path_goal == Vector2.INF or brain.path_goal.distance_to(to) > 600.0 or (brain.path.is_empty() and _replan_t <= 0.0):
 			var banned := _banned_dots()
-			brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, banned)
+			brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, banned, brain.route_level(ship), brain.sight_pad(ship, to))
 			# The bans cut every route or every way onto the graph: plan without them.
 			if brain.path.is_empty() and not banned.is_empty():
-				brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to)
+				brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, PackedInt32Array(), brain.route_level(ship), brain.sight_pad(ship, to))
 			brain.path_i = 0
 			brain.path_goal = to
 			# No dot of the route graph that the ship can fly to from here: the
@@ -430,7 +474,7 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 				_replan_t = REPLAN_WAIT
 				if escape.plan_now(ship, to) and escape.follow(ship):
 					return
-				brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, false)
+				brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, false, PackedInt32Array(), brain.route_level(ship), brain.sight_pad(ship, to))
 		if not brain.path.is_empty():
 			# Thread jungle gates (70 wide) precisely: near or in the jungle,
 			# reach each waypoint (within 110 instead of 350) before turning
@@ -438,7 +482,7 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 			# gate rocks and pinned ships).
 			var reach := 350.0
 			var nxt := mini(brain.path_i + 1, brain.path.size() - 1)
-			if not world.map.in_open_lane(p) or not world.map.in_open_lane(brain.path[nxt]):
+			if not open_p or not world.map.in_open_lane(brain.path[nxt]):
 				reach = 110.0
 				# A bomber turns at 1.15 rad/s; at its jungle speed of about 260
 				# its turning circle is 226 units across, so a reach of 110 can
@@ -470,11 +514,12 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# spot where it can join the route graph (the second time in the same
 	# place, it plans an escape instead: see PilotEscape); with no track it
 	# backs off for a second. While backing off we reverse and slide, nothing
-	# else.
+	# else; a ship that was already sliding tail first and fast brakes instead
+	# and then drifts (reverse would drive it on).
 	if _unstick_t > 0.0:
 		_unstick_t -= 1.0 / 60.0
 		c.face_point = p + Vector2.from_angle(ship.rotation) * 400.0
-		c.forward = -1.0
+		c.forward = (1.0 if tail_first(ship) else 0.0) if _unstick_brakes else -1.0
 		c.strafe = brain.orbit
 		c.boost = false
 		return
@@ -509,7 +554,7 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	var aim := dvec.angle()
 	var err := absf(Util.ang_diff(ship.rotation, aim))
 	var closing := ship.velocity.dot(dvec) / dist
-	var rev := maxf(40.0, ship.f_brake)
+	var rev := maxf(_least(ship, 40.0), ship.f_brake)
 	var stop := closing * closing / (2.0 * rev) + maxf(closing, 0.0) * ship.f_brake_lag
 	var left := p.distance_to(to) - arrive
 	# Step 5: thrust: full when lined up (within 0.6 rad), a little when
@@ -518,10 +563,12 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# closing, else coast.
 	var fwd := 1.0 if err < 0.6 else (0.25 if err < 1.4 else 0.0)
 	if waypoint == to:
+		# Braking pushes against the motion (as avoid_rocks() does): a ship that slides tail first brakes with its main engine.
+		var way := -1.0 if ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0 else 1.0
 		if left < stop * 1.15 and closing > 50.0:
-			fwd = -1.0
+			fwd = -1.0 * way
 		elif left < 0.0:
-			fwd = -0.6 if closing > 30.0 else 0.0
+			fwd = -0.6 * way if closing > 30.0 else 0.0
 	# Step 6: work the controls. Nose at the waypoint (or straight ahead
 	# when we're on top of it); side thrusters cancel sideways drift when
 	# lined up (within 0.5 rad).
@@ -532,16 +579,23 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# On the last leg a ship of the line cannot stop on the spot, so it flies by
 	# the speed it should have instead (see _guide_line).
 	if ship.f_brake_lag > 0.0 and waypoint == to:
+		last_fwd_tick = world.tick_count
 		_guide_line(ship, dvec, dist, left, rev)
+	elif ship.f_brake_lag > 0.0:
+		last_fwd_tick = world.tick_count
+		last_fwd_why = 6 if err >= 1.4 else 7
 	# Step 7: boost on long straight runs in the open (more than 3,500 to
 	# go, nose within 0.2 rad, energy over half full).
-	var in_jungle := not world.map.in_open_lane(p)
-	c.boost = ship.can_boost and ship.energy.fraction() > 0.5 and left > 3500.0 and err < 0.2 and not in_jungle
+	var in_jungle := not open_p
+	# One question of the limits for both: the key wants the same, only with more to go.
+	var by_itself := err < 0.2 and boost_room(ship, left, in_jungle, 2000.0)
+	c.boost = by_itself and left > 3500.0
 	# Jungle paths are narrow: keep it slow enough to make the turns
 	# (playtest: every rock death was a damaged ship racing home). The
 	# speed limit is 55% of top speed plus 15% times skill (about 62% to
 	# 69% for our pilots).
-	if in_jungle and ship.velocity.length() > ship.f_max * (0.55 + 0.15 * brain.skill):
+	# A ship sliding tail first is never asked for reverse here or at a corner: the reverse thrusters would drive it on.
+	if in_jungle and not tail_first(ship) and ship.velocity.length() > allowed(ship, 0.55 + 0.15 * brain.skill):
 		c.forward = minf(c.forward, 0.0 if err < 0.4 else -0.4)
 	# Step 8: slow down before a sharp corner of the route, the entry into
 	# the jungle (a gate) or the corner that leads out through a gate. A ship
@@ -563,30 +617,35 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 		var v_in := (waypoint - p).normalized()
 		var v_out := (after - waypoint).normalized()
 		var turn := acos(clampf(v_in.dot(v_out), -1.0, 1.0))
-		var to_jungle := not world.map.in_open_lane(after) and world.map.in_open_lane(waypoint)
+		var open_after := world.map.in_open_lane(after)
+		var open_wp := world.map.in_open_lane(waypoint)
+		var to_jungle := not open_after and open_wp
 		# Leaving the jungle through a gate: the next waypoint is the gate's inside
 		# dot, the one after it is on the open lane, and the ship is in the jungle.
-		var to_lane := world.map.in_open_lane(after) and not world.map.in_open_lane(waypoint) and not world.map.in_open_lane(p)
+		var to_lane := open_after and not open_wp and not open_p
 		# How far along the route is the first waypoint inside the jungle (the
 		# far side of a gate)? Within 1,000 of it, fly the gate approach slowly.
 		var gate_d := INF
-		if world.map.in_open_lane(p):
+		if open_p:
 			var acc := dist
 			for k in range(brain.path_i, brain.path.size()):
 				if k > brain.path_i:
 					acc += brain.path[k - 1].distance_to(brain.path[k])
+				# A gate 1,000 or more away changes nothing below, and `acc` only grows: stop before asking the map.
+				if acc >= 1000.0:
+					break
 				if not world.map.in_open_lane(brain.path[k]):
 					gate_d = acc
 					break
 		var v_cap := INF
 		if turn > 0.7 or to_jungle or to_lane:
-			v_cap = maxf(120.0, ship.f_max * (0.28 if (turn > 1.2 or to_jungle or to_lane) else 0.45))
+			v_cap = maxf(120.0, allowed(ship, 0.28 if (turn > 1.2 or to_jungle or to_lane) else 0.45))
 			# A ship of the line rounds a plain corner at the speed whose turning
 			# circle fits it (the gate cases above keep their own cap).
 			if _line_rules(ship) and not (to_jungle or to_lane):
 				v_cap = line_corner_cap(ship, dist, (after - waypoint).length())
 		if gate_d < 1000.0:
-			v_cap = minf(v_cap, ship.f_max * 0.38)
+			v_cap = minf(v_cap, allowed(ship, 0.38))
 		var v_now := ship.velocity.length()
 		if v_now > v_cap:
 			# Distance to the point where the cap applies: the corner (turn) or
@@ -594,8 +653,10 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 			var cap_d := dist if (turn > 0.7 or to_jungle or to_lane) else maxf(0.0, gate_d - 800.0)
 			var need := (v_now * v_now - v_cap * v_cap) / (2.0 * rev * 0.8) + v_now * ship.f_brake_lag
 			if cap_d < need + 120.0 or gate_d < 800.0:
-				c.forward = minf(c.forward, -0.8 if v_now > v_cap * 1.3 else 0.0)
+				if not tail_first(ship):
+					c.forward = minf(c.forward, -0.8 if v_now > v_cap * 1.3 else 0.0)
 				c.boost = false
+				by_itself = false
 	# Step 9: steer around mothership hulls and rocks just ahead.
 	avoid_rocks(ship, may_replan)
 	# Step 9b: a ship of the line on a long trip does not run far ahead of the
@@ -610,6 +671,8 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# (SiegeFixFeature.throttle). Nothing happens unless that feature is on.
 	if FeatureRegistry.active_for(world, ship.team, "siege_fix"):
 		(world.features["siege_fix"] as SiegeFixFeature).throttle(ship)
+	# Last, after every write of `forward` here: the permission holds until the next steering decision, 15 ticks at most.
+	c.auto_ok = 15 if by_itself else 0
 
 
 ## Fly a ship of the line along the last leg of its route to the point `dvec`
@@ -621,9 +684,10 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 ## plus LINE_CREEP, toward the goal) and the error between that and its
 ## velocity. Too fast for the stop: nose along the
 ## motion, brake. Otherwise: nose along the error, thrust when the nose is
-## within 0.6 radians of it and the error runs ahead of the nose. This sets the
-## controls' face point and forward; sideways drift is left to the strafe the
-## caller has already set.
+## within 0.6 radians of it and the error runs ahead of the nose; cruising at top speed, also whenever
+## the nose is within CRUISE_CONE of the goal and the ship is below CRUISE_PUSH_SPEED. This sets the
+## controls' face point and forward; sideways drift is left to the flight assist,
+## and while the ship brakes to the strafe the caller has set (ShipLineFlight.fly()).
 func _guide_line(ship: Ship, dvec: Vector2, dist: float, left: float, rev: float) -> void:
 	var c := ship.controls
 	var p := ship.global_position
@@ -643,6 +707,7 @@ func _guide_line(ship: Ship, dvec: Vector2, dist: float, left: float, rev: float
 		if sp > 20.0:
 			c.face_point = p + ship.velocity / sp * 400.0
 		c.forward = -1.0 if ship.velocity.dot(f) > 4.0 else 0.0
+		last_fwd_why = 1
 		return
 	# Step 3: otherwise point the nose along the velocity error and push when
 	# the error is ahead of the nose.
@@ -651,6 +716,12 @@ func _guide_line(ship: Ship, dvec: Vector2, dist: float, left: float, rev: float
 	var along := err_v.dot(f)
 	var off := absf(Util.ang_diff(ship.rotation, err_v.angle())) if emag > 25.0 else 0.0
 	c.forward = clampf(along / 50.0, 0.2, 1.0) if (along > 8.0 and off < 0.6) else 0.0
+	# Step 4: cruising (the wanted speed is top speed, so no stop is near): push while the nose is
+	# within CRUISE_CONE of the goal and the ship is below CRUISE_PUSH_SPEED of top speed, so a nose
+	# that swings after a small velocity error does not leave the engines off.
+	if c.forward == 0.0 and vt >= ship.f_max and sp < ship.f_max * CRUISE_PUSH_SPEED and absf(Util.ang_diff(ship.rotation, u.angle())) < CRUISE_CONE:
+		c.forward = 1.0
+	last_fwd_why = 5 if c.forward > 0.0 else (2 if emag <= 25.0 else (3 if along > 0.0 else 4))
 
 ## Slide along a mothership hull instead of flying into it. A mothership is
 ## a solid wall to a ship, and once it has moved up into a lane (after
@@ -666,21 +737,23 @@ func _guide_line(ship: Ship, dvec: Vector2, dist: float, left: float, rev: float
 ## almost never near a hull, so a hull that is clearly too far away is
 ## skipped by a cheap distance check before the exact hull distance is worked
 ## out, and the direction we want to go is worked out only once a hull is
-## near (the answers are the same).
-func avoid_hulls(ship: Ship) -> void:
+## near (the answers are the same). `speed` is the ship's speed when the caller
+## has it already (below 0 = work it out here).
+func avoid_hulls(ship: Ship, speed := -1.0) -> void:
 	var brain := ai
 	var c := ship.controls
 	var p := ship.global_position
+	if speed < 0.0:
+		speed = ship.velocity.length()
 	# How near the hull has to be to matter: our size, 140, and how far we
 	# will travel while we turn (slower turners look further ahead).
-	var trig := ship.radius + 140.0 + ship.velocity.length() * clampf(1.2 / maxf(ship.f_turn, 0.3), 0.3, 3.0)
+	var trig := ship.radius + 140.0 + speed * clampf(1.2 / maxf(ship.f_turn, 0.3), 0.3, 3.0)
 	# The way we want to go (unit vector). It is worked out when the first
 	# hull near enough to matter is found, not before: this function changes
 	# nothing until then, so the order of the work does not change the result.
 	var want := Vector2.ZERO
 	var have_want := false
-	for t in 2:
-		var ms := brain.world.mothership(t)
+	for ms: Mothership in brain.world.motherships:
 		if ms == null or not ms.alive:
 			continue
 		# Cheap early out with the same answer as the hull_dist test below:
@@ -732,9 +805,10 @@ func avoid_rocks(ship: Ship, may_replan := false) -> void:
 	var brain := ai
 	var c := ship.controls
 	var v := ship.velocity
-	avoid_hulls(ship)
+	var speed := v.length()
+	avoid_hulls(ship, speed)
 	# Step 1: nearly stopped (under 60 units a second): nothing to dodge.
-	if v.length() < 60.0:
+	if speed < 60.0:
 		return
 	# Step 2: every 5th call, look at the spot we'll reach in 0.6 seconds.
 	# Each rock overlapping it (rock radius + our radius + 30) pushes that
@@ -747,19 +821,30 @@ func avoid_rocks(ship: Ship, may_replan := false) -> void:
 		var look := ship.global_position + v * 0.6
 		if _line_rules(ship):
 			var reach := minf(line_stop_distance(ship), LINE_LOOK_MAX)
-			if reach > v.length() * 0.6:
+			if reach > speed * 0.6:
 				look = ship.global_position + v.normalized() * reach
 		var push := Vector2.ZERO
-		# In open space no rock can reach that spot: skip the search (the
-		# push would stay zero anyway; AsteroidField.clear_at()).
-		if not brain.world.asteroids.clear_at(look, ship.radius + 30.0):
-			brain.world.asteroids.nearby(look, ship.radius + 260.0, _rocks)
-			for i in _rocks:
-				var rc := brain.world.asteroids.pos[i]
-				var rr := brain.world.asteroids.rad[i] + ship.radius + 30.0
-				var d := look.distance_to(rc)
-				if d < rr and d > 0.01:
-					push += (look - rc) / d * (rr - d)
+		# A drift keeps the old velocity, so a drifting ship looks at three spots, the nearest in time first, and takes the push of
+		# the first that touches a rock only (added up, the pushes of several can cancel or point into the rock); every other ship
+		# looks at one.
+		for k in (3 if c.drift else 1):
+			var spot := look
+			if c.drift and k != 1:
+				spot = ship.global_position + v * (DRIFT_LOOK_NEAR if k == 0 else DRIFT_LOOK_FAR)
+			var touched := false
+			# In open space no rock can reach that spot: skip the search (the
+			# push would stay zero anyway; AsteroidField.clear_at()).
+			if not brain.world.asteroids.clear_at(spot, ship.radius + 30.0):
+				brain.world.asteroids.nearby(spot, ship.radius + 260.0, _rocks)
+				for i in _rocks:
+					var rc := brain.world.asteroids.pos[i]
+					var rr := brain.world.asteroids.rad[i] + ship.radius + 30.0
+					var d := spot.distance_to(rc)
+					if d < rr and d > 0.01:
+						push += (spot - rc) / d * (rr - d)
+						touched = true
+			if touched:
+				break
 		_rock_push = push
 		# A ship of the line heading into a rock that it cannot stop short of
 		# (its stop is longer than the way to the rock) goes back along its
@@ -787,6 +872,19 @@ func avoid_rocks(ship: Ship, may_replan := false) -> void:
 				c.forward = minf(c.forward, -0.3)
 
 
+## Is the ship moving tail first? Then reverse thrust speeds it up and the main engine is its brake. A speed limit that
+## asked for reverse anyway drove a ship off the map at full reverse speed for minutes, and every new way back it
+## planned from out there cost seconds (FREEZE1).
+static func tail_first(ship: Ship) -> bool:
+	return ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0
+
+
+## The share `share` of a top speed that a computer pilot allows itself near a jungle gate or on the
+## way to a bay: of the ship's ordinary top speed, never of the lane road's (Ship.slip).
+static func allowed(ship: Ship, share: float) -> float:
+	return (ship.f_max_plain if ship.slip else ship.f_max) * share
+
+
 ## Do the ship-of-the-line rules (rock look-ahead and replan, corner speed,
 ## group pace) apply to `ship`? Yes for a ship of the line flown by a computer
 ## pilot; no for one flown by a yard crew of the Admiral's squadrons (a crew's
@@ -801,7 +899,21 @@ func _line_rules(ship: Ship) -> bool:
 ## the last leg, here along the ship's own motion).
 func line_stop_distance(ship: Ship) -> float:
 	var sp := ship.velocity.length()
-	return sp * sp / (2.0 * maxf(40.0, ship.f_brake)) + sp * ship.f_brake_lag
+	return sp * sp / (2.0 * maxf(_least(ship, 40.0), ship.f_brake)) + sp * ship.f_brake_lag
+
+
+## The least braking power or turn rate a plan assumes: `bare` for a ship without a crew; for a crewed ship,
+## whose real numbers may be lower, only a guard against dividing by zero.
+static func _least(ship: Ship, bare: float) -> float:
+	return bare if ship.air_crew == null else 0.001
+
+
+## How many seconds the ship of the line needs to turn a quarter of a circle (90 degrees) at the
+## turn rate it keeps at speed: a quarter turn over the turn rate times what the speed bleeds off
+## it (the same product line_corner_cap() and the route reach use). The captain's fight reads it to
+## decide how early to start turning its side to the enemy.
+func line_quarter_turn_s(ship: Ship) -> float:
+	return (PI / 2.0) / maxf(_least(ship, 0.05), ship.f_turn * (1.0 - ship.f_bleed))
 
 
 ## The speed (world units per second) at which a ship of the line may take a
@@ -836,7 +948,7 @@ func _hold_for_group(ship: Ship, p: Vector2) -> void:
 		_group_t = LINE_GROUP_EVERY
 		_group_cap = INF
 		var ems := world.mothership(1 - ship.team)
-		var near_enemy := ems != null and ems.alive and ems.hull_dist(p) < LINE_GROUP_FREE
+		var near_enemy := ems != null and ems.alive and world.teams[ship.team].known_ems_hull_dist(p) < LINE_GROUP_FREE
 		var v := ship.velocity
 		var sp := v.length()
 		if not near_enemy and sp > LINE_GROUP_MOVING:

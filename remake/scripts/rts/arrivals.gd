@@ -86,6 +86,10 @@ static func arrive(world: World, prod: Production, it: Dictionary) -> bool:
 		else:
 			prod.fx.append({"kind": "slide", "from": ms.global_position, "to": pos, "t0": world.tick_count, "t1": world.tick_count + RtsHulls.SLIDE_TICKS, "uid": ship.uid, "hull": hull, "team": prod.team, "item": str(it["id"])})
 			Events.cue.emit("launch", pos)
+	# The first order the person gave while these ships were built: one call for the whole squadron, so one event. A
+	# refused one is taken off the item, so Repeat does not queue it again.
+	if it.has("first") and not SquadOrders.give_first(world, squad, it["first"]):
+		it.erase("first")
 	squad.state = 0
 	_prune(world, prod)
 	return true
@@ -116,15 +120,22 @@ static func warp_spot(world: World, ms: Mothership, hull: String) -> Vector2i:
 
 ## Is the circle of radius `clear` around `p` free of units, structures and rocks? The units
 ## are those of the previous tick (the spatial hashes are rebuilt once a tick).
+## A unit that died since may be freed but still stand in a hash, so each entry is checked before it is read.
 static func _is_clear(world: World, p: Vector2, clear: float) -> bool:
 	var found: Array = []
 	world.unit_hash.query(p, clear + 80.0, found)
-	for u: Unit in found:
+	for fv: Variant in found:
+		if fv == null or not is_instance_valid(fv):
+			continue
+		var u := fv as Unit
 		if u.alive and p.distance_to(u.global_position) < clear + u.radius:
 			return false
 	var big: Array = []
 	world.big_hash.query(p, clear + 400.0, big)
-	for u: Unit in big:
+	for bv: Variant in big:
+		if bv == null or not is_instance_valid(bv):
+			continue
+		var u := bv as Unit
 		if u.alive and p.distance_to(u.global_position) < clear + u.radius:
 			return false
 	return not world.asteroids.blocked(p, clear)

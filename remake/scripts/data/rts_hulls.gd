@@ -239,7 +239,7 @@ static func price_of(hull_id: String, count: int) -> int:
 ## the unit price for each).
 @warning_ignore("integer_division")
 static func refit_price(hull_id: String, missing: int) -> int:
-	return unit_price(hull_id) * missing * REFIT_PRICE_SHARE / 100
+	return unit_price(hull_id) * missing * roundi(AiSet.value(0, "refit_price_share", REFIT_PRICE_SHARE)) / 100
 
 
 ## How many ticks a refit of `missing` ships of `hull_id` takes (REFIT_TICKS_SHARE percent of the same share of a full
@@ -259,3 +259,5 @@ const CORVETTE_PAIR := ["support", "logistics"]
 ## The two special squadrons the Admiral alternates between, the first one first (Lance, then
 ## Bomber); when one is not unlocked, the other is bought.
 const SPECIAL_PAIR := ["lance", "bomber"]
+## The two capital hulls the Admiral mixes, the usual one first (Destroyer, then Battlecruiser).
+const CAPITAL_PAIR := ["destroyer", "battlecruiser"]

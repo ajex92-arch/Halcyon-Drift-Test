@@ -4,15 +4,19 @@ extends Control
 ## (ALERTS, "+N older", and the Jump and Back buttons) and ALERT_ROWS rows of 20 pixels, one for each alert of the
 ## team's alert list that is alive, the most important first and then the newest. A row shows the kind's sign
 ## (the danger triangle, a check or a flask, so colour is never the only sign), the text with its count and place
-## and its age, and ends in a small x that hides that alert for the rest of the match (left click). It also holds the jump chain: J (and Backspace) jumps the camera to the newest alert, J again steps
+## and its age, and ends in a small x that hides that one alert (left click; the next one of its kind shows). It also holds the jump chain: J (and Backspace) jumps the camera to the newest alert, J again steps
 ## back through older ones, and Shift+J puts the camera back where it was before the chain.
 ##
 ## HOW IT WORKS: a Control the size of the slot that lets the mouse through; its header buttons and rows take the
 ## mouse where they are. It owns an AlertRules and, four times a second (RtsBeat), polls it (the rules raise the
 ## alerts the match's events do not raise) and rewrites the rows from World.alerts[team]; a text is set only when it
-## changed. Rows are pooled: ALERT_ROWS in the feed and RECENT_ROWS in the drop-down that "+N older" opens (the live
+## changed. When a row's words need more than the feed's width, every row shown is as wide as the longest (so no place name
+## is cut and the hide x of every row stands in one column); the rows do not get narrower while the pointer is on the feed,
+## nor wider while it is on the column of the x.
+## Rows are pooled: ALERT_ROWS in the feed and RECENT_ROWS in the drop-down that "+N older" opens (the live
 ## alerts past the fifth, then the expired ones, newest first). A row is merged by the list (ten ships lost in one
-## 2,000-unit cell are one row, "Ship lost x10"), dims to half strength in the last fifth of its life, wears a 2 px
+## 2,000-unit cell are one row, "Ship lost x10"), dims to half strength in the last fifth of its life (an ended one in the
+## drop-down is dim the same way), wears a 2 px
 ## light bar for its first 2 seconds, and its age counts from its last raise in World ticks, so a pause stops it.
 ## A click on a row (or the Jump button, or J) jumps to its place; a row with no place (research done, module
 ## finished) opens the board at its page instead. The chain: the first jump notes where the camera was and steps to
@@ -47,13 +51,27 @@ const DIM_LAST := 0.2  # DIM LAST (pixels or a count)
 ## Milliseconds after a jump in which a second jump always counts as the chain going on (the camera is still sliding).
 const SLIDE_MS := 700
 ## The kinds whose sign is a check, the flask, and the idle bars; every other kind wears the danger triangle.
-const CHECK_KINDS := ["build_done", "module_done", "pilot_request"]
+const CHECK_KINDS := ["build_done", "module_done", "pilot_request", "attack_ended"]
 ## The kinds whose row reads exactly the list's text, with no place and no count (RT7: "Under Fire!"). The row keeps its place, so
 ## J and a click still jump there.
-const PLAIN_KINDS := ["ship_under_fire"]
+const PLAIN_KINDS := ["ship_under_fire", "attack_ended", "siege_empty", "squadron_breach", "squadron_idle", "squadron_blocked", "drone_wait"]
+## The tips of a breach row (squadron_breach): what the ship needs, by what it is, and the line of a "Sealing" row.
+const BREACH_TIP := "This ship has a breach. If nobody helps, it is lost in the time shown."
+const DOCK_TIP := " Order it home to dock, or send a ship with a repair drone."
+const CAPITAL_TIP := " A repair drone or a Logistics ship can save it."
+const SEALING_TIP := "Its crew seals the breach in the time shown, sooner with a repair drone."
+## The tip of a plain kind whose row is only a headline: the line under it. Other rows' tips are their whole line.
+const PLAIN_TIPS := {"attack_ended": "The enemy mothership is not where it was last seen.",
+	"siege_empty": "Your siege found no mothership here. Move the waypoint to end it."}
+## The words a refusal's reason code (OrderKinds.CODES) has on screen; the alert's key keeps the code.
+const REASON_WORDS := {"money": "Need more funds", "room": "No room", "unlock": "Not available", "place": "Choose another spot",
+	"time": "Unavailable now", "gone": "No longer possible","late": "Too late", "online": "Not in this match", "seat": "Not your order",
+	"value": "Not possible","unbuilt": "Unavailable", "unknown": "Unknown order", "duplicate": "Order already sent"}
 ## The width of the small x at a row's right end ("hide this alert"), in pixels, and its tip.
 const HIDE_W := 14.0
-const HIDE_TIP := "Hide this alert for the rest of the match."
+## The width the words have in a row as wide as the feed: less the sign, the age and the x.
+const TEXT_W := W - 22.0 - 32.0 - HIDE_W
+const HIDE_TIP := "Hide this one. The next one shows after a short break."
 
 ## One row of the feed (a pooled control): the box, the sign, the text and the age.
 class AlertRow extends Control:
@@ -65,6 +83,8 @@ class AlertRow extends Control:
 	var alert: Dictionary = {}
 	## What the row shows now (a signature, so an unchanged row writes nothing).
 	var shown := ""
+	## The width the row's words need (the feed's width at least), worked out when the words change.
+	var need := W
 	## The sign to draw: "danger", "check", "flask" or "idle".
 	var glyph := "danger"
 	## Draw the new-row bar, dim the row, and is the pointer on it.
@@ -84,7 +104,7 @@ class AlertRow extends Control:
 		_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_text.position = Vector2(22.0, 2.0)
-		_text.size = Vector2(W - 22.0 - 32.0 - HIDE_W, ROW_H - 4.0)
+		_text.size = Vector2(TEXT_W, ROW_H - 4.0)
 		add_child(_text)
 		_age = UiKit.label("", 10, Palette.MIST)
 		_age.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -102,11 +122,15 @@ class AlertRow extends Control:
 
 	## Write a snapshot: {text, age, glyph, bar, dim, tip}. Only a changed one writes anything.
 	func show_data(d: Dictionary) -> void:
-		var sig := "%s|%s|%s|%s|%s" % [d["text"], d["age"], d["glyph"], d["bar"], d["dim"]]
+		var sig := "%s|%s|%s|%s|%s|%s" % [d["text"], d["age"], d["glyph"], d["bar"], d["dim"], d["tip"]]
 		if sig == shown:
 			return
 		shown = sig
-		RtsBeat.set_if_changed(_text, str(d["text"]))
+		if _text.text != str(d["text"]):
+			_text.text = str(d["text"])
+			var font := _text.get_theme_font("font")
+			var words := font.get_string_size(_text.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, _text.get_theme_font_size("font_size")).x
+			need = maxf(W, ceilf(words) + 2.0 + W - TEXT_W)
 		RtsBeat.set_if_changed(_age, str(d["age"]))
 		tooltip_text = str(d["tip"])
 		glyph = str(d["glyph"])
@@ -115,9 +139,19 @@ class AlertRow extends Control:
 		modulate.a = 0.5 if dim else 1.0
 		queue_redraw()
 
+	## Make the row `wide` pixels wide, with the age and the x at its new end (the feed gives every row the same width).
+	func set_width(wide: float) -> void:
+		if wide == size.x:
+			return
+		custom_minimum_size.x = wide
+		size.x = wide
+		_text.size.x = TEXT_W + wide - W
+		_age.position.x = wide - 34.0 - HIDE_W
+		queue_redraw()
+
 	## Is row point `p` on the small x at the row's right end?
 	func on_hide(p: Vector2) -> bool:
-		return p.x >= W - HIDE_W
+		return p.x >= size.x - HIDE_W
 
 	## A left click chooses the row; a left click on its small x asks to hide the alert.
 	func _gui_input(event: InputEvent) -> void:
@@ -148,7 +182,7 @@ class AlertRow extends Control:
 				Glyphs.danger(self, c + Vector2(0.0, 0.5), 12.0)
 		if bar:
 			draw_rect(Rect2(0.0, 0.0, 2.0, ROW_H), Palette.ICE)
-		RtsGlyphs.draw_x(self, Vector2(W - HIDE_W * 0.5, ROW_H * 0.5), 7.0)
+		RtsGlyphs.draw_x(self, Vector2(size.x - HIDE_W * 0.5, ROW_H * 0.5), 7.0)
 
 
 ## The command view and the match (set by setup()).
@@ -172,12 +206,15 @@ var _drop: Array[AlertRow] = []
 var _older_list: Array = []
 ## Is the drop-down open?
 var _open := false
-## The alerts the player hid with a row's small x: the list's keys (kind and cell, reason, seat or squadron). A hidden
-## key stays out of the rows, the drop-down and the jump chain for the rest of the match, also when it is raised again.
+## The alerts the player hid with a row's small x: the list's key (kind and cell, reason, seat or squadron) -> {raised tick: true}.
+## Only that one stays out of the rows, the drop-down and the jump chain; a new record of the same key shows.
 ## Screen state only: the alert list itself is not touched.
 var _hidden := {}
 ## The header's last texts and the key version they were made for.
 var _head_sig := ""
+## The width every row has now, and where the pointer was last (HUD pixels): the rows hold that width under it.
+var _wide := W
+var _pointer := Vector2(-1.0, -1.0)
 ## The jump chain: where the camera was before it began (and whether it followed the ship), the index of the last step,
 ## where the last jump put the camera and when.
 var _has_origin := false
@@ -249,7 +286,9 @@ func _process(dt: float) -> void:
 	if world == null or not _active():
 		return
 	if beat.tick(dt):
+		rules.breaches_due = beat.beats % 2 == 1
 		poll()
+		rules.breaches_due = true
 		refresh()
 
 
@@ -264,10 +303,15 @@ func watch_ship() -> Ship:
 	return null
 
 
-## Tell the rules which ship to watch, then poll them (the beat calls this; a test may too). Returns how many alerts it raised.
+## Tell the rules which ship to watch, then poll them (the beat calls this; a test may too), and play the sound of a dry
+## field they ask for. Returns how many alerts it raised.
 func poll() -> int:
 	rules.watch = watch_ship()
-	return rules.poll()
+	var raised := rules.poll()
+	if rules.dry_sound:
+		rules.dry_sound = false
+		Events.cue.emit(Sfx.DRONE_WAIT, Vector2.ZERO)
+	return raised
 
 
 ## Is a match being played with a human Admiral (the feed has nothing to do for anyone else)?
@@ -301,10 +345,36 @@ func refresh() -> void:
 		if absf(_drop[i].position.y - (drop_y + float(i) * ROW_H)) > 0.5:
 			_drop[i].position.y = drop_y + float(i) * ROW_H
 		_fill(_drop[i], _older_list[i] if _open and i < _older_list.size() else {}, tick)
+	_share_width()
 	_head(live.size(), tick)
 	# The army row's attacked frame: the cards of the squadrons whose under-attack alert is alive.
 	if view != null and view.army != null:
 		view.army.set_attacked(rules.attacked(tick))
+
+
+## Give every row one width, that of the longest words shown, so the hide x of all rows stands in one column. So that
+## the next click at the same spot meets the next row's x, the width does not shrink while the pointer is on the feed
+## (the header and every place a row can take), and does not grow while it is on the column of the x: a longer row is
+## then cut short of its x until the pointer leaves. (Only that column, so the drop-down opens with whole names.)
+func _share_width() -> void:
+	var wide := W
+	for row: AlertRow in _rows + _drop:
+		if row.visible:
+			wide = maxf(wide, row.need)
+	var tall := float(row_cap() + (RECENT_ROWS if _open else 0)) * ROW_H
+	if wide < _wide and Rect2(global_position, Vector2(_wide, HEAD_H + tall)).has_point(_pointer):
+		wide = _wide
+	elif wide > _wide and Rect2(global_position + Vector2(_wide - HIDE_W, HEAD_H), Vector2(HIDE_W, tall)).has_point(_pointer):
+		wide = _wide
+	_wide = wide
+	for row: AlertRow in _rows + _drop:
+		row.set_width(wide)
+
+
+## Note where the pointer is (the event goes on to whoever it is for).
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_pointer = (event as InputEventMouse).position
 
 
 ## How many rows the feed shows now: RtsUiCalls.FIELD_ALERT_ROWS in the command view's slim display (field mode), else
@@ -317,14 +387,17 @@ func row_cap() -> int:
 
 ## The alerts of `list` the player has not hidden (a new Array, in the same order).
 func _unhidden(list: Array) -> Array:
-	return list.filter(func(a: Dictionary) -> bool: return not _hidden.has(str(a["key"])))
+	return list.filter(func(a: Dictionary) -> bool: return not (_hidden.get(str(a["key"]), {}) as Dictionary).has(int(a["raised"])))
 
 
-## The small x of a row: hide `alert` (by its key) for the rest of the match and rewrite the feed. The camera stays.
+## The small x of a row: hide `alert` (this one only, by its key and the tick it was raised) and rewrite the feed. The camera stays.
 func hide_alert(alert: Dictionary) -> void:
 	if alert.is_empty():
 		return
-	_hidden[str(alert["key"])] = true
+	var key := str(alert["key"])
+	if not _hidden.has(key):
+		_hidden[key] = {}
+	(_hidden[key] as Dictionary)[int(alert["raised"])] = true
 	_head_sig = ""
 	refresh()
 
@@ -342,38 +415,91 @@ func _fill(row: AlertRow, alert: Dictionary, tick: int) -> void:
 	var last := expires - life
 	var secs := int(float(maxi(0, tick - last)) / 60.0)
 	var text := alert_text(alert)
+	var age := "%d:%02d" % [floori(float(secs) / 60.0), secs % 60]
+	var tip := str(PLAIN_TIPS.get(kind, text))
+	# A short alert with words of its own (a lost target, a dropped order): the whole line first, so a cut row can be read.
+	if alert.has("tip"):
+		tip = "%s\n%s" % [text, alert["tip"]]
+	# A breach row counts down where the others show their age.
+	if kind == "squadron_breach" and alert.has("ticks"):
+		age = "%d s" % ((int(alert["ticks"]) + 59) / 60)
+		tip = _breach_tip(alert)
 	row.show_data({
-		"text": text,
-		"age": "%d:%02d" % [floori(float(secs) / 60.0), secs % 60],
+		"text": row_text(alert),
+		"age": age,
 		"glyph": glyph_of(kind),
 		"bar": tick - int(alert["raised"]) < int(NEW_BAR_S * 60.0) and expires > tick,
-		"dim": expires > tick and float(expires - tick) < DIM_LAST * float(life),
-		"tip": text,
+		# Near its end, or ended: an entry of the list's `recent` (the drop-down shows those).
+		"dim": _list().recent.has(alert) or (expires > tick and float(expires - tick) < DIM_LAST * float(life)),
+		"tip": tip,
 	})
 
 
-## The line of an alert: the list's text (with its count), an order refusal's reason, and the place in words.
+## A breach row's line: "Breach" or "Sealing", the hull's short name and the key of the squadron's group, if it has one.
+func _breach_text(alert: Dictionary) -> String:
+	var n: int = view.groups.group_of(int(alert["squad"]))
+	var key := "" if n <= 0 else KeyMap.first_key("shared", "group_%d" % n)
+	var hull := Formations.short_hull(str(alert["hull"]))
+	return "%s: %s%s" % ["Sealing" if alert["sealing"] else "Breach", hull, "" if key == "" else " " + key]
+
+
+## A breach row's tip.
+func _breach_tip(alert: Dictionary) -> String:
+	if alert["sealing"]:
+		return SEALING_TIP
+	return BREACH_TIP + (CAPITAL_TIP if RtsHulls.is_capital(str(alert["hull"])) else DOCK_TIP)
+
+
+## The text a row shows. An order refusal is too long for the row's 152 pixels with its place, so it is the first of these that
+## fits: the whole line; without the place; also without " (deputy)"; also without the count; and, if even that is too wide,
+## without the word "Refused:" (the danger colour and its sign say it). The row's tooltip keeps the whole line.
+func row_text(alert: Dictionary) -> String:
+	var whole := alert_text(alert)
+	if str(alert["kind"]) != "order_refused" or _rows.is_empty():
+		return whole
+	var no_place := whole
+	var pos: Variant = alert["pos"]
+	if pos is Vector2i:
+		no_place = whole.trim_suffix(Rules.display_label(" - " + world.place_name(Vector2(pos as Vector2i))))
+	var no_deputy := no_place.trim_suffix(" (deputy)")
+	var bare := no_deputy
+	if bare.begins_with("Refused x"):
+		bare = "Refused" + bare.substr(bare.find(":"))
+	var label: Label = _rows[0]._text
+	var font := label.get_theme_font("font")
+	var px := label.get_theme_font_size("font_size")
+	for text: String in [whole, no_place, no_deputy, bare]:
+		if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x <= TEXT_W:
+			return text
+	return bare.trim_prefix("Refused: ")
+
+
+## The line of an alert: the list's text (with its count), an order refusal's reason in words, and the place in words.
 func alert_text(alert: Dictionary) -> String:
 	var text := str(alert["text"])
+	if str(alert["kind"]) == "squadron_breach" and alert.has("hull"):
+		return Rules.display_label(_breach_text(alert))
 	if PLAIN_KINDS.has(str(alert["kind"])):
-		return text
+		return Rules.display_label(text)
 	if str(alert["kind"]) == "order_refused":
 		var parts := str(alert["key"]).split("|")
 		if parts.size() > 2 and parts[2] != "":
-			text += ": " + parts[2]
+			text = "Refused%s: %s" % [text.trim_prefix("Order refused"), str(REASON_WORDS.get(parts[2], parts[2]))]
 	if int(alert.get("seat", Rules.ADMIRAL_SEAT)) == OrderKinds.DEPUTY_SEAT:
 		text += " (deputy)"
 	var pos: Variant = alert["pos"]
 	if pos is Vector2i:
 		text += " - " + world.place_name(Vector2(pos as Vector2i))
-	return text
+	# The line and its tooltip (both are this text) say the player's team names.
+	return Rules.display_label(text)
 
 
-## The sign of an alert kind: "check" for something done, "flask" for research, "idle" for an idle squadron, else "danger".
+## The sign of an alert kind: "check" for something done, "flask" for research, "idle" for what waits (a squadron, a
+## siege on an empty place, a drone at a dry field), else "danger".
 static func glyph_of(kind: String) -> String:
 	if kind == "research_done":
 		return "flask"
-	if kind == "squadron_idle":
+	if kind == "squadron_idle" or kind == "siege_empty" or kind == "drone_wait":
 		return "idle"
 	return "check" if CHECK_KINDS.has(kind) else "danger"
 
@@ -467,7 +593,7 @@ func jump_to(alert: Dictionary) -> bool:
 	var alerts := chain()
 	var at := -1
 	for i in alerts.size():
-		if alerts[i]["key"] == alert["key"]:
+		if is_same(alerts[i], alert):
 			at = i
 	if not _continuing():
 		_begin()

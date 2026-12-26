@@ -71,7 +71,13 @@ var profile: PilotProfile = null
 ## The pilot's "hands": anything with `func update(ship: Ship, dt: float)
 ## -> void`. World.launch() sets the human's PlayerController or the AI
 ## pilot's PilotAI brain. Null = nobody at the controls.
-var controller = null
+var controller = null:
+	set(v):
+		straight_t = 0.0  # A takeover or a hand back starts the straight run of the boost again.
+		controller = v
+		flown_by_computer = v != null and v.has_method("flies_by_computer")
+## True while `controller` is a computer pilot (it has flies_by_computer()), asked once when it is set.
+var flown_by_computer := false
 ## The sticks and buttons for this tick (ShipControls), filled by the
 ## controller.
 var controls := ShipControls.new()
@@ -178,8 +184,9 @@ var toe := 0.0
 var f_kick_cap := 0.0
 ## True when A and D are a stern kick, not a strafe, for this ship: its human pilot
 ## flies it (PlayerController sets it every tick, never while the Admiral coasts)
-## and it is a ship of the line. False for every computer-flown ship, so their
-## strafe stays a strafe.
+## and it is a ship of the line. False for every computer-flown ship: a computer's
+## small ship strafes as asked, and a computer's ship of the line has no sideways
+## push while it is not braking (ShipLineFlight.fly()).
 var kick_keys := false
 ## True while a ship of the line's main engines are called in to help with a
 ## turn (the nose is far off the point it faces, or spinning fast); it is let go
@@ -218,6 +225,8 @@ var shield_delay_bonus := 0.0
 var collision_resist := 0.0
 ## Multiplier on repairs this ship receives from repair drones.
 var repair_recv := 1.0
+## What drones have to mend (ShipRepair), or null: only with damage_model "on".
+var repair: ShipRepair = null
 ## Seconds until the next routine stats rebuild (every 0.25 s).
 var stats_t := 0.0
 ## True = rebuild the stats on the next tick (set when something changes).
@@ -277,9 +286,20 @@ var venting := false
 var kit_drones: Array = []
 ## Our escort repair drones (Logistics ship only; RepairDrone nodes).
 var escort_drones: Array = []
+## True when the hull or a fitted part carries escort drones (ShipStats.recompute() works it out).
+var has_escorts := false
 ## Match time (seconds) of launch. PlayerController ignores the dock key for
 ## 0.5 s after it, so the launch key press can't also dock us.
 var launched_at := 0.0
+## Abandon ship (ShipWreck): what this ship became once its captain left (null while it is flown), whether it carries an
+## escape Scout, whether it is one, and the tick on which its captain leaves (0 = not counting down).
+var wreck: ShipWreck = null
+var can_abandon := false
+var escape_craft := false
+var abandon_at := 0
+## Where this ship stood when World last filed it into the spatial grids (WorldRegistry.rebuild_hashes()); read by the
+## ships' shove, which searches only as far as a ship may have moved since. Far away until the first filing.
+var filed_at := Vector2(1.0e12, 1.0e12)
 
 # --- read by ShipVisual for the engine flames (0..1 each) -----------------------------
 
@@ -291,10 +311,21 @@ var thrust_port := 0.0
 var thrust_star := 0.0
 ## True while boosting this tick (also shown by the HUD).
 var boosting := false
+## Seconds this ship has held W at top speed in a straight line (ShipFlight.boost_asked()).
+var straight_t := 0.0
+## The nose's heading when the straight run began: a nose more than AUTO_BOOST_TURN away from it ends the run.
+var boost_rot := 0.0
+## Seconds left after a Fighter's drift in which no boost works (ShipFlight.fly()).
+var drift_wait_t := 0.0
+## True while a paid drift runs (ShipFlight.fly()); the readout says so.
+var drifting := false
 ## Feature hook (Lane Slipstream, WorldSlipstream): true while this ship runs
 ## in the slipstream, which raises its top speed (ShipStats calls
-## WorldSlipstream.apply()). Always false unless --variant=slipstream is on.
+## WorldSlipstream.apply()). Always false unless the slipstream rule is on.
 var slip := false
+## The top speed before the lane speed raised it (WorldSlipstream.apply() sets
+## it; read only while slip is true).
+var f_max_plain := 0.0
 
 
 ## Set up a freshly made ship. Called by World.launch() with the world `w`,
@@ -361,10 +392,31 @@ func setup(w: World, p: PilotProfile, hid: String, mods: Array, at: Vector2, fac
 	spine_len = float(def.get("spine", 0.0))
 	hit_r = float(def.get("hit_r", 0.0))
 	spine_off = float(def.get("spine_off", 0.0))
-	# The parts (guns, engine pods, sensor) of the four big hulls, while the parts switch is on.
+	# The parts of the four big hulls while the parts switch is on; with the rule variant damage_model
+	# "on", of every other pilot hull too.
 	parts = null
-	if armour != null and ShipParts.has_parts(hid) and Rules.parts_on():
-		parts = ShipSystems.make(ShipParts.build(hid, armour))
+	var model := Game.variant_for(team, "damage_model") == "on"
+	if armour != null and Rules.parts_on() and (ShipParts.has_parts(hid) or (model and ShipParts.has_model_parts(hid))):
+		parts = ShipSystems.make(ShipParts.build(hid, armour, ShipParts.PART_R_LIGHT, model, _fit_options().get("skip_w", [])))
+		parts.big = ShipParts.has_parts(hid)
+		parts.model = model
+	# Crew and air: corvettes and larger, with damage_model on (whatever the parts switch says).
+	air_crew = null
+	leaking = false
+	if armour != null and model:
+		air_crew = ShipCrew.make(hid)
+	# With damage_model on a glancing hit wears every ship's armour a little, small craft too.
+	if armour != null and model:
+		armour.glance_pct = CrewData.GLANCE_WEAR_PCT
+	# Field repair: every armoured ship with damage_model on, parts or no parts.
+	repair = null
+	if armour != null and model:
+		repair = ShipRepair.new()
+	# Death by lost function: a ship with a crew, or a small craft with a cockpit, dies when the meter reads 0 (a small
+	# craft with --parts=off has neither and keeps the hull's rule).
+	by_function = model and armour != null and (air_crew != null or parts != null)
+	can_abandon = by_function and not p.is_crew and (size_class == Rules.SIZE_LARGE or size_class == Rules.SIZE_CAPITAL) \
+			and Game.variant_for(team, "abandon_ship") == "on"
 	controls.aim_point = at + Vector2.from_angle(facing) * 2000.0
 	controls.face_point = controls.aim_point
 
@@ -528,11 +580,19 @@ func sim_update(dt: float) -> void:
 	var t1 := Time.get_ticks_usec() if prof else 0
 	# Stage 2: timers, then button presses.
 	_timers(dt)
-	_requests()
-	# Docking (F) removes the ship inside _requests().
+	# The drain may have taken the last of the crew: a dead ship presses nothing.
 	if not alive:
 		controls.clear_edges()
 		return
+	# (Speed: _requests() does nothing unless one of these asks, so it and the question after it are skipped on a quiet
+	# tick. A NEW one-tick request of ShipControls, or anything new that _requests() does, must join this line.)
+	var c := controls
+	if run_mount != null or c.vent or c.special or c.use_kit or c.dock or c.abandon or c.focus_request >= 0 or c.energy_request >= 0:
+		_requests()
+		# Docking (F) removes the ship inside _requests().
+		if not alive:
+			controls.clear_edges()
+			return
 	# Stage 3: stats if due, then fly and move.
 	stats_t -= dt
 	if stats_dirty or stats_t <= 0.0:
@@ -545,11 +605,17 @@ func sim_update(dt: float) -> void:
 		return
 	var t3 := Time.get_ticks_usec() if prof else 0
 	# Stage 4: battery, shields, guns and escort drones.
-	energy.tick(dt, OverloadRules.VENT_REFILL_MULT if venting else 1.0)
+	# (Speed: a full battery with no hard part and a refill that is not negative would be left as it is.)
+	if energy.value != energy.max_value or energy.hard != 0.0 or energy.regen < 0.0:
+		energy.tick(dt, OverloadRules.VENT_REFILL_MULT if venting else 1.0)
 	shields.tick(dt, regen_mult, shield_delay_bonus)
-	_overload_step(dt)
+	# (Speed: the quiet case of _overload_step(), asked here: it only lights the shield then. Keep the two alike.)
+	if overload_left > 0.0 or venting or energy.hard > 0.0 or shields.last_blocked > 0.0:
+		_overload_step(dt)
+	else:
+		shields.dark = false
 	_weapons(dt)
-	if def.has("repair_drones"):
+	if has_escorts:
 		ShipAbilities.manage_escort_drones(self)
 	# Stage 5: one-tick button presses are used up.
 	controls.clear_edges()
@@ -605,13 +671,64 @@ func _timers(dt: float) -> void:
 		collide_cd -= dt
 	if flash > 0.0:
 		flash = maxf(0.0, flash - dt)
+	# Air leaks and crew die through open breaches; a crew that changed its work step asks for the numbers again.
+	if air_crew != null:
+		air_crew.tick()
+		leaking = air_crew.air > 0 and not air_crew.open.is_empty()
+		if air_crew.alive == 0:
+			air_crew.note_zero(parts, armour, world.tick_count)
+		if air_crew.dirty:
+			air_crew.dirty = false
+			stats_dirty = true
+			# The guns' pace follows the crew: a gun's reload and a burst beam's rest (weapon_mount.gd), never the damage.
+			var work := air_crew.work_factor()
+			for m: WeaponMount in mounts:
+				m.work = work
+	if repair != null:
+		repair.tick()
+		if repair.rush > 0:
+			repair.rush_tick(self)
+		if repair.dirty:
+			repair.dirty = false
+			stats_dirty = true
 	# The parts count their own ticks (offline parts climb back); a part that changed state asks
 	# for the stats to be worked out again (the engine pods set the numbers).
 	if parts != null:
-		parts.tick()
+		parts.tick(air_crew == null or air_crew.can_repair())
 		if parts.dirty:
 			parts.dirty = false
 			stats_dirty = true
+	# A ship that dies by function: the hull's picture follows what came back and what the drain took.
+	if by_function and ((air_crew != null and air_crew.alive == 0) or (world.tick_count + uid) % LifeData.FOLLOW_TICKS == 0):
+		follow_meter()
+		# Nothing left: the ship is lost (a slow death). Not once the match is over: nothing is paid or recorded then.
+		if alive and hull <= 0.0 and world.winner < 0:
+			world.combat.kill(self, ShipLife.slow_note(self))
+
+
+## Make the hull the picture of the meter, for a ship that dies by function: hull_max times the function ShipMeter
+## reads; with no parts, hull_max times the healthy crew; with neither, nothing. The first time it reads 0 is written as
+## the crew's zero_tick.
+func follow_meter() -> void:
+	if parts != null:
+		hull = hull_max * float(ShipMeter.read(self)["function"])
+	elif air_crew != null:
+		hull = hull_max * air_crew.share()
+	else:
+		return
+	if hull <= 0.0 and air_crew != null and air_crew.zero_tick < 0 and world != null:
+		air_crew.zero_tick = world.tick_count
+
+
+## A hit on a ship that dies by function (Unit.take_hit()). On a small craft the cockpit takes its part of what got
+## through, more through its own section or a black one, at least one unit; hull gear keeps its worth (the damage is
+## measured against the hull row's points). Then the hull follows the meter.
+func after_hit(section: int, hull_dmg: float) -> void:
+	if air_crew == null and parts != null and parts.cockpit >= 0 and hull_dmg > 0.0:
+		var own := section < 0 or section == int(parts.rows[parts.cockpit]["sec"]) or armour.is_black(section)
+		var units := int(hull_dmg * 256.0 * float(def["hull"]) / hull_max)
+		parts.hit_cockpit(maxi(1, units * (LifeData.COCKPIT_OWN_PCT if own else LifeData.COCKPIT_HOLDS_PCT) / 100))
+	follow_meter()
 
 
 ## Which side of the ship the point `point` is on: +1 starboard (to the right of the nose), -1 port.
@@ -638,6 +755,8 @@ func _charge_step(dt: float) -> void:
 	ShipAbilities.charge_done(self)
 
 
+## NOTE: sim_update() calls this only on a tick that has something to carry out (speed). A new one-tick request, or
+## anything new done here, must join the line that asks, or it never runs on a quiet tick.
 ## Carry out this tick's button presses from `controls`. A shield focus or
 ## energy routing change only happens when its cooldown is over and it is a
 ## real change; it then starts a new cooldown (by size class, shortened by
@@ -654,19 +773,33 @@ func _requests() -> void:
 	# The Bomber's torpedo run: the reload, the cancel and the start of a hold,
 	# before the ship flies, so the heading is locked from the first tick.
 	if run_mount != null:
-		run_mount.run.pre(run_mount, c.fire and not systems_off(), c.cancel_run, energy)
-	var cd_mul := maxf(0.2, stats.mul("redirect_cd_pct"))
+		# A torpedo gun that is knocked out ends its run and starts none, or the heading would stay locked.
+		var gun_out := gun_is_out(run_mount)
+		if gun_out:
+			run_mount.run.cancel(c.fire, "part")
+		if parts != null and parts.model:
+			# The latch of a gun that was out is cleared only by letting go of fire, never by a Vent or an overload.
+			run_mount.out_latch = c.fire and (gun_out or run_mount.out_latch)
+			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out and not run_mount.out_latch, c.cancel_run, energy)
+		else:
+			# With damage_model off the run keeps its own fresh-press rule as it was: a Vent or an overload clears it.
+			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out, c.cancel_run, energy)
+			run_mount.run.need_press = run_mount.run.need_press or (gun_out and c.fire)
+	# (The gear's share off the two waits below is worked out only when one of them starts: this runs every tick.)
 	# Shield focus.
 	if c.focus_request >= 0 and focus_cd <= 0.0 and c.focus_request != shields.focus:
 		shields.set_focus(c.focus_request)
-		focus_cd = float(Rules.FOCUS_COOLDOWN[size_class]) * cd_mul
-		Events.cue.emit("ui", global_position)
+		focus_cd = float(Rules.FOCUS_COOLDOWN[size_class]) * maxf(0.2, stats.mul("redirect_cd_pct"))
+		# The interface click is for the human's own switch: a computer pilot's switch is silent.
+		if controller is PlayerController:
+			Events.cue.emit("ui", global_position)
 	# Energy routing (changes the stats).
 	if c.energy_request >= 0 and energy_cd <= 0.0 and c.energy_request != energy.mode:
 		energy.mode = c.energy_request
-		energy_cd = float(Rules.ENERGY_COOLDOWN[size_class]) * cd_mul
+		energy_cd = float(Rules.ENERGY_COOLDOWN[size_class]) * maxf(0.2, stats.mul("redirect_cd_pct"))
 		stats_dirty = true
-		Events.cue.emit("ui", global_position)
+		if controller is PlayerController:
+			Events.cue.emit("ui", global_position)
 	# Special, repair kit, dock.
 	if c.special and special_ready():
 		_use_special()
@@ -674,6 +807,9 @@ func _requests() -> void:
 		use_repair_kit()
 	if c.dock and world != null:
 		world.try_dock(self)
+	# Abandon ship, last: only if she still flies.
+	if c.abandon and alive and world != null:
+		ShipWreck.press(self)
 
 
 ## Work every gun for this tick. Torpedo guns first get the team's torpedo
@@ -695,6 +831,19 @@ func _weapons(dt: float) -> void:
 	var window := special_t > 0.0 and charge_side != 0 and String(def.get("special", "")) == "broadside"
 	# The parts: a gun that is knocked out does nothing and a hurt one fires at half rate; the
 	# sensor sets the turrets' swing (a ship with no parts is unchanged).
+	# Speed: with no parts, the systems on and no Broadside or volley, the loop below comes to this for every gun.
+	if parts == null and not off and not (held or volley or window):
+		for m: WeaponMount in mounts:
+			if m.kind == Rules.W_TORP:
+				m.torp_hp_mult = 1.0 + t.torp_hp_bonus
+			m.out_latch = m.out_latch and c.fire
+			m.hold = false
+			# A nose gun at rest takes the short way (WeaponMount.rest()).
+			if not (c.fire and not m.out_latch) and m.mount_type == WeaponMount.FIXED and m.run == null and not m.is_beam:
+				m.rest(dt, range_mult)
+			else:
+				m.update(dt, c.aim_point, c.fire and not m.out_latch, fire_mult, dmg_mult, range_mult, energy)
+		return
 	var slew := parts.sensor_slew() if parts != null else 1.0
 	for mi in mounts.size():
 		var m: WeaponMount = mounts[mi]
@@ -703,12 +852,20 @@ func _weapons(dt: float) -> void:
 		var mult := fire_mult
 		if parts != null:
 			m.slew_mult = slew
+			# (With no part under repair every gun's factor is 1.0: the question is not asked then.)
+			m.mend_work = repair.mount_factor(parts, mi) if repair != null and repair.part >= 0 and mi < base_mounts else 1.0
 			var ps := parts.mount_state(mi) if mi < base_mounts else ShipSystems.WORKING
 			if ps == ShipSystems.OFF:
 				m.beam_firing = false
 				m.beam_on = 0.0
 				m.cancel_bolt()
 				m.engaged = false
+				# A bolt or torpedo gun that is out latches a held fire button (a new press is needed after the repair), with damage_model on.
+				if parts.model and (m.is_bolt or m.run != null):
+					m.out_latch = c.fire
+				# With damage_model on, the clocks that only run down go on while the gun is out.
+				if parts.model:
+					m.out_tick(dt, c.fire, c.fire and not off)
 				continue
 			if ps == ShipSystems.DEGRADED:
 				mult *= 0.5
@@ -717,7 +874,9 @@ func _weapons(dt: float) -> void:
 		if off and (m.mount_type == WeaponMount.AUTO or m.battery):
 			m.beam_firing = false
 			continue
-		var trigger: bool = c.fire and not off
+		# Letting go of fire clears the latch of a gun that was out.
+		m.out_latch = m.out_latch and c.fire
+		var trigger: bool = c.fire and not off and not m.out_latch
 		m.hold = false
 		if (held or volley or window) and m.mount_type != WeaponMount.FIXED and int(signf(m.offset.y)) == charge_side:
 			if window:
@@ -731,7 +890,10 @@ func _weapons(dt: float) -> void:
 					m.cd = 0.0
 					m.beam_off = 0.0
 					trigger = true
-		m.update(dt, c.aim_point, trigger, mult, dmg_mult, range_mult, energy)
+		if not trigger and m.mount_type == WeaponMount.FIXED and m.run == null and not m.is_beam:
+			m.rest(dt, range_mult)
+		else:
+			m.update(dt, c.aim_point, trigger, mult, dmg_mult, range_mult, energy)
 
 
 ## True while the ship's systems are off: an overload lockout or a Vent runs. Guns (the
@@ -739,6 +901,19 @@ func _weapons(dt: float) -> void:
 ## one place everything asks.
 func systems_off() -> bool:
 	return overload_left > 0.0 or venting
+
+
+## True when gun "m" is knocked out (its part is OFF). A gun that a module added has no part and never is.
+func gun_is_out(m: WeaponMount) -> bool:
+	if parts == null or m == null:
+		return false
+	var i := mounts.find(m)
+	return i >= 0 and i < base_mounts and parts.mount_state(i) == ShipSystems.OFF
+
+
+## With damage_model on: is the torpedo rack knocked out? With the switch off it asks one flag and says no.
+func rack_out() -> bool:
+	return parts != null and parts.model and run_mount != null and gun_is_out(run_mount)
 
 
 ## Fill the battery and end every overload state: no hard energy, no lockout, no Vent
@@ -819,17 +994,25 @@ func has_active_kit() -> bool:
 
 
 ## R: spend one repair kit from the inventory; a weak repair drone heals us.
-## Forwarding function: the real code is ShipAbilities.use_repair_kit().
+## Forwarding function: the real code is ShipAbilities.use_repair_kit(). A kit it keeps says why, to the human's own press
+## only (the computer at the human's seat presses again and again, and would talk over the warnings).
 func use_repair_kit() -> void:
-	ShipAbilities.use_repair_kit(self)
+	var kept := ShipAbilities.use_repair_kit(self)
+	if kept != "" and controller is PlayerController and profile == world.human and not world.orders.replaying \
+			and not world.orders.replaying_ai:
+		Events.toast.emit(kept)
 
 
 ## Called once by Combat.kill() when we are destroyed: remove our escort and
 ## kit drones quietly (no bounty for them) and show an explosion.
-func on_killed(_info: DamageInfo) -> void:
+func on_killed(info: DamageInfo) -> void:
 	for d in escort_drones + kit_drones:
 		if is_instance_valid(d) and d.alive:
 			world.combat.kill_silently(d)
 	escort_drones.clear()
 	kit_drones.clear()
+	# A death starts the lane speed's wait after a hit afresh, as a new ship does. A wreck's end is not its pilot's death.
+	if profile != null and wreck == null:
+		profile.taken_at = -999.0
+		profile.crew_lost = info.slow
 	world.effects.explosion(global_position, radius, Palette.team(team))

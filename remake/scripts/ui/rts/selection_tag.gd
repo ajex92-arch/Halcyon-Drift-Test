@@ -34,6 +34,8 @@ var _badge: Label
 var _shown := ""
 ## The small look (see the top).
 var compact := false
+## The step from one pip to the next (pixels): 10, less on a narrow tag, 0 when they have no room.
+var _pip_step := 10.0
 
 
 ## Make the tag's parts. Called once when the panel makes the pool.
@@ -88,8 +90,6 @@ func fit(tag_size: Vector2, small: bool) -> void:
 	size = tag_size
 	var w := tag_size.x
 	var h := tag_size.y
-	for i in 3:
-		_pips[i].position = Vector2(4.0 + float(i) * 10.0, h - 11.0)
 	_bar_bg.position = Vector2(3.0, h - 5.0)
 	_bar_bg.size = Vector2(w - 6.0, 2.0)
 	_x.visible = not small
@@ -99,23 +99,40 @@ func fit(tag_size: Vector2, small: bool) -> void:
 	_badge.custom_minimum_size = Vector2(BADGE_W, BADGE_H)
 	_badge.size = Vector2(BADGE_W, BADGE_H)
 	_badge.position = Vector2(w - BADGE_W - 3.0, h - BADGE_H - 5.0)
+	_place_pips()
 	_shown = ""
+
+
+## Set the pips along the bottom, in the room the badge leaves.
+func _place_pips() -> void:
+	var room := size.x - (25.0 if _badge.visible else 6.0)
+	_pip_step = minf(10.0, floorf(room / 3.0))
+	if _pip_step < 4.0:
+		_pip_step = 0.0
+	for i in 3:
+		_pips[i].position = Vector2(4.0 + float(i) * _pip_step, size.y - 11.0)
+		_pips[i].size = Vector2(maxf(0.0, _pip_step - 2.0), 4.0)
 
 
 ## Write snapshot `d`: {text, tip, ships (pips lit, 0-3), pips (shown, 0-3), hull (0..1), on (the tag is part of the
 ## selection's focus), badge (the group's key label, "" for no group)}. Only what differs from the last snapshot is written.
 func show_data(d: Dictionary) -> void:
 	var badge := str(d.get("badge", ""))
-	var sig := "%s|%s|%s|%s|%s|%s" % [d["text"], d["ships"], d["pips"], int(float(d["hull"]) * 50.0), d.get("on", false), badge]
+	# The tooltip is part of it: a class tag's ship count can change while nothing it draws does.
+	var sig := "%s|%s|%s|%s|%s|%s|%s" % [d["text"], d["ships"], d["pips"], int(float(d["hull"]) * 50.0), d.get("on", false), badge, d["tip"]]
+	if d.has("meter"):
+		sig += "|%d" % int(d["meter"])
 	if sig == _shown:
 		return
 	_shown = sig
 	_badge.visible = badge != ""
+	_place_pips()
 	RtsBeat.set_if_changed(_badge, badge)
 	RtsBeat.set_if_changed(self, str(d["tiny"]) if compact else str(d["text"]))
-	tooltip_text = str(d["tip"])
+	# A compact tag has no x: its tooltip names Shift+click alone.
+	tooltip_text = str(d["tip"]).replace(" or the x", "") if compact else str(d["tip"])
 	for i in 3:
-		_pips[i].visible = i < int(d["pips"])
+		_pips[i].visible = _pip_step > 0.0 and i < int(d["pips"])
 		_pips[i].color = Palette.ICE if i < int(d["ships"]) else Palette.with_alpha(Palette.MIST, 0.35)
 	var frac := clampf(float(d["hull"]), 0.0, 1.0)
 	_bar.position = _bar_bg.position

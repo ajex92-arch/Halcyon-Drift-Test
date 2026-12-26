@@ -76,20 +76,26 @@ func _snapshot() -> void:
 	var team := world.human_team
 	var ts: TeamState = world.teams[team]
 	var by_tier := {}
+	var any := false
 	for tier: String in Tech.TIERS:
-		by_tier[tier] = counts(ts, tier)
-	for u: Unit in world.units:
-		if u == null or not is_instance_valid(u) or u.kind != Unit.K_SHIP or u.team != team or not u.alive or not u.visible:
+		var levels := counts(ts, tier)
+		by_tier[tier] = levels
+		any = any or levels.x + levels.y > 0
+	# No class has a level: there is nothing to mark, so no ship is looked at.
+	if not any:
+		return
+	# World.ships holds every ship, in the same order as World.units does.
+	for ship: Ship in world.ships:
+		if ship == null or not is_instance_valid(ship) or ship.team != team or not ship.alive or not ship.visible:
 			continue
-		var ship := u as Ship
-		if ship == null or u.radius * _zoom < MARK_MIN_RADIUS_PX:
+		if ship.radius * _zoom < MARK_MIN_RADIUS_PX:
 			continue
-		var c: Vector2i = by_tier[Tech.TIERS[u.size_class]]
+		var c: Vector2i = by_tier[Tech.TIERS[ship.size_class]]
 		if c.x + c.y == 0:
 			continue
-		var length := float(ship.def["length"]) if ship.def.has("length") else u.radius * 2.0
+		var length := float(ship.def["length"]) if ship.def.has("length") else ship.radius * 2.0
 		var half_px := maxf(length * _zoom, ShipVisual.MIN_PX) * 0.5
-		_records.append([u.global_position.x, u.global_position.y, ship.rotation, half_px + PAD_PX, c.x, c.y, u.uid])
+		_records.append([CameraRig.pos(ship).x, CameraRig.pos(ship).y, CameraRig.rot(ship), half_px + PAD_PX, c.x, c.y, ship.uid])
 
 
 ## The snapshot (the checks read it).

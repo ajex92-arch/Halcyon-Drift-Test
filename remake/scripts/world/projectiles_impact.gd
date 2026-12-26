@@ -42,7 +42,7 @@ static func hit(proj: Projectiles, i: int, at: Vector2, hit_unit: Unit, rock: Di
 			w.effects.flak_burst(at, proj.burst[i], Palette.bolt(my_team))
 		else:
 			# A torpedo's hit is scaled by the size and speed of what it hit
-			# first (BlastScale); other rounds carry no blast size.
+			# first (BlastScale, measured from the point it touched); other rounds carry no blast size.
 			var note := info(proj, i, at)
 			# A capsule hull is hit at the true point of the hit (so the shield
 			# zone and the armour section are picked from where the round
@@ -50,7 +50,7 @@ static func hit(proj: Projectiles, i: int, at: Vector2, hit_unit: Unit, rock: Di
 			# position one tick before.
 			if hit_unit.hit_r > 0.0:
 				note.impact = at
-			BlastScale.apply(note, hit_unit)
+			BlastScale.apply_at(note, hit_unit, at)
 			# A torpedo of a Bomber's run counts the lane it flew in, and what it
 			# hit (counted before the hit, which may destroy the target).
 			if proj.lane[i] >= 0:
@@ -91,7 +91,7 @@ static func expire(proj: Projectiles, i: int, b: Vector2, k: int, my_team: int) 
 
 
 ## A new DamageInfo note for a hit by round `i` of pool `proj`: its raw
-## damage, weapon kind, small-target bonus, shield skip (pierce), blast
+## damage, weapon kind, small-target bonus, shield skip (pierce), strength against armour, blast
 ## numbers and everything known about the shooter. The hit "comes from" where the round was one tick ago
 ## (prev[i]), so the shield zone facing the shot takes it. `_at` (the hit
 ## point) is not used.
@@ -110,12 +110,13 @@ static func info(proj: Projectiles, i: int, _at: Vector2) -> DamageInfo:
 	var s = proj.src_ref[i]
 	if s != null and is_instance_valid(s):
 		d.source = s
-	# Where it came from, its bonus against small targets and how much of it
-	# skips the shields.
+	# Where it came from, its bonus against small targets, how much of it skips the shields
+	# and its strength against armour (0 for a weapon with none of its own).
 	d.from_pos = proj.prev[i]
 	d.impact = d.from_pos
 	d.small_bonus = proj.small_bonus[i]
 	d.pierce = proj.pierce[i]
+	d.strength = proj.strength[i]
 	# The weapon's blast numbers, for BlastScale (0 for a weapon with none).
 	d.blast_size = proj.blast_size[i]
 	d.blast_speed = proj.blast_speed[i]

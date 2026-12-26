@@ -14,18 +14,21 @@ extends RefCounted
 ##   effective_parts(build)  slot id -> part id. Each slot starts with its stock (the
 ##                           hull's own gun, its special, the standard drive); the
 ##                           build's parts then replace it, and "" empties a slot.
-##   validate(build)         {"errors": [...], "warnings": []}. Each error is
+##   validate(build)         {"errors": [...], "warnings": [...]}. Each error is
 ##                           {"code", "slot", "part", "msg"}. The codes, in the order the
 ##                           checks run: unknown_hull, unknown_part, slot_missing,
 ##                           wrong_kind, too_big, mount_type, too_small_hull,
-##                           tonnage_over, empty_core_or_active, unique_twice, over_max.
+##                           tonnage_over, empty_core_or_active, unique_twice, over_max,
+##                           slot_full (a module build_from_modules found no free slot for).
 ##                           A stock fill (the stock gun, the special, the standard
 ##                           drive; the drive is the row "standard", sitting in the engine
 ##                           slot as that slot's own stock) is skipped by every rule,
 ##                           unknown_part included (Fit._filled leaves a stock fill out
 ##                           before any rule runs). An empty gun, ordnance or ancient slot
 ##                           is never an error, nor the active slot of a hull with no ability
-##                           (an empty "actives" list). The warnings list is always empty for now.
+##                           (an empty "actives" list). A warning is a record of the same four
+##                           keys that never makes a build illegal. The one warning code: no_gun
+##                           (the hull has gun slots and every one of them is empty).
 ##                           The optional second argument holds two test keys: "parts"
 ##                           (a parts table to use instead of Parts.ROWS) and
 ##                           "hull_tonnage" (a tonnage limit instead of the hull's own).
@@ -43,12 +46,13 @@ extends RefCounted
 ##                           base_count (the test option that drops the Bomber's rear
 ##                           gun). The guns that parts add are never skipped.
 ##   build_from_modules(hull, mods)  the build a ship holds when it carries the module list
-##                           `mods`: the modules fill the utility slots in order (see
+##                           `mods`: each module fills the first free slot of its part's kind (utility: see
 ##                           MODULE_SLOTS) and the list is also the purchase order.
 ##   parts_in_order(build)   the ids of the fitted table parts in purchase order.
 ##   add_stats(sb, build)    adds each fitted part's stats to the StatBlock `sb`, one part
-##                           at a time in purchase order (the old module loop's exact sums).
-##   grants_boost(build)     true when a fitted part grants the boost (the Boost Cell).
+##                           at a time in purchase order (the old module loop's exact sums),
+##                           and answers grants_boost's question from the same walk.
+##   grants_boost(build)    true when a fitted part grants the boost (the Boost Cell).
 ##   value(build)            the hull's price plus the list price of every fitted part,
 ##                           added in purchase order.
 ## Purchase order: the filled slots that hold a part from the table (not a stock fill),
@@ -97,7 +101,8 @@ static func effective_parts(build: Dictionary) -> Dictionary:
 
 
 ## Is build `build` legal? {"errors": Array of {"code", "slot", "part", "msg"},
-## "warnings": Array (empty for now)}. See the header for the eleven codes. `context`
+## "warnings": Array of the same records, which never block}. See the header for the twelve
+## error codes and the one warning code. `context`
 ## may hold "parts" and "hull_tonnage" (test keys, see the header).
 static func validate(build: Dictionary, context: Dictionary = {}) -> Dictionary:
 	var errors: Array = []
@@ -207,7 +212,11 @@ static func validate(build: Dictionary, context: Dictionary = {}) -> Dictionary:
 		var most := int(row.get("max", 0))
 		if most > 0 and int(counts[key]) > most:
 			errors.append(_err("over_max", String(last_slot[key]), pid, "part %s may be fitted at most %d times" % [pid, most]))
-	return {"errors": errors, "warnings": []}
+	# slot_full: a module build_from_modules found no free slot of its kind for.
+	var unplaced: Array = build.get("unplaced", [])
+	for up: Variant in unplaced:
+		errors.append(_err("slot_full", "", String(up), "part %s found no free slot of its kind" % String(up)))
+	return {"errors": errors, "warnings": _warnings(hull, eff)}
 
 
 ## The guns and stats of build `build`: {"mounts": Array, "stats": Dictionary,
@@ -244,10 +253,7 @@ static func apply(build: Dictionary, options: Dictionary = {}) -> Dictionary:
 	var base_count := mounts.size()
 	var radius := float(def["radius"])
 	var stats := {}
-	for item: Dictionary in _purchase_order(build, _filled(hull, effective_parts(build))):
-		var pid: String = item["part"]
-		if not Parts.ROWS.has(pid):
-			continue
+	for pid: String in parts_in_order(build):
 		var row: Dictionary = Parts.ROWS[pid]
 		if row.has("adds_mount"):
 			mounts.append({
@@ -274,34 +280,67 @@ static func value(build: Dictionary) -> float:
 	if not Ships.HULLS.has(hull):
 		return 0.0
 	var total := float(Ships.HULLS[hull]["price"])
-	for item: Dictionary in _purchase_order(build, _filled(hull, effective_parts(build))):
-		var pid: String = item["part"]
-		if Parts.ROWS.has(pid):
-			total += Parts.price_for(pid, hull)
+	for pid: String in parts_in_order(build):
+		total += Parts.price_for(pid, hull)
 	return total
 
 
 ## The build a ship holds when it carries the module list `mods` on hull `hull`: the
-## modules fill the utility slots (MODULE_SLOTS) in order and the list is also the
-## purchase order. More modules than utility slots keeps the first ones and writes one
-## error line (the game never carries more than Modules.MAX_PER_SHIP). Pure.
+## modules fill the free slots of their parts' kinds (see _free_slot) in the order given; the list is also the
+## purchase order. A module with no free slot of its kind is listed in "unplaced"; "bought"
+## lists every module in the order given (placed or not), and the readers count it. Pure.
 static func build_from_modules(hull: String, mods: Array) -> Dictionary:
 	var parts := {}
 	var order: Array = []
-	for i in mini(mods.size(), MODULE_SLOTS.size()):
-		parts[MODULE_SLOTS[i]] = String(mods[i])
-		order.append(String(mods[i]))
-	if mods.size() > MODULE_SLOTS.size():
-		push_error("Fit.build_from_modules: %d modules for %d utility slots (hull %s)" % [mods.size(), MODULE_SLOTS.size(), hull])
-	return {"v": 1, "hull": hull, "parts": parts, "order": order, "name": "", "role": "ship", "tags": []}
+	var unplaced: Array = []
+	var bought: Array = []
+	for m: Variant in mods:
+		var pid := String(m)
+		bought.append(pid)
+		var sid := _free_slot(hull, pid, parts)
+		if sid == "":
+			unplaced.append(pid)
+			continue
+		parts[sid] = pid
+		order.append(pid)
+	return {"v": 1, "hull": hull, "parts": parts, "order": order, "name": "", "role": "ship", "tags": [], "unplaced": unplaced, "bought": bought}
+
+
+## The first slot of hull `hull` that the part `pid` may go in and that `taken` (slot id to
+## part id) does not hold yet, or "" when there is none. A utility part (and an id that is not
+## in the parts table) takes the utility slots MODULE_SLOTS in order; a part of another kind
+## takes the hull's slots of that kind in slot order. Pure.
+static func _free_slot(hull: String, pid: String, taken: Dictionary) -> String:
+	var kind := "utility"
+	if Parts.ROWS.has(pid):
+		kind = String(Parts.ROWS[pid]["kind"])
+	if kind == "utility":
+		for sid: String in MODULE_SLOTS:
+			if not taken.has(sid):
+				return sid
+		return ""
+	if not Ships.HULLS.has(hull):
+		return ""
+	for slot: Dictionary in Ships.HULLS[hull]["slots"]:
+		var sid := String(slot["id"])
+		if String(slot["kind"]) == kind and not taken.has(sid):
+			return sid
+	return ""
 
 
 ## The ids of the fitted table parts of build `build`, in purchase order (stock fills
 ## are left out). An unknown hull gives an empty list. Pure.
+## A build that carries "bought" (build_from_modules makes one) answers with its ids that the
+## parts table holds, in the order bought, placed or not (the lead's ruling N7B).
 static func parts_in_order(build: Dictionary) -> Array:
 	var out: Array = []
 	var hull := String(build.get("hull", ""))
 	if not Ships.HULLS.has(hull):
+		return out
+	if build.has("bought"):
+		for b: Variant in build["bought"]:
+			if Parts.ROWS.has(String(b)):
+				out.append(String(b))
 		return out
 	for item: Dictionary in _purchase_order(build, _filled(hull, effective_parts(build))):
 		if Parts.ROWS.has(String(item["part"])):
@@ -312,10 +351,14 @@ static func parts_in_order(build: Dictionary) -> Array:
 ## Adds the stats of every fitted part of build `build` to the StatBlock `sb`, one part
 ## at a time in purchase order, so the sums match the old module loop to the last bit
 ## (a float sum changes in its last digit with the order of its terms). Pure apart from
-## the block it is given.
-static func add_stats(sb: StatBlock, build: Dictionary) -> void:
+## the block it is given. Returns true when one of those parts grants the boost
+## (grants_boost's answer, from the same walk).
+static func add_stats(sb: StatBlock, build: Dictionary) -> bool:
+	var boost := false
 	for pid: String in parts_in_order(build):
 		sb.add_dict(Parts.ROWS[pid]["stats"])
+		boost = boost or bool(Parts.ROWS[pid].get("grants_boost", false))
+	return boost
 
 
 ## True when a fitted part of build `build` grants the boost (the Boost Cell does). Pure.
@@ -324,6 +367,24 @@ static func grants_boost(build: Dictionary) -> bool:
 		if bool(Parts.ROWS[pid].get("grants_boost", false)):
 			return true
 	return false
+
+
+## The warnings of a build on hull hull whose slots hold eff (effective_parts): a list of
+## records with the four keys of an error, none of which makes the build illegal. One code
+## today: no_gun, when the hull has gun slots and every one of them is empty.
+static func _warnings(hull: String, eff: Dictionary) -> Array:
+	var out: Array = []
+	var guns: int = 0
+	var armed: int = 0
+	for slot: Dictionary in Ships.HULLS[hull]["slots"]:
+		if String(slot["kind"]) != "gun":
+			continue
+		guns += 1
+		if eff.has(String(slot["id"])):
+			armed += 1
+	if guns > 0 and armed == 0:
+		out.append(_err("no_gun", "", "", "the build has no gun"))
+	return out
 
 
 ## One error record.

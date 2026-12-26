@@ -4,7 +4,9 @@ extends RefCounted
 ## cannot start, a fleet at its limit, the base under attack, a pilot's ship lost. Each reaction is one switch of
 ## the Admiral's profile (react_build_blocked, react_cap_full, react_under_attack, react_ship_lost). All four are
 ## off in the table, on for the computer seats of a match since T-144; with a switch off its reaction sends no order, writes
-## no log line and changes nothing in the match.
+## no log line and changes nothing in the match. The one exception: while the Deputy leads a person's team it answers the
+## base alarm with its switch off (lead_home()); not in a match with "order_hold" off (an older recording plays the old
+## rules, under which the Deputy calls nobody home).
 ##
 ## HOW IT WORKS: once a think, before step 1 of AdmiralAI's list, think() reads this team's new records from the
 ## match's event stream (World.events_rts) with a cursor of its own, counts them (a record the stream dropped before
@@ -51,6 +53,8 @@ var _unlock_since := {}
 var _cap_pending := false
 ## The squadrons called to the defend point: squad id -> {"point": the Vector2 it was last sent to, "t": the match second}.
 var _called := {}
+## True while the Deputy leads this team (the person who plays the Admiral is away): see lead_home().
+var deputy_leads := false
 ## True from a pilot's "ship_lost" record until fewer than field_min_down pilots are down.
 var _lost_armed := false
 ## The squadron that fills in for dead pilots (0 for none), the point it was last sent to and the match second of that order.
@@ -90,7 +94,7 @@ func think(ts: TeamState) -> void:
 		_blocked_act(ts)
 	if prof.on("react_cap_full"):
 		_cap_act(ts)
-	if prof.on("react_under_attack"):
+	if prof.on("react_under_attack") or deputy_leads:
 		_attack_act(ts)
 	if prof.on("react_ship_lost"):
 		_lost_act()
@@ -131,7 +135,8 @@ func _see(rec: Dictionary) -> void:
 			# Every lost ship files one (bought and wing ships too): only a pilot's ship counts, and not the Admiral's own.
 			_bump("seen_ship_lost")
 			if int(data.get("squad", 0)) == 0 and int(data.get("wing", 0)) == 0:
-				if _is_admiral_ship(int(rec.get("uid", 0))):
+				# (An abandoned ship's record says whose it was: ShipWreck.)
+				if bool(data.get("admiral", false)) or _is_admiral_ship(int(rec.get("uid", 0))):
 					_bump("seen_admiral_lost")
 				else:
 					_bump("seen_pilot_lost")
@@ -212,7 +217,7 @@ func _cap_act(ts: TeamState) -> void:
 	send("cap_full", OrderKinds.SET_REPEAT, {"repeat": 0}, [], "id", Ships.DEFAULT_HULL)
 
 
-# --- base under attack (note A3, "nearby ones") ---------------------------------------------------------------------------
+# --- base under attack (note A3, nearby ones) -----------------------------------------------------------------------------
 
 ## While the alarm is on (TeamState.defending: 2 or more visible enemy frigates or bigger at the base), every bought
 ## squadron or ship inside the pilots' reach (react_reach_small for strike craft, react_reach_big for the rest; the
@@ -220,12 +225,12 @@ func _cap_act(ts: TeamState) -> void:
 ## comes into reach later joins at the next think. A called squadron is sent again when the defend point has moved more
 ## than react_resend_dist, at most once every react_resend_gap_s. Nothing is sent while our siege survives the alarm
 ## (siege_lane still set: the assault is close to winning). At the first think without the alarm each called squadron
-## gets a Move back to its own rally point.
+## gets a Move back to its own rally point. A squadron that _leaves() names is never sent, to the base or back.
 func _attack_act(ts: TeamState) -> void:
 	var now := world.time
 	for id: int in _called.keys():
 		var gone: Squad = world.squads.get(id) as Squad
-		if gone == null or _ships_of(gone).is_empty():
+		if gone == null or _ships_of(gone).is_empty() or _leaves(gone):
 			_called.erase(id)
 	if not ts.defending(now):
 		_recall()
@@ -236,6 +241,8 @@ func _attack_act(ts: TeamState) -> void:
 	var first := _called.is_empty()
 	var sent := 0
 	for rec: Squad in _own_squads():
+		if _leaves(rec):
+			continue
 		var info: Dictionary = _called.get(rec.id, {})
 		var ships := _ships_of(rec)
 		if info.is_empty():
@@ -253,6 +260,25 @@ func _attack_act(ts: TeamState) -> void:
 				info["point"] = point
 	if first and sent > 0:
 		AdmiralLog.feed(world, team, "The %s Admiral calls its fleet home to defend the base." % Rules.TEAM_DISPLAY[team])
+
+
+## The Deputy takes the lead or gives it back (AdmiralAI.set_fleet): while it leads, the base alarm is answered although the
+## switch react_under_attack is off; when it gives the lead back the calls are forgotten, so no further order is sent. With
+## the variant "order_hold" off (the old rules of an older recording) it stays off, so such a recording plays as it did.
+func lead_home(on: bool) -> void:
+	deputy_leads = on and Game.variant("order_hold") != "off"
+	if not on:
+		_called.clear()
+
+
+## A squadron of a person's team that the call home leaves as it is: one going home (a Retreat) and, while
+## SquadronRules.DEPUTY_LEAVES_ORDERED is true, one with a person's Move, Hold, Attack or Stop, running or waiting. Never one of
+## a computer's team.
+func _leaves(rec: Squad) -> bool:
+	if str(world.teams[team].admiral) != "human":
+		return false
+	return str(rec.order.get("kind", "")) == OrderKinds.RETREAT \
+			or (SquadronRules.DEPUTY_LEAVES_ORDERED and SquadronThink.person_rules(world, team) and SquadronThink.has_persons_order(rec))
 
 
 ## The alarm is over: every called squadron goes back to its own rally point.
@@ -324,7 +350,7 @@ func _name_of(rec: Squad) -> String:
 	return "the %s x%d" % [str(Ships.HULLS[rec.hull_id]["label"]), _ships_of(rec).size()]
 
 
-# --- pilots lost (note A4, "a squadron fills in") ------------------------------------------------------------------------------
+# --- pilots lost (note A4, a squadron fills in) --------------------------------------------------------------------------------
 
 ## After a pilot's ship was lost, while field_min_down (2) or more of our pilots are dead (on any lanes; the Admiral's own
 ## death does not count): our nearest bought squadron that is not called to defend gets a Move to the front of the first

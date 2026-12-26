@@ -75,11 +75,13 @@ func hull_unlocked(id: String, ts: TeamState) -> bool:
 # --- gear ---------------------------------------------------------------------------
 
 ## Why gear item `id` can't be bought now, or "" if it can. Checked in this
-## order: one item per category, a free slot, enough credits.
+## order: a known item (an id that is not in Items.ITEMS, such as an old recording's Crash Couch, is refused), one item per category, a free slot, enough credits.
 func gear_blocker(id: String) -> String:
+	if not Items.ITEMS.has(id):
+		return "That item is not sold"
 	var def: Dictionary = Items.ITEMS[id]
 	if profile.has_category(def["category"]):
-		return "You already have a %s; sell it first" % Items.CATEGORY_LABEL[def["category"]]
+		return "You already have %s; sell it first" % PilotLog._with_article(str(Items.CATEGORY_LABEL[def["category"]]))
 	if profile.free_slots() == 0:
 		return "All 6 slots are full; sell something first"
 	var price := pay_price(float(def["price"]))
@@ -195,7 +197,7 @@ func buy_hull(id: String, ts: TeamState) -> String:
 ## Why module `id` can't be fitted now, or "" if it can. Also "" when it
 ## is fitted already (toggle_module would then take it off). Checked in
 ## this order: a hull, a module that is for sale (Parts.for_sale: one of the
-## seven dimmed parts gets Parts.RETURNING_REFUSAL), a module that fits it (Modules.fit_blocker), a free
+## seven dimmed parts gets Parts.RETURNING_REFUSAL), one part per core (core_blocker), a module that fits it (Modules.fit_blocker), a free
 ## module space (Modules.MAX_PER_SHIP, 2), enough credits.
 func module_blocker(id: String) -> String:
 	if profile.hull_id == "":
@@ -205,15 +207,49 @@ func module_blocker(id: String) -> String:
 	# One of the seven dimmed parts, not fitted: not for sale to anyone.
 	if not Parts.for_sale(id):
 		return Parts.RETURNING_REFUSAL
+	# One part per core (CS3 stage C): a second part of an engine, reactor, shield or armour kind is refused (core_blocker).
+	var core := core_blocker(id)
+	if core != "":
+		return core
 	var fit := Modules.fit_blocker(id, profile.hull_id)
 	if fit != "":
 		return fit
 	if profile.modules.size() >= Modules.MAX_PER_SHIP:
-		return "Ships hold 2 modules; sell one first"
+		return "Ships hold %d parts; sell one first" % Modules.MAX_PER_SHIP
 	var price := pay_price(Modules.price_for(id, profile.hull_id))
 	if profile.credits < price:
 		return "Not enough credits (%d short)" % int(ceil(price - profile.credits))
 	return ""
+
+
+## The kinds of part one hull holds only one of: its four core slots (one slot each). Utility parts are not a core (the
+## two-module rule of module_blocker counts them).
+const CORE_KINDS := ["engine", "reactor", "shield", "armour"]
+
+
+## The one-part-per-core rule of the shop (CS3 stage C): "" when part `id` is not a core part
+## (CORE_KINDS), or when it would find a free slot of its kind on this pilot's hull beside the parts they hold (Fit's
+## build_from_modules places it); otherwise the refusal, naming the core and the held part that fills it. The same fact that
+## Fit.validate reports as slot_full. A part the pilot already holds is never asked here (module_blocker answers "" for it
+## first), so a ship that already holds two parts of one core keeps both. Pure: changes nothing.
+func core_blocker(id: String) -> String:
+	if not Parts.ROWS.has(id):
+		return ""
+	var kind := String(Parts.ROWS[id]["kind"])
+	if not CORE_KINDS.has(kind):
+		return ""
+	var mods: Array = profile.modules.duplicate()
+	mods.append(id)
+	var placed := Fit.build_from_modules(profile.hull_id, mods)
+	if not (placed["unplaced"] as Array).has(id):
+		return ""
+	var held := ""
+	for pid: Variant in profile.modules:
+		var key := String(pid)
+		if Parts.ROWS.has(key) and String(Parts.ROWS[key]["kind"]) == kind:
+			held = String(Parts.ROWS[key]["label"])
+			break
+	return "Only one %s part fits. Sell your %s first." % [kind, held]
 
 
 ## Fit module `id` (paying its price for this hull), or, if it is fitted

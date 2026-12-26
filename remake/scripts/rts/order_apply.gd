@@ -48,12 +48,14 @@ static func call_built_in(w: World, o: Dictionary) -> String:
 
 
 ## File "order_done" (code "ok") or "order_refused" (any other code) for record `o` in the event
-## stream. `at` says where a refusal happened: "submit" or "apply".
-static func file_event(w: World, o: Dictionary, code: String, at: String) -> void:
+## stream. `at` says where a refusal happened: "submit" or "apply". `extra` is added to the record's data (a note a
+## screen may read, such as "lost": an accepted order that ended, AlertList).
+static func file_event(w: World, o: Dictionary, code: String, at: String, extra: Dictionary = {}) -> void:
 	if w.events_rts == null:
 		return
 	var subjects: Array = o["subjects"]
 	var data := {"kind": str(o["kind"]), "id": int(o["id"]), "seat": int(o["seat"]), "squad": int(subjects[0]) if not subjects.is_empty() else 0}
+	data.merge(extra)
 	var pos: Variant = null
 	var uid := 0
 	var target: Variant = o["target"]
@@ -64,6 +66,7 @@ static func file_event(w: World, o: Dictionary, code: String, at: String) -> voi
 		"unit":
 			if typeof(target) == TYPE_INT:
 				uid = int(target)
+	pos = extra.get("pos", pos)  # a refusal that knows where its ships are (a dropped first order) says that place
 	if code == "ok":
 		w.events_rts.push({"kind": "order_done", "team": int(o["team"]), "pos": pos, "uid": uid, "data": data})
 		return

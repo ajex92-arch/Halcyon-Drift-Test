@@ -5,7 +5,8 @@ extends Control
 ## pieces in the corners with the map open in the middle: the strip along the top (TopStrip), the production
 ## panel top right (ProductionPanel, folds to its header), an empty slot top left for the alert list (a later
 ## stage fills it), the command card bottom left (CommandCard), the selection panel bottom centre
-## (SelectionPanel) and, as before, the minimap and the seat bar bottom right.
+## (SelectionPanel) and, as before, the minimap and the seat bar bottom right. A small box for sending mining drones
+## (DroneBox) opens beside an ore field the Admiral clicked, in the full view only.
 ##
 ## HOW IT WORKS: a Control the size of the HUD that lets the mouse through; its pieces take the mouse where they are.
 ## It shows only for the human Admiral, in a match being played, with no big panel (board, hangar, help, pause
@@ -59,6 +60,8 @@ var overlay: CommandOverlay
 var team := Rules.HALCYON
 ## The beat that refreshes the pieces four times a second.
 var beat := RtsBeat.new()
+## The beat on which the strip goes on sampling the income while the view is hidden.
+var _hidden_beat := RtsBeat.new()
 ## The player's choices for new ships, shared with the board's old Yard tab: "count" (ships in a squadron, 1 to 3),
 ## "repeat" (buy again when done) and "rally" ("mothership", "lane" or "point").
 var yard := {"count": 3, "repeat": false, "rally": "mothership"}
@@ -90,6 +93,7 @@ func setup(h: Hud) -> void:
 	hud = h
 	world = h.world
 	overlay = h.overlay
+	overlay.yard = yard
 	team = world.human_team
 	groups.setup(world, overlay, team)
 	tools.setup(world, overlay, team)
@@ -118,6 +122,10 @@ func setup(h: Hud) -> void:
 	card.setup(self)
 	sel.setup(self)
 	army.setup(self)
+	# The drone box of a clicked ore field, over the other pieces (it places and fills itself).
+	var drones := DroneBox.new()
+	add_child(drones)
+	drones.setup(self)
 	visible = false
 
 
@@ -153,6 +161,10 @@ func _process(dt: float) -> void:
 		return
 	var want := _wants()
 	var slim := want and FieldMode.active(world, team)
+	# A build row picked in the panel must never take a right-click once the panel is out of sight; the drone box goes too.
+	if not want or slim:
+		overlay.drop_pick()
+		overlay.drone_node = ""
 	if want != _show or slim != _slim:
 		var came := want and not _show
 		var flipped := want and not came and slim != _slim
@@ -170,8 +182,13 @@ func _process(dt: float) -> void:
 		if flipped:
 			refresh()
 			alert_feed.refresh()
-	if _show and beat.tick(dt):
-		refresh()
+	if _show:
+		if beat.tick(dt):
+			refresh()
+	elif world.human_role == "admiral" and world.phase == "play" and not get_tree().paused and _hidden_beat.tick(dt):
+		# Behind a panel the income history goes on (no text is written); a sample that held all the hidden time would count too much later.
+		# Not in a pause: match time stands still, so samples would pile up until the match ran again for a whole window.
+		strip.sample_only()
 
 
 ## Refresh every piece from the match (the beat calls this four times a second). The slim display refreshes only the strip
@@ -287,7 +304,7 @@ func _idle_key(k: InputEventKey) -> bool:
 	return false
 
 
-## Esc with nothing armed, no panel open: drop an armed mass order, else a pending Then or First, else close an open pop-out, else empty the selection (and the Add toggle). True when
+## Esc with nothing armed, no panel open: drop an armed mass order, else a pending Then or First, else close the drone box, else close an open pop-out, else empty the selection (and the Add toggle). True when
 ## it did something, so the pause menu does not open on the same press.
 func cancel_key() -> bool:
 	if not _show:
@@ -298,9 +315,12 @@ func cancel_key() -> bool:
 	if overlay.next_mode != "replace":
 		overlay.next_mode = "replace"
 		return true
+	if overlay.drone_node != "":
+		overlay.drone_node = ""
+		return true
 	if card.close_list():
 		return true
-	if not overlay.sel_squads.is_empty() or overlay.sel_base or overlay.add_mode:
+	if not overlay.sel_squads.is_empty() or overlay.sel_base or overlay.add_mode or overlay.build_pick != "":
 		overlay.clear_selection()
 		overlay.add_mode = false
 		return true

@@ -48,7 +48,8 @@ extends Node
 ## To add a sound: bake it in _ready() under the cue name the simulation
 ## sends. The pilot's ring sends two warning beeps: "torp_warn" (a torpedo is
 ## coming, TORP_WARN_HZ) and "energy_empty" (the battery cannot pay a gun,
-## ENERGY_EMPTY_HZ, a lower tone so the two are told apart by ear).
+## ENERGY_EMPTY_HZ, a lower tone so the two are told apart by ear). The same ring sends "lance_ready" (a two-note rise) when your
+## Lance's bolt has recharged. WeaponMount sends "lance_fire" (a short crack) when that bolt leaves.
 ## The team pings have seven cues of their own (PingSounds: Look here, Attack, Defend, Retreat, Danger, "On my way" and
 ## "Can't"), each done within 0.25 s, and a quiet twin of each kind for a merged repeat; PingCues sends them by name
 ## ("ping_attack", "ping_attack_soft", ...) and no ping cue has a MIN_GAP entry. They are baked after the callouts, from their own
@@ -67,11 +68,24 @@ const VOICES := 14
 ## cue. Cues not listed here have no gap.
 const MIN_GAP := {"fire": 0.06, "pd": 0.08, "flak": 0.08, "shell": 0.1, "torp": 0.12, "hit": 0.05,
 	"shield_hit": 0.05, "boom": 0.08, "bump": 0.2, "alarm": 0.6, "torp_warn": 0.34, "energy_empty": 0.4,
-	"shot_shield": 0.08, "shot_hull": 0.08, "shot_ping": 0.12}
+	"shot_shield": 0.08, "shot_hull": 0.08, "shot_ping": 0.12, "lance_ready": 0.2, "lance_fire": 0.1, "life_warn": 1.0}
+## The fixed seed of the Lance fire crack's hiss layer: its own random numbers, never _rng, so no older sound moves.
+const LANCE_CRACK_SEED := 2207
 ## The pitch (Hz) of the torpedo warning's beep.
 const TORP_WARN_HZ := 1040.0
 ## The pitch (Hz) of the empty-energy beep: an octave under the torpedo warning's, so the two sound different.
 const ENERGY_EMPTY_HZ := 520.0
+## The cue name of the first-loss warning sound (PingWarn sends it; a stream of its own, not a PingSounds cue).
+const SQUAD_WARN := "squad_warn"
+## The three falling notes of the warning sound, each [pitch in Hz, length in seconds, start in seconds] (GUESS: stand-ins,
+## sine tones, no hiss).
+const SQUAD_WARN_NOTES := [[440.0, 0.08, 0.0], [352.0, 0.08, 0.10], [280.0, 0.10, 0.20]]
+## The loudness of each warning note (GUESS: about 0.41 of the Danger ping's peak by the game's bake).
+const SQUAD_WARN_PEAK := 0.037
+## The length in seconds of the baked warning sound (GUESS).
+const SQUAD_WARN_LEN := 0.30
+## The cue name of the dry field alert's sound (AlertRules sends it): two soft sine notes, one after the other.
+const DRONE_WAIT := "drone_wait"
 ## The cue name of the sound for your own shot that the shields took all of (a short glassy tick).
 const SHOT_SHIELD := "shot_shield"
 ## The cue name of the sound for your own shot that damaged the enemy's hull (a dull thunk).
@@ -155,6 +169,8 @@ func _ready() -> void:
 	# The Battlecruiser's Broadside charge: the explosion's own sound (nothing new is baked, so the
 	# random numbers above stay in order), played lower and longer in _play().
 	_streams["broadside_charge"] = _streams["boom"]
+	# The damage model's warning (LifeWatch): today's "warn", played lower.
+	_streams["life_warn"] = _streams["warn"]
 	# The spoken callout lines: one placeholder stream per line of CalloutData.
 	# They take no random numbers, so every sound above keeps its own.
 	for id: String in CalloutData.ORDER:
@@ -173,6 +189,23 @@ func _ready() -> void:
 	_streams[SHOT_SHIELD] = SfxSynth.bake(0.06, [SfxSynth.tone(1500.0, 0.04, "sine", 0.05, -300.0)])
 	_streams[SHOT_HULL] = SfxSynth.bake(0.07, [SfxSynth.tone(300.0, 0.05, "square", 0.07, -120.0)])
 	_streams[SHOT_PING] = SfxSynth.bake(0.14, [SfxSynth.tone(880.0, 0.12, "triangle", 0.07, 660.0)])
+	# The Lance's "ready" sound (ShipRing sends it when the bolt's recharge ends): a two-note rise, tones only (no random number),
+	# baked after the shot sounds so every older stream keeps its bytes. The second note starts 0.06 s in.
+	_streams["lance_ready"] = SfxSynth.bake(0.16, [SfxSynth.tone(660.0, 0.06, "triangle", 0.06, 0.0), SfxSynth.delayed(SfxSynth.tone(990.0, 0.08, "triangle", 0.06, 0.0), 0.06)])
+	# The Lance's fire crack (WeaponMount sends "lance_fire" when the bolt leaves): a short hiss and a falling square tone. The hiss
+	# comes from its own generator with a fixed seed, never _rng, so every older stream (the seeded hiss layers included) is as before.
+	var crack_rng := RandomNumberGenerator.new()
+	crack_rng.seed = LANCE_CRACK_SEED
+	_streams["lance_fire"] = SfxSynth.bake(0.08, [SfxSynth.noise(0.04, 0.12, crack_rng), SfxSynth.tone(2200.0, 0.03, "square", 0.06, -1600.0)])
+	# The first-loss warning (PingWarn sends SQUAD_WARN): three falling sine notes, tones only (no random number, so every older
+	# stream keeps its bytes), baked after the ping block and the sounds that follow it; it is not a PingSounds cue.
+	var warn_layers: Array = []
+	for n: Array in SQUAD_WARN_NOTES:
+		warn_layers.append(SfxSynth.delayed(SfxSynth.tone(float(n[0]), float(n[1]), "sine", SQUAD_WARN_PEAK, 0.0), float(n[2])))
+	_streams[SQUAD_WARN] = SfxSynth.bake(SQUAD_WARN_LEN, warn_layers)
+	# The dry field alert (GUESS: two notes, a lower then a higher one, as loud as the warning above). Tones only and baked
+	# last, so every older stream keeps its bytes.
+	_streams[DRONE_WAIT] = SfxSynth.bake(0.22, [SfxSynth.tone(392.0, 0.08, "sine", SQUAD_WARN_PEAK, 0.0), SfxSynth.delayed(SfxSynth.tone(523.0, 0.1, "sine", SQUAD_WARN_PEAK, 0.0), 0.11)])
 	# Step 3: listen for cues, spoken calls, hits and kills from the simulation.
 	Events.cue.connect(_on_cue)
 	Events.callout.connect(_on_callout)
@@ -335,6 +368,8 @@ func _play(cue: String, pos: Vector2) -> void:
 	# The Broadside charge is the explosion sound pitched well down: low and long.
 	if cue == "broadside_charge":
 		p.pitch_scale = 0.6
+	elif cue == "life_warn":
+		p.pitch_scale = LifePanel.PITCH
 	p.play()
 	cues_heard[cue] = int(cues_heard.get(cue, 0)) + 1
 
