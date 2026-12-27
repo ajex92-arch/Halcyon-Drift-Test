@@ -67,6 +67,8 @@ var script_ctl := Scripted.new()
 var lead: Squad
 ## How many checks failed so far.
 var fails := 0
+## How each ship that died went, by its uid (see _on_killed()).
+var _deaths := {}
 
 
 ## main.gd calls this once, right after the World is built.
@@ -91,14 +93,15 @@ func setup(w: World) -> void:
 
 # --- little helpers ------------------------------------------------------------------------------------
 
-## A unit died: say so when it is the leader or a wingman (where, and who hit it).
+## A unit died: note how, by its uid, and say so when it is the leader or a wingman (where, and who hit it).
 func _on_killed(u: Node, info: RefCounted) -> void:
 	if not (u is Ship):
 		return
 	var s := u as Ship
+	var di := info as DamageInfo
+	_deaths[s.uid] = "at tick %d, hull_max %.0f, damage kind %d from uid %d" % [world.tick_count, s.hull_max, di.kind if di != null else -9, di.source_uid if di != null else -9]
 	if s != leader and s.profile != null and s.profile.slot < 200:
 		return
-	var di := info as DamageInfo
 	print("  KILLED %s %s at (%.0f,%.0f) by team %d kind %d src %d" % ["LEADER" if s == leader else "wingman", s.display_name, s.global_position.x, s.global_position.y, di.source_team if di != null else -9, di.kind if di != null else -9, di.source_uid if di != null else -9])
 
 
@@ -222,11 +225,30 @@ var _raiders: Array[PilotProfile] = []
 var _tough: Array = []
 
 
-## Every tick, before the World's: fill the hull of the tough ships.
+## Every tick, before the World's: the tough ships whole again.
 func _physics_process(_dt: float) -> void:
 	for s: Variant in _tough:
 		if s != null and is_instance_valid(s) and (s as Ship).alive:
-			(s as Ship).hull = (s as Ship).hull_max
+			_keep_whole(s as Ship)
+
+
+## Fill the hull of `s`. The tough enemies and our own stand-ins die by their hull alone (see _foe() and _ally()). The
+## leader keeps the rules of the match: with damage_model on it dies by its parts, cockpit and crew, so those are made
+## whole too.
+func _keep_whole(s: Ship) -> void:
+	s.hull = s.hull_max
+	if not s.by_function:
+		return
+	for i in s.armour.count:
+		s.armour.repair_armour(i, float(s.armour.a_max[i]))
+	if s.parts != null:
+		for i in s.parts.count():
+			s.parts.mend(i, int(s.parts.rows[i]["hp_max"]))
+	if s.air_crew != null:
+		while not s.air_crew.open.is_empty():
+			s.air_crew.seal(s.air_crew.open[0])
+		s.air_crew.set_alive(s.air_crew.full)
+	s.follow_meter()
 
 
 ## An enemy ship (team 1) of hull `hull` standing still at `pos`; with `tough` it has a huge hull so it lives.
@@ -241,6 +263,8 @@ func _foe(hull: String, pos: Vector2, tough: bool = false) -> Ship:
 	s.global_position = pos
 	s.velocity = Vector2.ZERO
 	if tough:
+		# It has to live through the item: by its parts one hit between two ticks can take a small ship's cockpit out.
+		s.by_function = false
 		_tough.append(s)
 	return s
 
@@ -360,6 +384,7 @@ func _ally(hull: String, pos: Vector2) -> Ship:
 	s.controller = Scripted.new()
 	s.global_position = pos
 	s.velocity = Vector2.ZERO
+	s.by_function = false
 	_tough.append(s)
 	return s
 
@@ -938,6 +963,11 @@ func _item_l() -> void:
 	leader.velocity = Vector2.ZERO
 	var foe := _foe("fighter", START + Vector2.from_angle(HEADING) * 900.0 + Vector2(0, -300), true)
 	var ward := _ally("destroyer", START + Vector2.from_angle(HEADING) * 900.0 + Vector2(0, 500))
+	var foe_uid := foe.uid
+	# The item aims at this enemy to its end, and its own ward's heavy cannon can reach it: one shell is more than a
+	# Fighter's whole hull, which filling it once a tick cannot undo. So the enemy takes no damage (the item reads none).
+	foe.incoming_mults["wing_probe"] = 0.0
+	print("(l) the item's enemy is uid %d, its ward uid %d" % [foe_uid, ward.uid])
 	await _ticks(90)
 	hud._refresh()
 	_check("(l) the wing strip shows with a wing and a ship", hud.wing_strip.visible)
@@ -1001,11 +1031,22 @@ func _item_l() -> void:
 	_check("(l) a refusal is a danger pop-up with the text 'No target under the reticle'", hud.toast_box._label.text == SquadOrders.TEXT_NO_TARGET and hud.toast_box._danger, hud.toast_box._label.text)
 	# The tap and the hold through the key router.
 	await _ticks(35)
-	script_ctl.aim = foe.global_position
+	# The rest of the item aims at the enemy. If it is gone, say so by name and still clear the item's ships away:
+	# a ward left on its spot would stand under the reticle of a later item.
+	var lives := is_instance_valid(foe) and foe.alive
+	_check("(l) the item's enemy lives to the key taps", lives, "" if lives else "it was lost %s: the taps and preset B are not asked" % str(_deaths.get(foe_uid, "with no death seen")))
+	if not lives:
+		_remove(ward)
+		world.human = null
+		world.human_role = "spectator"
+		await _reset()
+		return
+	var foe_at := foe.global_position
+	script_ctl.aim = foe_at
 	await _ticks(2)
 	_tap_key(hud, KEY_X)
 	await _ticks(3)
-	_check("(l) tap X on an enemy: the wing attacks it", str(lead.order.get("kind")) == OrderKinds.ATTACK and int(lead.order.get("target", 0)) == foe.uid, str(lead.order.get("kind")))
+	_check("(l) tap X on an enemy: the wing attacks it", str(lead.order.get("kind")) == OrderKinds.ATTACK and int(lead.order.get("target", 0)) == foe_uid, str(lead.order.get("kind")))
 	await _ticks(35)
 	script_ctl.aim = ward.global_position
 	await _ticks(2)
@@ -1023,7 +1064,7 @@ func _item_l() -> void:
 	var m5 := InputEventMouseButton.new()
 	m5.button_index = MOUSE_BUTTON_XBUTTON2
 	m5.pressed = true
-	script_ctl.aim = foe.global_position
+	script_ctl.aim = foe_at
 	await _ticks(2)
 	hud.router.handle(m5)
 	var m5up := InputEventMouseButton.new()
@@ -1052,7 +1093,7 @@ func _item_l() -> void:
 	await _ticks(3)
 	_check("(l) preset A: Y does nothing", str(lead.order.get("kind")) == before)
 	KeyMap.set_preset("wing_commands", "B")
-	script_ctl.aim = foe.global_position
+	script_ctl.aim = foe_at
 	var steps := [[KEY_Y, false, OrderKinds.ESCORT, "follow"], [KEY_U, false, OrderKinds.ESCORT, "defend"], [KEY_I, false, OrderKinds.ATTACK, ""],
 		[KEY_K, false, OrderKinds.HOLD, ""], [KEY_L, false, OrderKinds.MOVE, ""]]
 	for st: Array in steps:
@@ -1150,20 +1191,34 @@ func _item_p() -> void:
 	await _ticks(2)
 	_check("(p) step 3: Look around hides the card, keeps the session and the pause", menu.looking and menu.active and not menu.visible and get_tree().paused, "looking %s, active %s, card visible %s, paused %s" % [menu.looking, menu.active, menu.visible, get_tree().paused])
 	_check("(p) step 3: while looking around the order key is ready", hud.wing_ready())
+	# The tap picks the nearest big ship of ours at the reticle, so the step's ward must be the only one there: a
+	# ship left over from an earlier item on the same spot would be picked instead.
+	var bigs: Array = SquadOrders.candidates_at(world, pilot.team, leader.controls.aim_point, leader)["bigs"]
+	var seen := PackedStringArray()
+	for b: Dictionary in bigs:
+		seen.append("uid %d at %.0f" % [int(b["uid"]), float(b["d"])])
+	_check("(p) step 3: the ward is the one big ship of ours under the reticle", bigs.size() == 1 and int((bigs[0] as Dictionary)["uid"]) == ward.uid, "%s; ward %d" % [", ".join(seen), ward.uid])
 	var t_pause := world.tick_count
 	var kind_before := str(lead.order.get("kind"))
 	var cursor3 := world.events_rts.next_index(0)
 	hud.toast_box.show_text(MARK)
 	world.orders.last_submitted = {}
+	# Paused, the order key aims at the place under the mouse (the reticle stands still), so the mouse goes to the ward.
+	var mouse_was: Variant = world.test_mouse
+	world.test_mouse = ward.global_position
 	_tap_key(hud, KEY_X)
+	world.test_mouse = mouse_was
 	var rec3: Dictionary = world.orders.last_submitted
 	_check("(p) step 3: a tap of X while looking around is accepted (a GUARD order) and shows no refusal", int(rec3.get("id", 0)) > 0 and str(rec3.get("kind", "")) == OrderKinds.GUARD and not _refused(hud), "%s, pop-up '%s'" % [str(rec3.get("kind", "no order")), hud.toast_box._label.text])
+	# What the order names is fixed at the tap; the check after the resume asks that this very ship is guarded.
+	var named := int(rec3.get("target", 0))
+	_check("(p) step 3: the order names the ward under the reticle", named == ward.uid, "named %d, ward %d" % [named, ward.uid])
 	await _paused_wait()
 	_check("(p) step 3: while still paused the order waits (the clock stands still, nothing carried out)", world.tick_count == t_pause and world.orders.queue.size() == 1 and str(lead.order.get("kind")) == kind_before and _done_since(cursor3, OrderKinds.GUARD) == 0, "tick %d -> %d, %d queued, order %s, %d order_done" % [t_pause, world.tick_count, world.orders.queue.size(), str(lead.order.get("kind")), _done_since(cursor3, OrderKinds.GUARD)])
 	_tap_key(hud, KEY_P)
 	_check("(p) step 3: P resumes the match", not get_tree().paused and not menu.active and not menu.looking)
 	var got3 := await _until(func() -> bool: return str(lead.order.get("kind")) == OrderKinds.GUARD, 8, 1)
-	_check("(p) step 3: after the resume the order is carried out on the first ticks", got3 >= 0 and got3 <= 4 and int(lead.order.get("target", 0)) == ward.uid and _done_since(cursor3, OrderKinds.GUARD) == 1, "after %d ticks, apply_tick %d (paused at %d), %d order_done" % [got3, int(rec3.get("apply_tick", -1)), t_pause, _done_since(cursor3, OrderKinds.GUARD)])
+	_check("(p) step 3: after the resume the order is carried out on the first ticks", got3 >= 0 and got3 <= 4 and int(lead.order.get("target", 0)) == named and _done_since(cursor3, OrderKinds.GUARD) == 1, "after %d ticks, apply_tick %d (paused at %d), %d order_done, target %d, named %d" % [got3, int(rec3.get("apply_tick", -1)), t_pause, _done_since(cursor3, OrderKinds.GUARD), int(lead.order.get("target", 0)), named])
 	_check("(p) step 3: the carried-out order is confirmed by a pop-up", hud.toast_box._label.text.begins_with("Wing: "), hud.toast_box._label.text)
 	# Step 4, Look around, the hold: the wheel opens while paused, letting go over a slice queues the order.
 	await _ticks(35)

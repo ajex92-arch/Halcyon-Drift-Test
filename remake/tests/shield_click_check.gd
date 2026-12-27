@@ -1,7 +1,7 @@
 extends Node
-## WHAT THIS IS: the shield-click check (the user's F9 note of Thu 2026-11-05: "click a shield direction button in the UI
-## while pressing a direction key (w, s, d, a) and the ship stops moving in the direction I am pressing and starts to fly
-## around randomly"). A pilot holds a flying key (W, A, S, D, one at a time and in pairs), moves the pointer onto a part of
+## WHAT THIS IS: the shield-click check (the reported bug: a click on a shield direction button in the UI
+## while a direction key (w, s, d, a) is held, and the ship stops moving in the direction pressed and starts to fly
+## around randomly). A pilot holds a flying key (W, A, S, D, one at a time and in pairs), moves the pointer onto a part of
 ## the ship readout (each of the four shield zones, each of the four energy buttons and the ship icon), clicks it, rests on
 ## it and moves back. The check logs the hull's heading and the ship's velocity every tick and says how far they go from
 ## where they were when the click started.
@@ -41,8 +41,8 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --test=shield_click_check
-## It ends with "shield_click_check: N failures" (0 = all good) and quits. A run over 400 s of real time prints
-## "shield_click_check: timeout".
+## It ends with "shield_click_check: N failures" (0 = all good) and quits. A run over TICK_LIMIT physics ticks, or (as a
+## backstop) over 540 s of real time, prints "shield_click_check: timeout".
 ##
 ## WHO USES IT: main.gd loads it for --test=shield_click_check. It reads the HUD (Hud, ShipStatus), the World and the
 ## human's ship; it moves the ship and sets its energy and shield state to set up each case.
@@ -74,6 +74,10 @@ const OFF_DEG := 10.0
 const SW_START := 60
 ## The tick the "beside" and "through" sweeps arrive at their end ("short" is quicker: see _sw_end).
 const SW_END := 150
+## The most physics ticks a whole run may take before it is given up (72 scenarios and 3 sweeps need about 47,000).
+const TICK_LIMIT := 60000
+## The physics ticks counted so far.
+var _ticks := 0
 ## The key sets: each is a list of actions held together. W+S and A+D cancel each other, so they are left out.
 const KEY_SETS := [
 	["thrust_forward"], ["strafe_left"], ["thrust_back"], ["strafe_right"],
@@ -140,11 +144,12 @@ func setup(w: World) -> void:
 	process_physics_priority = -1000
 
 
-## Quit after 400 s of real time; start the check once the HUD exists and a ship flies.
+## Quit after 540 s of real time (a backstop under the runner's own cut of 590 s: the limit that counts is TICK_LIMIT, in
+## game time); start the check once the HUD exists and a ship flies.
 func _process(_dt: float) -> void:
 	if world == null:
 		return
-	if Time.get_ticks_msec() > 400000:
+	if Time.get_ticks_msec() > 540000:
 		print("shield_click_check: timeout")
 		get_tree().quit()
 	if started:
@@ -161,7 +166,7 @@ func _run() -> void:
 	for i in 70:
 		await get_tree().process_frame
 	hud._close_others(null)
-	# The pilot's camera is on the ship (the Centre latch), as in the user's note.
+	# The pilot's camera is on the ship (the Centre latch), as in the reported case.
 	world.camera.centre_latched = true
 	var ship := _ship()
 	var home := world.mothership(ship.team).global_position
@@ -324,6 +329,11 @@ func _sweep(kind: String) -> void:
 ## Each physics tick of a running scenario: move the pointer (and the world point it stands for), press or let go of
 ## the button, and take the sample of the tick before.
 func _physics_process(_dt: float) -> void:
+	# The limit in game time: a loaded PC slows the clock on the wall, not the count of ticks.
+	_ticks += 1
+	if _ticks == TICK_LIMIT:
+		print("shield_click_check: timeout")
+		get_tree().quit()
 	if _t < 0:
 		return
 	var ship := _ship()
@@ -461,7 +471,12 @@ func _print_drift() -> void:
 		worst = maxf(worst, d)
 	var per := PackedStringArray()
 	var n_parts := _parts().size()
-	for k in KEY_SETS.size():
+	# A scenario can end before it measures: the list is then too short to be read by key set.
+	var complete := _drifts.size() == KEY_SETS.size() * n_parts
+	if not complete:
+		print("FAIL: %d drifts measured, want %d: no figures by key set" % [_drifts.size(), KEY_SETS.size() * n_parts])
+		failures += 1
+	for k in KEY_SETS.size() if complete else 0:
 		var s := 0.0
 		for i in n_parts:
 			s += _drifts[k * n_parts + i]
@@ -496,6 +511,9 @@ func _score_sweep(kind: String, r: Rect2) -> bool:
 			last_hold = i
 		elif not _hold[i - 1]:
 			dev_off = maxf(dev_off, _dev[i])
+	if _head.size() <= 105:
+		print("FAIL sweep %s: it ended after %d ticks, before tick 105" % [kind, _head.size()])
+		return false
 	print("sweep %s: held %d ticks (first %d, last %d), pointer inside the readout %d ticks (first %d), face point off the pointer by up to %.2f units on free ticks, heading at tick 105 %.2f and at the end %.2f deg, speed at the end %.0f" % [
 		kind, held, first_hold, last_hold, inside, first_in, dev_off, rad_to_deg(_head[105]), rad_to_deg(_head[_head.size() - 1]), _vel[_vel.size() - 1].length()])
 	var ok := true

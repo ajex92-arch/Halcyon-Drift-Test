@@ -7,7 +7,7 @@ extends HBoxContainer
 ## HOW IT WORKS: setup() gives it the match; the buttons are made from SpeedControl.all_steps(), so
 ## the row shows exactly the speeds the game has. A click asks SpeedControl.send(); a refusal is
 ## shown in the small note after the buttons. While there is no faster speed, the note says
-## "faster: with the orders stage". When the match does not allow changing the speed
+## "Fast play unavailable". When the match does not allow changing the speed
 ## (SpeedControl.allowed(), or the refusal "Against the computer only"), every button is greyed and
 ## the note says why (show_blocked()). With no match at all, the buttons are greyed too. The row
 ## looks at the world's speed every frame, so the highlight follows the keys as well.
@@ -61,9 +61,9 @@ func show_blocked(reason: String) -> void:
 	refresh()
 
 
-## The note when nothing is wrong: "faster: with the orders stage" while there is no faster speed.
+## The note when nothing is wrong: "Fast play unavailable" while there is no faster speed.
 func _show_default_note() -> void:
-	_note.text = "faster: with the orders stage" if SpeedControl.fast_steps().is_empty() else ""
+	_note.text = "Fast play unavailable" if SpeedControl.fast_steps().is_empty() else ""
 
 
 ## Make the button for `hundredths` the highlighted one (the world's speed) and grey the row when it

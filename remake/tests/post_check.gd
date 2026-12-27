@@ -1,12 +1,14 @@
 extends Node
 ## WHAT THIS IS: the check of the lane defense posts (DefensePost, PostSite,
-## DefensePosts): six stand from the start beside their lane's inhibitor turret,
-## a lane's wave launches from its post, a destroyed post stops that lane's new
-## waves, only the admiral rebuilds it and only after 18,000 ticks, and the
-## rebuild costs a PD turret's price and builds over a PD turret's time.
+## DefensePosts): six stand from the start (beside their lane's inhibitor turret on
+## the standard map; at the lane's station of the map file on a map that lists
+## stations, such as Halcyon Trace), a lane's wave launches from its post, a
+## destroyed post stops that lane's new waves, only the admiral rebuilds it and only
+## after 18,000 ticks, and the rebuild costs a PD turret's price and builds over a PD
+## turret's time.
 ##
-## HOW IT WORKS: setup() checks the six posts and their numbers. Then a
-## scenario runs by the match clock: every wave minion that launches before 40 s
+## HOW IT WORKS: setup() checks the six posts, their numbers and the two sentences about them. Then a
+## scenario runs by the match clock: every wave minion that launches before 50 s
 ## must appear at its lane's post (check 2); at 50 s Aurelian's top post is
 ## destroyed (the record must say "destroyed" with a timer of 18,000 ticks, the
 ## minions already out must go on, and no wave may launch on that lane for
@@ -16,13 +18,18 @@ extends Node
 ## still blocks the order); the rebuild is then ordered (450 credits paid, the
 ## post starts at 30% hull, is finished after 25 s) and the next wave launches
 ## from it again. Every state message must carry the tick number of its moment.
+## A lane that has sent no wave for five minutes may be full of the enemy's minions, so
+## from the end of the timer on the scenario takes the ones near the post away
+## (_clear_minions()): what it judges is the rule and not how the match went.
 ## It prints one line per failed check, one line with the numbers and
-## "post_check: N failures" (0 = all good).
+## "post_check: N failures" (0 = all good). Every step has a way out, so a run that
+## fails ends too.
 ##
 ## With the option --ai-rebuild the computer admiral is left on (run without
-## --no-admiral-ai) and the test does not order the rebuild itself: the record must
-## say "building" within 20 s of the timer running out (the computer admiral's rule,
-## AdmiralBuilder.rebuild_posts), unless its team cannot pay.
+## --no-admiral-ai) and the test does not order the rebuild itself: when the timer runs
+## out the test gives the team the price (PRICE_GIVEN), and the record must say
+## "building" within 20 s (the computer admiral's rule, AdmiralBuilder.rebuild_posts).
+## Whether a poor team saves for a post is not this check's question.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
@@ -30,19 +37,32 @@ extends Node
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --ai-rebuild --test=post_check
 ##
 ## WHO USES IT: main.gd loads it for --test=post_check. It destroys and rebuilds
-## one post of its own; it changes nothing else.
+## one post of its own, takes the enemy's minions near it away and (with --ai-rebuild)
+## fills one treasury; it changes nothing else.
 
 ## The match time (seconds) at which the scenario destroys Aurelian's top post.
 const T_KILL := 50.0
 ## The match time (seconds) at which the second wave has launched (the first
 ## leaves at 45 s, the next 35 s after it, 80 s).
 const T_SECOND_WAVE := 82.0
-## The match time (seconds) after which the wave following the rebuild has
-## launched: the timer ends at 350 s, the build at 375 s, and the waves leave
-## every 35 s from 45 s (395 s is the first one after the build).
-const T_AFTER_REBUILD := 397.0
-## The match time (seconds) at which the scenario gives up.
-const T_GIVE_UP := 420.0
+## How long (ticks) after the timer should have run out the scenario waits for "ready".
+const READY_LIMIT := 600
+## With --ai-rebuild: how long (ticks) after the timer the computer admiral may take (20 s).
+const AI_LIMIT := 1200
+## With --ai-rebuild: the treasury the team is given when the timer runs out [credits].
+const PRICE_GIVEN := 2000.0
+## How long (ticks) after the order the post may take to stand before the scenario gives
+## up (the build itself takes 25 s, 1,500 ticks).
+const BUILD_LIMIT := 3600
+## How long (ticks) after the post stands again its lane may stay without a wave (a wave
+## leaves every 35 s, 2,100 ticks).
+const WAVE_LIMIT := 2700
+## How long (ticks) after a wave's first minion the wave is counted (they launch 0.35 s
+## apart, MinionDirector).
+const WAVE_SETTLE := 300
+## How far (world units) round the post the enemy's minions are taken away: the build
+## circle (PostData.BUILD_CLEAR_RADIUS) and the reach of their guns.
+const KEEP_CLEAR := 3000.0
 
 ## The running match (set by setup()).
 var world: World
@@ -68,6 +88,11 @@ var treasury_before := 0.0
 var blocker: Minion = null
 ## The tick at which the rebuild was ordered.
 var ordered_tick := -1
+## The tick at which the rebuilt post stood finished.
+var stood_tick := -1
+## The tick of the first launch on the lane after that, and how many minions its wave has.
+var wave_tick := -1
+var wave_due := 0
 ## True with --ai-rebuild: the computer admiral does the rebuilding.
 var ai_mode := false
 
@@ -97,6 +122,12 @@ func _check_start() -> void:
 	_check("a rebuild costs a PD turret's price", float(d["cost"]) == float(TurretData.TURRETS["pd"]["cost"]))
 	_check("a rebuild takes a PD turret's build time", float(d["build"]) == float(TurretData.TURRETS["pd"]["build"]))
 	_check("the rebuild timer is 18,000 ticks (5 minutes)", PostData.REBUILD_TICKS == 18000 and PostData.REBUILD_TICKS == 300 * TurretSite.TICKS_PER_SECOND)
+	# The two sentences about the posts, word for word. The Admiral board writes its note where it builds it, so that
+	# one is read from the board's script.
+	var blurb := str(d["blurb"])
+	_check("the post's short text says it stands at your end of the lane", blurb.begins_with("An unarmed station at your end of the lane. "), "(%s)" % blurb)
+	var board := FileAccess.get_file_as_string("res://scripts/ui/admiral_board_build.gd")
+	_check("the board's note says your ships have to guard a post", board.contains("It is unarmed: your ships have to guard it."))
 	for team in 2:
 		for lane: String in MapLayout.LANE_ORDER:
 			var ps := world.defense_posts.site_of(team, lane)
@@ -110,12 +141,51 @@ func _check_start() -> void:
 			for n: ResourceNode in world.nodes:
 				if n.node_kind == "inhibitor" and n.side == team and n.lane == lane:
 					turret_here = n
-			var gap := p.global_position.distance_to(turret_here.slot_pos[0]) if turret_here != null else -1.0
-			_check("team %d, %s: the post stands beside the inhibitor turret (100 to 600 away)" % [team, lane], gap > 100.0 and gap < 600.0, "(%d)" % int(gap))
-			_check("team %d, %s: the post is not on the lane line" % [team, lane], float(Util.project_on_polyline(p.global_position, MapLayout.lane_points(lane, team))["dist"]) > 300.0)
+			_check("team %d, %s: the lane has an inhibitor turret site" % [team, lane], turret_here != null)
+			if turret_here == null:
+				continue
+			var line := MapLayout.lane_points(lane, team)
+			var at := Util.project_on_polyline(p.global_position, line)
+			if MapLayout.PLAN_STATIONS.is_empty():
+				# The standard map: the post's place is worked out from the inhibitor turret's.
+				var gap := p.global_position.distance_to(turret_here.slot_pos[0])
+				_check("team %d, %s: the post stands beside the inhibitor turret (100 to 600 away)" % [team, lane], gap > 100.0 and gap < 600.0, "(%d)" % int(gap))
+				_check("team %d, %s: the post is not on the lane line" % [team, lane], float(at["dist"]) > 300.0)
+			else:
+				# A map file that lists stations (Halcyon Trace) says where each post stands.
+				var off := p.global_position.distance_to(_station_of(team, lane))
+				_check("team %d, %s: the post stands at the lane's station of the map file" % [team, lane], off < 1.0, "(%.0f away)" % off)
+			# On every map the post stands on the way from its own mothership to the inhibitor turret, and its waves
+			# launch on the lane's centre line, a little further toward the enemy.
+			_check("team %d, %s: the post stands on the home side of the inhibitor turret" % [team, lane], float(at["s"]) < float(Util.project_on_polyline(turret_here.slot_pos[0], line)["s"]))
+			var out_at := Util.project_on_polyline(ps.launch, line)
+			var ahead := float(out_at["s"]) - float(at["s"])
+			_check("team %d, %s: the launch point is on the lane line just ahead of the post" % [team, lane], float(out_at["dist"]) < 1.0 and ahead > 0.0 and ahead < 2.0 * PostData.LAUNCH_AHEAD, "(%.0f off the line, %.0f ahead)" % [float(out_at["dist"]), ahead])
 			_check("team %d, %s: heal() does nothing for a post" % [team, lane], p.heal(100.0) == 0.0)
 			for c: Dictionary in world.map.camps:
 				_check("team %d, %s: the post is more than 700 from camp %s" % [team, lane, c["id"]], p.global_position.distance_to(c["pos"]) > 700.0)
+
+
+## Where the map file puts team `team`'s post on lane `lane`: the lane's station, and for
+## Vhorr the partner of the station of the partner lane (Vector2.INF when the file has none).
+func _station_of(team: int, lane: String) -> Vector2:
+	var from := lane if team == Rules.HALCYON else MapLayout.partner_lane(lane)
+	for st: Dictionary in MapLayout.PLAN_STATIONS:
+		if str(st["lane"]) == from:
+			var at: Vector2 = st["pos"]
+			return at if team == Rules.HALCYON else MapLayout.partner(at)
+	return Vector2.INF
+
+
+## Take the enemy's minions near the scenario's post away (quietly: no reward), so that the
+## rebuild depends on its rule and not on where the enemy's wave stands.
+func _clear_minions() -> void:
+	var near: Array = []
+	for m: Minion in world.minions:
+		if m.alive and m.team == Rules.CINDER and m.global_position.distance_to(site.pos) < KEEP_CLEAR:
+			near.append(m)
+	for m: Minion in near:
+		world.combat.kill_silently(m)
 
 
 ## A free-wave minion launched: note where and when.
@@ -182,29 +252,47 @@ func _physics_process(_dt: float) -> void:
 			if site.state == PostSite.DESTROYED and world.tick_count >= site.ready_tick - 1:
 				# A tick before the timer runs out: still refused.
 				_check("a rebuild one tick before the timer is refused", world.command.rebuild_post(Rules.HALCYON, "top") != "")
-			if site.state == PostSite.READY:
-				_check("the record says ready at the tick the timer ran out", int(got[got.size() - 1][1]) == killed_tick + 18000, "(messages %s)" % str(got))
-				# An enemy minion near the spot blocks the order, away from it the order goes through.
-				if not ai_mode:
+			# (The computer admiral may order the rebuild in the very tick the post turns ready.)
+			if site.state == PostSite.READY or (ai_mode and site.state == PostSite.BUILDING):
+				var ready_at := -1
+				for g: Array in got:
+					if str(g[0]) == PostSite.READY:
+						ready_at = int(g[1])
+				_check("the record says ready at the tick the timer ran out", ready_at == killed_tick + 18000, "(messages %s)" % str(got))
+				_clear_minions()
+				if ai_mode:
+					# The computer admiral does the rest, and its purse decides nothing.
+					world.teams[Rules.HALCYON].treasury = maxf(world.teams[Rules.HALCYON].treasury, PRICE_GIVEN)
+				else:
+					var before := world.command.post_blocker(Rules.HALCYON, "top")
+					_check("with no enemy near, nothing blocks the rebuild", before == "", "('%s')" % before)
+					# An enemy minion near the spot blocks the order, away from it the order goes through.
 					blocker = world.spawn_minion(Rules.CINDER, "fighter", "top", site.pos + Vector2(600.0, 0.0))
 				step = 3
+			elif world.tick_count > killed_tick + 18000 + READY_LIMIT:
+				_check("the post can be rebuilt once the timer has run out", false, "(state %s)" % site.state)
+				step = 6
+				_finish()
 		3:
 			if ai_mode:
 				# The computer admiral does it: building within 20 s of the timer.
 				if site.state == PostSite.BUILDING:
 					ordered_tick = site.state_tick
-					_check("the computer admiral rebuilt the post within 20 s of the timer", site.state_tick - site.ready_tick <= 1200, "(%d ticks after)" % (site.state_tick - site.ready_tick))
+					_check("the computer admiral rebuilt the post within 20 s of the timer", site.state_tick - site.ready_tick <= AI_LIMIT, "(%d ticks after)" % (site.state_tick - site.ready_tick))
 					step = 4
-				elif world.tick_count > site.ready_tick + 1200:
-					_check("the computer admiral rebuilt the post within 20 s of the timer", false, "(state %s, treasury %d)" % [site.state, int(world.teams[Rules.HALCYON].treasury)])
+				elif world.tick_count > site.ready_tick + AI_LIMIT:
+					_check("the computer admiral rebuilt the post within 20 s of the timer", false, "(state %s, treasury %d, blocked by '%s')" % [site.state, int(world.teams[Rules.HALCYON].treasury), world.command.post_blocker(Rules.HALCYON, "top")])
 					step = 6
 					_finish()
+				else:
+					_clear_minions()
 			elif blocker != null:
 				var refusal := world.command.post_blocker(Rules.HALCYON, "top")
 				_check("an enemy minion near the post blocks the rebuild", refusal == "Enemy ships are too close", "('%s')" % refusal)
 				world.combat.kill_silently(blocker)
 				blocker = null
 			else:
+				_clear_minions()
 				treasury_before = world.teams[Rules.HALCYON].treasury
 				var r := world.command.rebuild_post(Rules.HALCYON, "top")
 				ordered_tick = world.tick_count
@@ -212,27 +300,41 @@ func _physics_process(_dt: float) -> void:
 				_check("the rebuild costs 450 credits", is_equal_approx(treasury_before - world.teams[Rules.HALCYON].treasury, 450.0))
 				_check("the record says building", site.state == PostSite.BUILDING and site.post != null)
 				_check("the new post starts at 30% hull", site.post != null and is_equal_approx(site.post.hull / site.post.hull_max, 0.3))
-				step = 4
+				step = 4 if r == "" else 6
+				if step == 6:
+					_finish()
 		4:
+			_clear_minions()
 			if site.state == PostSite.STANDING:
 				var took := float(world.tick_count - ordered_tick) / 60.0
 				_check("the rebuild took 25 seconds", absf(took - 25.0) < 0.2, "(%.2f s)" % took)
 				_check("the rebuilt post is at full hull", site.post != null and is_equal_approx(site.post.hull, site.post.hull_max))
 				# The wave that left while the post was being rebuilt skipped the lane.
 				_check("a post that is being rebuilt launches no wave", _launched(Rules.HALCYON, "top", T_KILL) == 0, "(%d launched)" % _launched(Rules.HALCYON, "top", T_KILL))
+				stood_tick = world.tick_count
 				step = 5
+			elif world.tick_count > ordered_tick + BUILD_LIMIT:
+				_check("the rebuilt post stands a minute after the order", false, "(state %s)" % site.state)
+				step = 6
+				_finish()
 		5:
-			# The next free wave after the rebuild (every 35 s from 45 s) leaves from the post again.
-			if world.time >= T_AFTER_REBUILD and _launched(Rules.HALCYON, "top", T_KILL) >= 5:
+			_clear_minions()
+			# The next free wave after the rebuild (every 35 s from 45 s) leaves from the post again: the lane's own
+			# wave and the Patrol Leaders of the team's Escort Wing research. It is counted when all have launched.
+			if wave_tick < 0 and _launched(Rules.HALCYON, "top", T_KILL) > 0:
+				wave_tick = world.tick_count
+				wave_due = Minions.wave_for("top").size() + (0 if world.minion_director.escort_upgrade else world.teams[Rules.HALCYON].wave_corvettes)
+			if wave_tick >= 0 and world.tick_count >= wave_tick + WAVE_SETTLE:
 				var from_post := true
 				for l: Array in launches:
 					if int(l[0]) == Rules.HALCYON and str(l[1]) == "top" and float(l[3]) >= T_KILL:
 						from_post = from_post and (l[2] as Vector2).distance_to(site.launch) < 250.0
-				_check("the next wave after the rebuild launches from the post", from_post and _launched(Rules.HALCYON, "top", T_KILL) == 5, "(%d launched)" % _launched(Rules.HALCYON, "top", T_KILL))
+				var came := _launched(Rules.HALCYON, "top", T_KILL)
+				_check("the next wave after the rebuild launches whole and from the post", from_post and came == wave_due, "(%d launched, %d due, all from the post: %s)" % [came, wave_due, from_post])
 				step = 6
 				_finish()
-			elif world.time > T_GIVE_UP:
-				_check("a wave launched on the top lane after the rebuild", false)
+			elif wave_tick < 0 and world.tick_count > stood_tick + WAVE_LIMIT:
+				_check("a wave launched on the top lane after the rebuild", false, "(%d launched)" % _launched(Rules.HALCYON, "top", T_KILL))
 				step = 6
 				_finish()
 

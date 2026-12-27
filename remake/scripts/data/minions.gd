@@ -18,7 +18,7 @@ extends RefCounted
 
 ## The minion types: type id -> its facts. The ids "fighter", "bomber" and
 ## "corvette" are keys used all over the game and never change; the labels
-## are the names players see: Snub-Fighter, Light Bomber and Patrol Leader
+## are the names players see: Snub-Fighter, Torpedo Skiff and Patrol Leader
 ## (weaker versions of the pilots' Fighter, Bomber and corvettes). Fields:
 ##   label      the name players see
 ##   size       size class (0 small, 1 medium; see Rules.SIZE_*)
@@ -55,7 +55,7 @@ const TYPES := {
 	"fighter": {"label": "Snub-Fighter", "size": 0, "hull": 55.0, "shield": 30.0, "speed": 480.0, "accel": 500.0,
 		"turn": 2.4, "radius": 10.0, "vision": 1100.0, "aggro": 1000.0, "weapons": ["m_bolt"], "bounty": 14.0,
 		"aim_error": 0.035, "buy_cost": 35.0},
-	"bomber": {"label": "Light Bomber", "size": 0, "hull": 85.0, "shield": 30.0, "speed": 380.0, "accel": 320.0, "pace": 1.0,
+	"bomber": {"label": "Torpedo Skiff", "size": 0, "hull": 85.0, "shield": 30.0, "speed": 380.0, "accel": 320.0, "pace": 1.0,
 		"turn": 1.28, "radius": 15.0, "vision": 1100.0, "aggro": 1200.0, "weapons": ["m_torp"], "bounty": 18.0,
 		"aim_error": 0.02, "buy_cost": 50.0},
 	"corvette": {"label": "Patrol Leader", "size": 1, "hull": 480.0, "shield": 160.0, "speed": 340.0, "accel": 220.0,

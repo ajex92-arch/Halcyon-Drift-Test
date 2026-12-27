@@ -155,8 +155,8 @@ func update() -> void:
 		Events.feed.emit("%s capital ships are pushing into the %s base: all pilots defend!" % [Rules.TEAM_DISPLAY[1 - team], Rules.TEAM_DISPLAY[team]], "team", team)
 	ts.defend_point = near
 	ts.defend_until = world.time + 12.0
-	# Step 5: call off our own siege, unless our assault is about to win.
+	# Step 5: call off our own siege, unless our assault is about to win (the enemy hull as we saw it last).
 	var ems: Mothership = world.mothership(Rules.enemy_of(team))
-	if ts.siege_lane != "" and not (ts.siege_phase == "assault" and ems != null and ems.hull_frac() < 0.35):
+	if ts.siege_lane != "" and not (ts.siege_phase == "assault" and ems != null and float(ts.known_ems()["hp"]) < 0.35):
 		ts.siege_lane = ""
 		ts.siege_phase = ""

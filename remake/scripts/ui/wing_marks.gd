@@ -78,7 +78,7 @@ func _draw() -> void:
 ## Two opposite corner brackets around unit `u`, 8 screen pixels long, in ICE.
 func _brackets(u: Unit, px: float) -> void:
 	var half := (u.radius + PAD_PX * px) if not (u is Mothership) else ((u as Mothership).half_len + PAD_PX * px)
-	var c := u.global_position
+	var c := CameraRig.pos(u)
 	var leg := BRACKET_PX * px
 	var tl := c + Vector2(-half, -half)
 	var br := c + Vector2(half, half)
@@ -107,7 +107,7 @@ func _held_marks(lead: Squad, px: float) -> void:
 		draw_arc(slot_at, RING_PX * px, 0.0, TAU, 12, Palette.LINE, 1.0 * px, true)
 		var ship: Variant = crew.ship
 		if ship != null and is_instance_valid(ship) and (ship as Ship).alive:
-			lines.append((ship as Ship).global_position)
-			lines.append(leader.global_position)
+			lines.append(CameraRig.pos(ship as Ship))
+			lines.append(CameraRig.pos(leader))
 	if not lines.is_empty():
 		draw_multiline(lines, Palette.with_alpha(Palette.ICE, LINE_ALPHA), 1.0 * px)

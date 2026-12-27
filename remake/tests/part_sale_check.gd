@@ -16,8 +16,9 @@ extends Node
 ##   (e) PilotShopping.buy_list buys the PD Module on corvettes and larger only, never the seven;
 ##   (f) PilotShopping.buy_modules (the real step 4) leaves none of the seven;
 ##   (g) a fitted part of the seven is kept, can be sold for 40 percent, and cannot be bought back.
+##   (h) the computer's template by temperament: PilotShopping.template_for and the temperament argument of template_order, sale_order and buy_modules.
 ## EXPECTED_CHECKS is the number of checks the run must make: 17 (a) + 70 (b) + 10 (c) + 20 (d)
-## + 10 (e) + 10 (f) + 7 (g) = 144. A different count is itself a failure.
+## + 10 (e) + 10 (f) + 7 (g) + 44 (h) = 188. A different count is itself a failure.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=part_sale_check
@@ -28,8 +29,8 @@ extends Node
 ## WHO USES IT: main.gd loads it for --test=part_sale_check; a check list may run it. It launches
 ## two extra ships into the match it builds, so it is only for this check.
 
-## How many checks one run must make (counted from this file: 17 + 70 + 10 + 20 + 10 + 10 + 7).
-const EXPECTED_CHECKS := 144
+## How many checks one run must make (counted from this file: 17 + 70 + 10 + 20 + 10 + 10 + 7 + 44).
+const EXPECTED_CHECKS := 188
 ## The seven parts that are not for sale, typed here as the check's answer.
 const SEVEN := ["plating", "engines", "weapons", "shield_booster", "capacitor", "boost_cell", "sensor_suite"]
 ## The credits of every bare profile: enough for anything.
@@ -73,6 +74,7 @@ func _run() -> void:
 	_group_buy_list()
 	_group_buy_modules()
 	_group_kept()
+	_group_template()
 	if checks != EXPECTED_CHECKS:
 		failures += 1
 		print("part_sale_check: FAIL check count %d, expected %d" % [checks, EXPECTED_CHECKS])
@@ -191,6 +193,79 @@ func _group_kept() -> void:
 	_expect(absf(plated.hull_max - bare.hull_max * 1.25) <= 0.01, "a plated destroyer's hull is %.2f, wanted %.2f" % [plated.hull_max, bare.hull_max * 1.25])
 	_retire(bare)
 	_retire(plated)
+
+
+## Group (h): 23 + 11 + 10 = 44 checks. The computer's template by temperament. Part one (23): for
+## each (temperament, hull) pair of the wish lists and the two late first picks, template_for gives
+## the record of that temperament (its one tag) whose order is the one Ships.MOD_PREF names for the
+## hull. Part two (11): a fixture of four records, two hulls with a heavy and a dog record each and
+## the heavy record first, shows the lookup by tag, the fall back to the first record of the hull,
+## the empty answer for a hull with no record, and that the temperament reaches template_order,
+## sale_order and buy_modules. Part three (10): the real step 4 buys the same with a temperament as
+## without one, on every hull. The fixture holds only ids whose sale status does not depend on which
+## of the old parts are for sale (the PD Module, and orders that no sale filter reads).
+func _group_template() -> void:
+	var pairs: Array = []
+	for tv: Variant in Ships.HULL_PREF:
+		var list: Array = Ships.HULL_PREF[tv]
+		for hid_a: String in list:
+			pairs.append([String(tv), hid_a])
+	for lv: Variant in Ships.WISH_LATE_FIRST:
+		pairs.append([String(lv), String(Ships.WISH_LATE_FIRST[lv])])
+	for pair: Array in pairs:
+		var temp: String = String(pair[0])
+		var hid: String = String(pair[1])
+		var rec: Variant = PilotShopping.template_for(hid, temp)
+		var ok: bool = rec is Dictionary
+		if ok:
+			var d: Dictionary = rec
+			ok = String(d.get("hull", "")) == hid and d.get("tags", []) == [temp] and d.get("order", []) == Ships.MOD_PREF.get(hid, [])
+		_expect(ok, "template_for %s %s gave %s" % [hid, temp, str(rec)])
+	var fx: Dictionary = {"templates": [
+		{"v": 1, "hull": "fighter", "parts": {}, "order": ["engines"], "name": "", "role": "template", "tags": ["heavy"]},
+		{"v": 1, "hull": "fighter", "parts": {}, "order": ["plating"], "name": "", "role": "template", "tags": ["dog"]},
+		{"v": 1, "hull": "flak", "parts": {}, "order": ["pd_module"], "name": "", "role": "template", "tags": ["heavy"]},
+		{"v": 1, "hull": "flak", "parts": {}, "order": [], "name": "", "role": "template", "tags": ["dog"]},
+	]}
+	var t_heavy: Variant = PilotShopping.template_for("fighter", "heavy", fx)
+	_expect(_order_of(t_heavy) == ["engines"], "template_for fighter heavy (fixture) gave %s" % str(t_heavy))
+	var t_dog: Variant = PilotShopping.template_for("fighter", "dog", fx)
+	_expect(_order_of(t_dog) == ["plating"], "template_for fighter dog (fixture) gave %s" % str(t_dog))
+	var t_tag: Variant = PilotShopping.template_for("fighter", "striker", fx)
+	_expect(_order_of(t_tag) == ["engines"], "template_for fighter striker (no such tag, fixture) gave %s" % str(t_tag))
+	var t_none: Variant = PilotShopping.template_for("fighter", "", fx)
+	_expect(_order_of(t_none) == ["engines"], "template_for fighter with no temperament (fixture) gave %s" % str(t_none))
+	var t_hull: Variant = PilotShopping.template_for("destroyer", "dog", fx)
+	_expect(t_hull is Dictionary and (t_hull as Dictionary).is_empty(), "template_for destroyer dog (no record, fixture) gave %s" % str(t_hull))
+	var o_dog: Variant = PilotShopping.template_order("fighter", "dog", fx)
+	_expect(o_dog == ["plating"], "template_order fighter dog (fixture) gave %s" % str(o_dog))
+	var o_old: Variant = PilotShopping.template_order("destroyer", "dog", fx)
+	_expect(o_old == ["plating", "weapons"], "template_order destroyer dog (fixture, no record) gave %s" % str(o_old))
+	var s_heavy: Variant = PilotShopping.sale_order("flak", "heavy", fx)
+	_expect(s_heavy == ["pd_module"], "sale_order flak heavy (fixture) gave %s" % str(s_heavy))
+	var s_dog: Variant = PilotShopping.sale_order("flak", "dog", fx)
+	_expect(s_dog == [], "sale_order flak dog (fixture) gave %s" % str(s_dog))
+	var p_dog: PilotProfile = _profile("flak")
+	PilotShopping.buy_modules(p_dog, 120.0, "dog", fx)
+	_expect(p_dog.modules.is_empty() and p_dog.credits == PURSE, "buy_modules flak dog (fixture): %s, %.1f credits" % [str(p_dog.modules), p_dog.credits])
+	var p_heavy: PilotProfile = _profile("flak")
+	PilotShopping.buy_modules(p_heavy, 120.0, "heavy", fx)
+	var cost: float = Parts.price_for("pd_module", "flak")
+	_expect(p_heavy.modules == ["pd_module"] and p_heavy.credits == PURSE - cost, "buy_modules flak heavy (fixture): %s, %.1f credits" % [str(p_heavy.modules), p_heavy.credits])
+	for hid_b: String in Ships.ORDER:
+		var pa: PilotProfile = _profile(hid_b)
+		var pb: PilotProfile = _profile(hid_b)
+		PilotShopping.buy_modules(pa, 120.0)
+		PilotShopping.buy_modules(pb, 120.0, "dog")
+		_expect(pa.modules == pb.modules and pa.credits == pb.credits, "buy_modules on %s with and without a temperament: %s, %s" % [hid_b, str(pa.modules), str(pb.modules)])
+
+
+## The "order" list of a template record, or a one-item list that says it is not a record.
+func _order_of(rec: Variant) -> Array:
+	if rec is Dictionary:
+		var d: Dictionary = rec
+		return d.get("order", [])
+	return ["not a record"]
 
 
 ## Launch a ship of hull `hid` with the parts `mods` for team 1, the way WorldHangar.launch()

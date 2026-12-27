@@ -6,10 +6,11 @@ extends Node
 ## every hull has a shape, none is a reserved one; the selected squadron is marked; motherships keep their pictures; and the
 ## icons draw without a script error.
 ##
-## HOW IT WORKS: setup() waits for the HUD (the overlay makes the layer), builds three squadrons and a big ship beside our
-## mothership, then sets the camera's zoom for a chosen view width and reads the layer (active, items(), icons_drawn) and the ships'
-## "Visual" nodes. It never saves a setting (IconLayer.set_line(.., false)). It prints a FAIL line for every check that does
-## not hold, then "icon_layer_check: N failures (M checks)".
+## HOW IT WORKS: setup() waits for the HUD (the overlay makes the layer), builds squadrons and big ships of every class shape
+## for our team and two Vhorr squadrons (hollow icons), side by side near our mothership, and stops the match's ticks, so that
+## two builds take the same pictures. It then sets the camera's zoom for a chosen view width and reads the layer (active,
+## items(), icons_drawn) and the ships' "Visual" nodes. It never saves a setting (IconLayer.set_line(.., false)). It prints a
+## FAIL line for every check that does not hold, then "icon_layer_check: N failures (M checks)".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-admiral-ai --force-hud --seed=7 --test=icon_layer_check
@@ -48,9 +49,19 @@ func _shot(name: String) -> void:
 	var dir := str(Game.opt("shots", ""))
 	if dir == "" or DisplayServer.get_name() == "headless":
 		return
+	_mute(get_tree().root)
 	await RenderingServer.frame_post_draw
 	DirAccess.make_dir_recursive_absolute(dir)
 	get_viewport().get_texture().get_image().save_png(dir.path_join(name + ".png"))
+
+
+## Make see-through what differs from run to run in a picture: the feed's lines (they fade by the wall clock) and the
+## particles (random).
+func _mute(n: Node) -> void:
+	if n is HudFeed or n is CPUParticles2D or n is GPUParticles2D:
+		(n as CanvasItem).modulate.a = 0.0
+	for c in n.get_children():
+		_mute(c)
 
 
 func _frames(n: int) -> void:
@@ -58,20 +69,22 @@ func _frames(n: int) -> void:
 		await get_tree().process_frame
 
 
-## A new squad of hull `hull` with `n` crew ships (kind "squadron" for a small hull, else "ship"), beside our mothership.
-func _squad(hull: String, n: int) -> Squad:
+## A new squad of hull `hull` with `n` crew ships (kind "squadron" for a small hull, else "ship"), of team `side` (ours
+## when not given), launched by that team's mothership.
+func _squad(hull: String, n: int, side: int = -1) -> Squad:
+	var of := team if side < 0 else side
 	var s := Squad.new()
 	s.id = world.next_uid()
-	s.team = team
+	s.team = of
 	s.kind = RtsHulls.record_kind(hull)
 	s.hull_id = hull
 	s.max_members = RtsHulls.max_count(hull)
 	s.created_tick = world.tick_count
 	world.squads[s.id] = s
 	for i in n:
-		var p := Crew.make(world, team, hull, s, s.member_uids.size())
+		var p := Crew.make(world, of, hull, s, s.member_uids.size())
 		world.profiles.append(p)
-		var ms := world.mothership(team)
+		var ms := world.mothership(of)
 		var ship := world.spawner.spawn_pilot_ship(p, ms.launch_point(p.slot, float(Ships.get_def(hull)["radius"])), ms.rotation)
 		ship.controller = null
 		ship.velocity = Vector2.ZERO
@@ -79,6 +92,18 @@ func _squad(hull: String, n: int) -> Squad:
 		p.state = "flying"
 		s.member_uids.append(ship.uid)
 	return s
+
+
+## Put the ships of `squads` in two rows of four, 1,400 units apart, from our mothership towards the middle of the map,
+## so that no icon covers another in the pictures.
+func _spread(squads: Array) -> void:
+	var home := world.mothership(team).global_position
+	var anchor := home + (Vector2(MapLayout.W * 0.5, MapLayout.CY) - home).normalized() * 3500.0
+	for i in squads.size():
+		var at := anchor + Vector2((float(i % 4) - 1.5) * 1400.0, (float(i / 4) - 0.5) * 1400.0)
+		for uid: int in (squads[i] as Squad).member_uids:
+			var u := world.by_uid[uid] as Unit
+			u.global_position = at
 
 
 ## Put the camera at a view `width` world units across and let it settle.
@@ -117,7 +142,15 @@ func _run() -> void:
 	var sq_b := _squad("bomber", 2)
 	var sq_c := _squad("flak", 1)
 	var big := _squad("destroyer", 1)
-	await _tick(3)
+	var plus := _squad("support", mini(2, RtsHulls.max_count("support")))
+	var huge := _squad("battlecruiser", 1)
+	var foe_a := _squad("fighter", 3, 1 - team)
+	var foe_b := _squad("bomber", 2, 1 - team)
+	_spread([sq_a, sq_b, sq_c, big, plus, huge, foe_a, foe_b])
+	# Half a second, so that our side has seen the Vhorr ships (only units it sees get an icon).
+	await _tick(30)
+	world.set_physics_process(false)
+	CameraRig.set_test_clock(1000000)
 
 	# Below the line: nothing drawn, the ships keep their pictures.
 	await _view(10000.0)
@@ -153,7 +186,9 @@ func _run() -> void:
 			var most := int(it[6])
 			if most != 0 and (int(it[5]) < 1 or int(it[5]) > most):
 				pips_ok = false
-	_check("past the line: the shapes are the classes' (chevron, bowtie, hex_s, hex_l)", by_shape.has("chevron") and by_shape.has("bowtie") and by_shape.has("hex_s") and by_shape.has("hex_l"), str(by_shape))
+	_check("past the line: the shapes are the classes' (chevron, bowtie, plus, hex_s, hex_l, hex_xl)", by_shape.has("chevron") and by_shape.has("bowtie") and by_shape.has("plus") and by_shape.has("hex_s") and by_shape.has("hex_l") and by_shape.has("hex_xl"), str(by_shape))
+	var foes := layer.items().filter(func(it: Array) -> bool: return int(it[0]) == 0 and int(it[3]) != team)
+	_check("past the line: the two Vhorr squadrons have their icons", foes.size() == 2, str(foes))
 	_check("past the line: the pips count the ships alive", pips_ok)
 	var rec_a: Array = []
 	for it: Array in layer.items():

@@ -9,7 +9,7 @@ extends PanelContainer
 ## is on (see FogOff); AI V0 / AI WEAK / AI CUSTOM, shown while the computer Admiral's profile is not the
 ## standard one, and AI MEMORY, shown while the memory rings are on (MemoryRings); SPEED 0.75x / 0.5x / 1.5x / 2x, shown while
 ## the world is not at normal speed, see WorldSpeed, and "(limited)" after it when the
-## PC cannot keep that speed up), and for each team its mothership's
+## PC cannot keep that speed up; PAUSED, last, while the match is paused and nothing else on the screen says so), and for each team its mothership's
 ## hull bar, any mothership trouble, and how many turrets it has in each
 ## lane and how many of its three defense posts stand. It is also the who-is-ahead bar: each
 ## team's value (its pilots' ships, modules and gear at list prices) sits beside its hull bar, and
@@ -34,6 +34,7 @@ extends PanelContainer
 ## view (full while it was never seen) with a note under the turret line ("mothership in view", "not
 ## seen" or "1:30 ago"), and the enemy's value counts only the pilot ships in view and reads "Seen
 ## 4.2k" instead of "Value 4.2k". Without fog (a spectator, or No fog on) everything is the truth.
+## sighting() holds that one record of the enemy mothership (place, facing, hull, time); the minimap and the scoreboard read it too.
 ## The marker's score is the weighted share (WEIGHTS) of four parts: the mothership readings, the
 ## turret counts, the post counts and the team values. A part joins the score once the viewer has data
 ## on the enemy side of it and stays in (a latch per part, `_has`), so a bar that has seen nothing says
@@ -96,6 +97,11 @@ var _world: World = null
 var _ms_seen := [1.0, 1.0]
 ## The match time each mothership was last in view (-1 = never).
 var _ms_seen_t := [-1.0, -1.0]
+## Each team's mothership place and facing as they were last in view (read only once _ms_seen_t is 0 or more).
+var _ms_seen_at := [Vector2.ZERO, Vector2.ZERO]
+var _ms_seen_rot := [0.0, 0.0]
+## True once the viewer has had a count of that team's turrets or posts.
+var _turrets_seen := [false, false]
 ## One latch per part of the score: true once the viewer has data on the enemy side of that part.
 var _has := {"ms": false, "turrets": false, "posts": false, "value": false}
 ## Each team's four numbers of the last refresh: the mothership reading shown, the turret count, the
@@ -161,21 +167,32 @@ func _process(delta: float) -> void:
 		set_process(false)
 
 
+## Does the screen say the pause already: the middle message, the command strip's clock or the pause menu's card? A bar outside a HUD
+## (a test's own) has no such neighbour.
+func _pause_is_said() -> bool:
+	var h := get_parent() as Hud
+	if h == null:
+		return false
+	if h.banner.is_visible_in_tree() or (h.pause_menu != null and h.pause_menu.is_visible_in_tree()):
+		return true
+	return h.command_view != null and h.command_view.is_showing() and h.command_view.strip.paused
+
+
 ## Rewrite the clock, the wave timer and both teams' columns.
 func refresh(world: World) -> void:
 	# Step 1: the clock and the wave timer (the free waves never stop; wave_line()).
 	UiKit.set_text(_clock, Util.clock(world.time))
 	UiKit.set_text(_wave, wave_line(world.minion_director, world.time))
-	# Step 1a: the difficulty tag, from the number the enemy team really earns by
-	# (Difficulty.tag_mult(), -1 when the match names no level: no human seat, or
+	# Step 1a: the difficulty tag, the word of the level the match was built with (Difficulty.tag_level())
+	# shown only when Difficulty.tag_mult() is not -1 (the match names no level: no human seat, or
 	# humans on both teams); its hover is the full sentence. The Admiral's strip at the
 	# top right (TopStrip) shows the word, so the Admiral's box does not.
 	var admiral := world.human_role == "admiral"
 	var enemy_mult := Difficulty.tag_mult(world)
 	_diff.visible = enemy_mult >= 0.0 and not admiral
 	if _diff.visible:
-		UiKit.set_text(_diff, Difficulty.short_tag_for(enemy_mult))
-		_diff.tooltip_text = Difficulty.blurb_for(enemy_mult)
+		UiKit.set_text(_diff, Difficulty.short_tag_for(enemy_mult, Difficulty.tag_level(world)))
+		_diff.tooltip_text = Difficulty.blurb_for(enemy_mult, Difficulty.tag_level(world))
 	# Step 1b: the test tags: UNLOCKED while the human's purchases are free
 	# (UnlockAll), FOG OFF while the No fog option shows everything (FogOff; the spectator
 	# has no fog, so no tag), SPEED 0.75x / 0.5x / 1.5x / 2x while the world is not at normal
@@ -203,7 +220,9 @@ func refresh(world: World) -> void:
 	var speed_tag: String = world.speed.tag()
 	if speed_tag != "" and not admiral:   # the Admiral's strip has the speed button
 		tags.append(speed_tag + (" (limited)" if SpeedControl.limited(world) else ""))
-	UiKit.set_text(_tags, "  ·  ".join(tags))
+	if get_tree().paused and not _pause_is_said():
+		tags.append("PAUSED")
+	UiKit.set_text(_tags,"  ·  ".join(tags))
 	_tags.visible = not tags.is_empty()
 	# Step 2: each team's column. vt = the team we watch as (-1 = we see
 	# everything, as a spectator).
@@ -230,6 +249,37 @@ static func wave_line(md: MinionDirector, time: float) -> String:
 	return "Next wave %s" % Util.clock(maxf(0.0, md.next_wave - time))
 
 
+## What the viewer knows of team `t`'s mothership now, {"seen", "at", "rot", "hull", "t"}. The live values for the viewer's own team,
+## a spectator, No fog, once the match is over and for a destroyed one ("seen" true); else what was last read while it was in view
+## (written down here while it is), or while never seen its starting place and facing and a full hull ("seen" false). "t" is when it
+## was last in view (-1 = never). "gone" is there and true once the viewer's team has looked at that place and found it empty
+## (TeamState.known_ems): the map then draws no mothership there.
+func sighting(world: World, t: int) -> Dictionary:
+	var ms := world.mothership(t)
+	var vt := world.viewer_team
+	if vt >= 0 and t != vt and ms.alive and ms.visible_to(vt):
+		_ms_seen[t] = ms.hull_frac()
+		_ms_seen_t[t] = world.time
+		_ms_seen_at[t] = ms.global_position
+		_ms_seen_rot[t] = ms.rotation
+	if vt < 0 or t == vt or FogOff.is_on() or world.phase != "play" or not ms.alive:
+		return {"seen": true, "at": ms.global_position, "rot": ms.rotation, "hull": ms.hull_frac(), "t": _ms_seen_t[t]}
+	var gone := bool(world.teams[vt].known_ems()["lost"])
+	if _ms_seen_t[t] < 0.0:
+		return {"seen": false, "at": world.map.mothership_pos[t], "rot": float(world.map.mothership_facing[t]), "hull": 1.0, "t": _ms_seen_t[t], "gone": gone}
+	return {"seen": true, "at": _ms_seen_at[t], "rot": _ms_seen_rot[t], "hull": _ms_seen[t], "t": _ms_seen_t[t], "gone": gone}
+
+
+## The top bar of the HUD that node `n` hangs under (walk up its parents to the one with a "top_bar"), or null.
+static func of(n: Node) -> HudTopBar:
+	var p := n.get_parent()
+	while p != null:
+		if "top_bar" in p:
+			return p.get("top_bar") as HudTopBar
+		p = p.get_parent()
+	return null
+
+
 ## Rewrite team `t`'s hull bar, name line, turret line, value and note. With fog (a viewer team and
 ## No fog off) the other team's mothership is read only while the viewer can see it: the bar then
 ## holds the last reading, and the note says how long ago that was.
@@ -238,15 +288,10 @@ func _refresh_team(world: World, t: int, vt: int) -> void:
 	var ts := world.teams[t]
 	var foe := vt >= 0 and not FogOff.is_on() and t != vt
 	var in_view := false
-	var shown: float
+	var rec := sighting(world, t)
+	var shown: float = rec["hull"]
 	if foe:
 		in_view = ms.visible_to(vt)
-		if in_view:
-			_ms_seen[t] = ms.hull_frac()
-			_ms_seen_t[t] = world.time
-		shown = _ms_seen[t]
-	else:
-		shown = ms.hull_frac()
 	_ms_bars[t].value = shown
 	# Step 1: mothership trouble. At 35% hull a mothership can have one
 	# emergency, a "systems failure" (it counts down in seconds).
@@ -275,10 +320,20 @@ func _refresh_team(world: World, t: int, vt: int) -> void:
 	if t == 1:
 		txt = "%s  %s" % [extra.strip_edges(), tname]
 	UiKit.set_text(_ms_labels[t], txt.strip_edges())
+	# Our own mothership's systems failure is in the danger colour, as in the feed and the banner; the words name it.
+	var colour := Palette.DANGER if t == vt and ms.failure_t > 0.0 else Palette.team(t)
+	if _ms_labels[t].get_theme_color("font_color") != colour:
+		_ms_labels[t].add_theme_color_override("font_color", colour)
 	# Step 3: live turrets per lane.
 	var lanes := _count_turrets(world, t, vt)
 	var posts := _count_posts(world, t, vt)
-	UiKit.set_text(_turret_labels[t], "Turrets  top %d · mid %d · bottom %d · posts %d" % [lanes["top"], lanes["mid"], lanes["bot"], posts])
+	# The other team's side says "not seen" until we have had a count of theirs, and draws no hull bar until we have
+	# seen their mothership (the rules by which the marker below takes those parts).
+	if foe and posts + int(lanes["top"]) + int(lanes["mid"]) + int(lanes["bot"]) > 0:
+		_turrets_seen[t] = true
+	var counts := "Turrets  top %d · mid %d · bottom %d · posts %d" % [lanes["top"], lanes["mid"], lanes["bot"], posts]
+	UiKit.set_text(_turret_labels[t], "Turrets  not seen" if foe and not _turrets_seen[t] else counts)
+	_ms_bars[t].modulate.a = 0.0 if foe and _ms_seen_t[t] < 0.0 and not bool(rec["seen"]) else 1.0
 	# Step 4: the value beside the hull bar and the note (a practice range shows neither).
 	var live := not world.practice
 	_values[t].visible = live

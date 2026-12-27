@@ -52,7 +52,7 @@ extends Node
 ##      strafe-right key to starboard, and the nose comes back to the mouse after
 ##      each. (Group 3b needs no seat and runs in every run: a Flak Frigate flown
 ##      by a live PilotAI with the strafe key forced on never gets kick_keys and
-##      flies the plain strafe.) With the Admiral board open the Admiral's ship does not kick
+##      has no sideways push: it flies as with no strafe.) With the Admiral board open the Admiral's ship does not kick
 ##      (kick_keys false, the heading holds); a pilot's ship does, even with
 ##      World.board_open forced on. The human's Fighter keeps strafing
 ##      (kick_keys false, speed to the side). Not a test of a recorded replay.
@@ -63,7 +63,7 @@ extends Node
 ##      class (the corvettes at least the frigates, the frigates above the
 ##      Destroyer, the Destroyer above the Battlecruiser). A copy of the swings
 ##      with one hull out of its band is run through the same test to show it can
-##      fail. The bands are engineering readings of the user's "about" numbers.
+##      fail. The bands are engineering readings of the "about" numbers.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
@@ -104,7 +104,7 @@ const THRUST_KEPT := 0.99
 ## (ShipLineFlight.ASSIST_BIAS_MAX) and this much more, in radians, and no more.
 const SWIVEL_SLACK := 0.01
 ## The swing in degrees after KICK_SECS that each class may have: hull id -> [least,
-## most]. The user's numbers are 10 to 15 for the Corvettes and Frigates, about 5
+## most]. The target numbers are 10 to 15 for the Corvettes and Frigates, about 5
 ## for the Destroyer and about 2.5 for the Battlecruiser; the bands for "about" are
 ## an engineering reading.
 const BAR := {
@@ -434,9 +434,10 @@ func _hold_strafe(s: Ship) -> void:
 
 ## Group 3b, the computer pilot's seat (needs no human seat, so it runs in every
 ## run): a Flak Frigate flown by a live PilotAI, its brain run every step, with
-## the strafe key held after the brain's turn never gets kick_keys and flies the
-## old strafe: its flight equals that of the same hull with no brain and
-## kick_keys off, and not the kick's.
+## the strafe key held after the brain's turn never gets kick_keys, and as a
+## computer's ship of the line that is not braking it has no sideways push: its
+## flight equals that of the same hull with no brain and no strafe, and not the
+## kick's.
 func _check_ai_seat() -> void:
 	var hid := "flak"
 	var s_ai := _launch_ai(hid)
@@ -451,15 +452,16 @@ func _check_ai_seat() -> void:
 		s_ai.controller.update(s_ai, DT)
 		_hold_strafe(s_ai)
 		_hold_strafe(s_ref)
+		s_ref.controls.strafe = 0.0
 		ever_kick = ever_kick or s_ai.kick_keys
 		_step_ship(s_ai)
 		_step_ship(s_ref)
 	var kicked := _kick_run(hid, true, 1.0, 0.0, KICK_SECS)
 	var ai_deg := rad_to_deg(Util.wrap_angle(s_ai.rotation))
 	var ref_deg := rad_to_deg(Util.wrap_angle(s_ref.rotation))
-	print("stern_kick_check: computer pilot's flak, strafe held 1 s: kick_keys %s, nose %.3f degrees (no brain, keys off: %.3f; the kick would turn it %.2f)" % [ever_kick, ai_deg, ref_deg, float(kicked["deg"])])
+	print("stern_kick_check: computer pilot's flak, strafe held 1 s: kick_keys %s, nose %.3f degrees, speed %.4f (no brain, no strafe: %.3f and %.4f; the kick would turn it %.2f)" % [ever_kick, ai_deg, s_ai.velocity.length(), ref_deg, s_ref.velocity.length(), float(kicked["deg"])])
 	_expect(not ever_kick, "the computer pilot's line ship got kick_keys")
-	_expect(absf(ai_deg - ref_deg) < 0.05, "the computer pilot's line ship swung its nose %.3f degrees with the strafe key held, the plain strafe %.3f" % [ai_deg, ref_deg])
+	_expect(absf(ai_deg - ref_deg) < 0.05 and s_ai.velocity.distance_to(s_ref.velocity) < 0.01, "the computer pilot's line ship was pushed sideways with the strafe key held: nose %.3f degrees and speed %.4f, with no strafe %.3f and %.4f" % [ai_deg, s_ai.velocity.length(), ref_deg, s_ref.velocity.length()])
 	_expect(absf(ai_deg - float(kicked["deg"])) > 1.0, "the computer pilot's line ship turned its nose like a kick (%.2f degrees)" % ai_deg)
 	_put_ship_away(s_ai)
 	_put_ship_away(s_ref)

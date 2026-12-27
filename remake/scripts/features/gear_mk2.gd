@@ -3,8 +3,8 @@ extends RefCounted
 ## WHAT THIS IS: the feature module for idea C3, the Mk II gear tier
 ## (variant gear_mk2:on). Every gear item can be upgraded to a stronger
 ## "Mk II" version, so a rich pilot always has something worth buying late
-## in the match. FLAG for the user: this is a repeatable money sink (every
-## item can be upgraded once); the progress notes left sinks to the user.
+## in the match. FLAG for the designer: this is a repeatable money sink (every
+## item can be upgraded once); the progress notes left sinks to the designer.
 ##
 ## HOW IT WORKS: a pilot who OWNS the ordinary (Mk I) item and is docked at
 ## the mothership may pay 2.5 times the item's price to upgrade it. The

@@ -19,7 +19,8 @@ extends RefCounted
 ## time; a change that did not last is counted (AdmiralLog.pilot_held) and not written. The memory for each
 ## pilot lives in the log (AdmiralLog.pilot_plans), so a new match starts clean. words() turns a plan and the
 ## facts about the pilot into the three parts of the line (pure, so tests can call it on made-up facts).
-## Only a seat pilot of a team with a computer Admiral whose decision_log is on is written.
+## Only a seat pilot of a team with a computer Admiral whose decision_log is on is written (or any team's while
+## AdmiralLog.every_pilot is set).
 ##
 ## WHO USES IT: PilotAI.update() calls watch(); tests/bar7_log_check.gd checks it.
 
@@ -32,6 +33,7 @@ const PLANS := [
 	"jungle|station", "jungle|camp", "jungle|fight", "jungle|push", "jungle|prey", "jungle|farm",
 	"jungle|evade", "jungle|fallback",
 	"retreat|hard", "retreat|soft",
+	"retreat|leak", "retreat|crew", "retreat|engine", "retreat|guns", "retreat|worn",
 	"home|hull", "home|gear", "home|recalled", "home|dock",
 ]
 ## The modes that act on a target (the plan key then also holds the target's id).
@@ -49,7 +51,7 @@ static func watch(brain: PilotAI, ship: Ship, lg: AdmiralLog = null) -> void:
 	if lg == null or not lg.enabled:
 		return
 	var profile := brain.profile
-	if brain.world.pilot_ai.get(profile) != brain or not lg.wants(profile.team):
+	if brain.world.pilot_ai.get(profile) != brain or not lg.wants_pilot(profile.team):
 		return
 	var plan := plan_of(brain, ship)
 	var tid := _target_id(brain, plan)
@@ -112,13 +114,14 @@ static func watch(brain: PilotAI, ship: Ship, lg: AdmiralLog = null) -> void:
 
 ## The pilot's plan right now as "state|mode". The mode, for a lane or jungle pilot: evade (backing away from a
 ## turret), fallback (outnumbered and hurt), the reason it picked its target (push, prey, farm), fight (a target
-## in range), camp (a jungler's camp) or station. For retreat: soft or hard. For home: recalled, hull or gear (what
+## in range), camp (a jungler's camp) or station. For retreat: soft or hard, or what is broken (PilotAI.home_why:
+## leak, crew, engine, guns, worn). For home: recalled, hull or gear (what
 ## it flies home to buy) or dock.
 static func plan_of(brain: PilotAI, _ship: Ship) -> String:
 	var state := brain.state
 	var mode := ""
 	if state == "retreat":
-		mode = "soft" if brain.soft_retreat else "hard"
+		mode = brain.home_why if brain.home_why != "" else ("soft" if brain.soft_retreat else "hard")
 	elif state == "home":
 		var reason := brain.home_reason.get_slice(":", 0)
 		if brain.recalled:
@@ -179,7 +182,12 @@ static func facts_of(brain: PilotAI, ship: Ship, entry: Dictionary) -> Dictionar
 		"first": false, "swap": false, "hull_pct": roundi(ship.hull_frac() * 100.0), "total_pct": roundi(ship.total_frac() * 100.0),
 		"hull_label": "", "gear_label": "", "tword": "an enemy ship", "old_tword": str(entry.get("tword", "")),
 		"old_state": "alive", "mothership": false, "opening": not brain.opening_done,
+		"crew_pct": 100 if ship.air_crew == null else roundi(ship.air_crew.share() * 100.0),
 	}
+	if brain.goals.helping_lane:
+		facts["help"] = str(ROLE_WORDS.get(brain.goals.helped_lane, "lane"))
+	var jungle: Variant = brain.world.features.get("jungle_scale")
+	facts["ambush"] = jungle != null and bool((jungle as Object).call("ambushing", brain))
 	var id := brain.home_reason.get_slice(":", 1)
 	if Ships.HULLS.has(id):
 		facts["hull_label"] = str((Ships.HULLS[id] as Dictionary).get("label", ""))
@@ -221,7 +229,7 @@ static func _target_words(unit: Unit) -> String:
 	return "an enemy unit"
 
 
-## "a <label>" or "an <label>" by the label's first letter.
+## "a <label>" or "an <label>" by the label's first letter. Also used by the kill feed (HudFeed).
 static func _with_article(label: String) -> String:
 	if label != "" and label[0].to_lower() in ["a", "e", "i", "o", "u"]:
 		return "an " + label
@@ -230,7 +238,7 @@ static func _with_article(label: String) -> String:
 
 ## The three parts of a line, as {"chose", "over", "why"}: what the pilot does, what it almost did (or stayed on)
 ## and why. `plan` is "state|mode"; `facts` is what facts_of() reads (the keys first, swap, hull_pct, total_pct,
-## hull_label, gear_label, tword, old_tword, old_state, mothership and opening). A swap (the same plan, another
+## hull_label, gear_label, tword, old_tword, old_state, mothership, opening, ambush and help). A swap (the same plan, another
 ## target) has its own words; `first` puts "launches and" in front of what the pilot does. Pure: no random
 ## number, no world read.
 static func words(plan: String, facts: Dictionary) -> Dictionary:
@@ -248,6 +256,10 @@ static func words(plan: String, facts: Dictionary) -> Dictionary:
 				parts = {"chose": "turns back to repair", "over": "staying out in the fight", "why": "its hull is down to %d%%" % hull}
 			"soft":
 				parts = {"chose": "turns back", "over": "keeping on", "why": "its hull and shields together are down to %d%%" % total}
+			"leak", "crew", "engine", "guns", "worn":
+				var broken: String = {"leak": "its hull is holed", "crew": "its crew is down to %d%%" % int(facts.get("crew_pct", 0)),
+					"engine": "no engine works", "guns": "no main gun works", "worn": "its parts are worn"}[mode]
+				parts = {"chose": "turns back to dock", "over": "staying out in the fight", "why": broken}
 			"hull":
 				var hl := str(facts.get("hull_label", ""))
 				parts = {"chose": "flies home to buy " + (_with_article(hl) if hl != "" else "a new ship"), "over": "staying out in the fight", "why": "it can pay for it and the trip is worth it"}
@@ -268,7 +280,10 @@ static func words(plan: String, facts: Dictionary) -> Dictionary:
 				else:
 					parts = {"chose": "attacks " + tword, "over": "hunting a pilot or farming minions", "why": "our minions are tanking it, and that comes before hunting or farming"}
 			"prey":
-				parts = {"chose": "hunts " + tword, "over": "farming minions", "why": "the fight is fair and it is not hiding under a turret"}
+				if bool(facts.get("ambush", false)):
+					parts = {"chose": "ambushes " + tword, "over": "farming minions", "why": "it is hurt and near a jungle exit"}
+				else:
+					parts = {"chose": "hunts " + tword, "over": "farming minions", "why": "the fight is fair and it is not hiding under a turret"}
 			"farm":
 				parts = {"chose": "flies out to shoot " + tword, "over": "holding its station", "why": "nothing else to shoot, no structure to push and no pilot worth hunting"}
 			"fight":
@@ -276,7 +291,9 @@ static func words(plan: String, facts: Dictionary) -> Dictionary:
 			"camp":
 				parts = {"chose": "goes to clear " + tword, "over": "holding the lane", "why": "it picked the nearest camp"}
 			"station":
-				if state == "jungle":
+				if str(facts.get("help", "")) != "":
+					parts = {"chose": "helps the " + str(facts["help"]), "over": "waiting in the jungle", "why": "no camp is free for it"}
+				elif state == "jungle":
 					parts = {"chose": "waits in the jungle for a camp", "over": "going back to the lane", "why": "no camp is free right now"}
 				elif bool(facts.get("opening", false)):
 					parts = {"chose": "holds its opening spot", "over": "flying out to fight", "why": "the opening: it waits for the first wave to reach the lane"}

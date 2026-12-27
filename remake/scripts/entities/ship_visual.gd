@@ -102,8 +102,8 @@ extends Node2D
 const MIN_PX := 16.0
 ## How big a Cinder ship's engine flames are next to Aurelian's: 0.75 = a
 ## quarter smaller (smaller dots, and plumes a quarter shorter and narrower),
-## so they do not drown out the alien hull itself (the user, Sun 2026-10-18:
-## "The engine effects are too large and overwhelm the design").
+## so they do not drown out the alien hull itself (at full size the engine
+## effects are too large and overwhelm the design).
 const CINDER_JET_SIZE := 0.75
 ## How many dots a flame emitter holds close up (the side flames always; the main flame
 ## of a ship with one stream, see EngineStreams.dots()).
@@ -165,6 +165,8 @@ var _tinted := false
 ## True once _draw() has drawn this ship at least once. With the test switch
 ## DrawParts.redraw off we ask for a new picture only until this is true.
 var _drawn := false
+## A wreck's last drawn (seconds left, zoom); see _wreck_frame().
+var _wreck_shown := Vector2.ZERO
 ## True while the three flame emitters are parked (stopped and hidden) because
 ## the test switch DrawParts.flames is off.
 var _jets_hidden := false
@@ -213,6 +215,8 @@ var _caps_stamp := -1
 ## The kept picture of the hull bar, the shield bar and the name (upright, drawn
 ## over this node's own drawing).
 var _gauges: DrawCache
+## The green plus above the bar while a repair bay's drone mends the ship (BAYSEE1).
+var _mend: MendMark
 ## True when the last _draw() of this node drew something (guns' heads, a torpedo
 ## run, the drift arrow), so the next frame asks for one more drawing that clears it
 ## once nothing is left to draw.
@@ -223,6 +227,8 @@ var _mounts_seen: Array = []
 var _mounts_n := -1
 ## True when any of the ship's guns turns (so a head is drawn for it, each frame).
 var _has_heads := false
+## How many points of venting air the last drawing of a leaking ship held (a check reads it).
+var leak_points := 0
 
 
 ## Find our ship and make the three flame emitters. With --sim-only
@@ -265,6 +271,10 @@ func _ready() -> void:
 	_gauges.name = "Gauges"
 	_gauges.draw.connect(_draw_gauges_layer)
 	add_child(_gauges)
+	_mend = MendMark.new()
+	_mend.name = "MendMark"
+	_mend.visible = false
+	add_child(_mend)
 	main_jet = _jet(Color(1.0, 0.85, 0.6))
 	# The main flame is drawn under the hulls (MAIN_JET_Z); the side flames stay over them.
 	main_jet.z_as_relative = false
@@ -305,11 +315,14 @@ func _jet(col: Color) -> CPUParticles2D:
 ## the turning guns, a Bomber's torpedo run or the human's drift arrow. (Test only:
 ## with DrawParts.redraw off we ask for a redraw just until the first picture is
 ## drawn; Godot keeps that picture.)
-func _process(_dt: float) -> void:
-	if ship == null or not ship.alive:
+func _process(dt: float) -> void:
+	if ship == null or (not ship.alive and ship.wreck == null):
 		return
+	# The picture's place: between where the ship stood one tick ago and where it stands (CameraRig's render pose). The counter-turn below stays on
+	# the simulation heading, so this node's own turn is 0 in the world; the hull's heading is drawn through the spin node (_update_hull).
+	global_position = CameraRig.pos(ship)
 	rotation = -ship.rotation
-	if IconLayer.takes_over(self, ship): return  # RT6 C1: past the icon line the icon layer draws this ship
+	if ship.wreck == null and IconLayer.takes_over(self, ship): return  # RT6 C1: past the icon line the icon layer draws this ship
 	# A ship nobody can see (the fog hides it) needs no update: it is brought up to date on the
 	# first frame it shows again (a gun's kick starts over after a gap, see GunKick).
 	if not is_visible_in_tree():
@@ -321,14 +334,37 @@ func _process(_dt: float) -> void:
 	is_human = ship.profile != null and ship.profile.is_human
 	var cam := get_viewport().get_camera_2d()
 	var z := cam.zoom.x if cam != null else 1.0
+	if ship.wreck != null:
+		_wreck_frame(z)
+		return
 	_update_jets(z)
 	_update_hull(z)
 	_update_shield(z)
 	_update_gauges(z)
+	_update_mend(z, dt)
 	var live := _wants_live(z)
 	if not _drawn or (DrawParts.redraw and (live or _live_drawn)):
 		queue_redraw()
 	_live_drawn = live
+
+
+## A wreck's frame (ShipWreck): a dim hull with its seconds, no flames, shields or bars; asked to redraw only when the second
+## or the zoom changes.
+func _wreck_frame(z: float) -> void:
+	is_human = false
+	# (Only the hull's picture is dimmed: the seconds stay as bright as they are written.)
+	_spin.modulate = Color(0.55, 0.55, 0.6)
+	_shield.visible = false
+	_gauges.visible = false
+	_mend.visible = false
+	for j: CPUParticles2D in [main_jet, port_jet, star_jet]:
+		j.emitting = false
+		j.visible = false
+	_update_hull(z)
+	var shown := Vector2(ceilf((ship.wreck.end_tick - ship.world.tick_count) / 60.0), z)
+	if shown != _wreck_shown:
+		_wreck_shown = shown
+		queue_redraw()
 
 
 ## T-125: start the return flash (CameraRig calls it for the human's ship): the outline turns white and eases back, with a faint glow.
@@ -401,6 +437,9 @@ func _wants_live(z: float) -> bool:
 		return true
 	# A big ship whose part rings this player may see: they change with the parts' states.
 	if ship.parts != null and PartRings.visible_to(Game.human_team, ship):
+		return true
+	# Venting air slides: a leaking ship the player may see into is drawn every frame.
+	if ship.leaking and LifePanel.streaks_shown(ship):
 		return true
 	if not TurretPaint.is_on():
 		return false
@@ -489,9 +528,9 @@ func _update_jets(z: float) -> void:
 	var px := 1.0 / maxf(0.02, z)
 	var k := _scale()
 	var length := float(ship.def.get("length", 26.0)) * k
-	var f := Vector2.from_angle(ship.rotation)
-	var port := Util.port_of(ship.rotation)
-	var g := ship.global_position
+	var f := Vector2.from_angle(CameraRig.rot(ship))
+	var port := Util.port_of(CameraRig.rot(ship))
+	var g := CameraRig.pos(ship)
 	# Where the flames start: the main flame behind the middle (45% of the
 	# length), the side flames 25% of the length out to each side.
 	var main_at := g - f * length * 0.45
@@ -544,7 +583,7 @@ func _update_jets(z: float) -> void:
 	# That can point it forward along the hull, so the flame is drawn under the hulls
 	# (MAIN_JET_Z) and never shows over the ship's own drawing.
 	main_jet.global_position = main_at
-	main_jet.direction = -Vector2.from_angle(ship.rotation + ship.swivel + ship.toe)
+	main_jet.direction = -Vector2.from_angle(CameraRig.rot(ship) + ship.swivel + ship.toe)
 	main_jet.emitting = ship.thrust_main > 0.1
 	main_jet.initial_velocity_min = speeds.x
 	main_jet.initial_velocity_max = speeds.y
@@ -571,7 +610,7 @@ func _update_jets(z: float) -> void:
 ## out the shield arcs, the arrow, the bars, the name and the hull outline;
 ## each is drawn as always when its switch is on.)
 func _draw() -> void:
-	if ship == null or not ship.alive:
+	if ship == null or (not ship.alive and ship.wreck == null):
 		return
 	_drawn = true
 	# Zoom helpers: z = camera zoom (bigger = closer), px = world units per
@@ -582,7 +621,10 @@ func _draw() -> void:
 	var k := _scale()
 	var length := float(ship.def.get("length", 26.0))
 	var u := length * k / 36.0
-	var rot := ship.rotation
+	var rot := CameraRig.rot(ship)
+	if ship.wreck != null:
+		WreckPaint.draw_seconds(self, ship, px)
+		return
 	# The hull, the shield arcs and the bars are not drawn here but on their kept
 	# pictures. While the game is paused _process() does not run, so the camera asks
 	# for this redraw and the kept pictures are brought up to date from here.
@@ -590,11 +632,15 @@ func _draw() -> void:
 		_update_hull(z)
 		_update_shield(z)
 		_update_gauges(z)
+		_update_mend(z, 0.0)
 	# The guns that turn, as small turrets on the hull (a fixed gun gets none).
 	TurretPaint.draw_mounts(self, ship, k, u, px, rot, _kicks)
 	# The part rings of a big ship, when this player may see them (PartRings: own side only for now).
 	if ship.parts != null:
 		_draw_part_rings(px, rot)
+	# The air venting from a leaking ship (a ship with no breach costs this one test).
+	if ship.leaking:
+		_draw_leaks(px, rot, k, length * k)
 	# A Bomber's torpedo run: the fan of lines and the bar (RunPaint).
 	if ship.run_mount != null:
 		var sr := maxf(length * k * 0.62, ship.radius * 1.3)
@@ -607,19 +653,118 @@ func _draw() -> void:
 		_draw_return_glow(px, length * k)
 		# The arcs view and the mark at the reticle (a ship of the line only; the human's ship only).
 		ArcView.draw(self, ship, px)
+		# The Lance's aim line (your own ship only; not in the command view, where my_ship is null).
+		if TargetKeys.my_ship(ship.world) == ship:
+			_draw_lance_aim(px)
+			_draw_lance_mark(px)
 	# A Broadside charging: a faint line from each held gun to the aim point, for every viewer.
 	if ship.charge_t > 0.0 and ship.charge_side != 0:
 		_draw_charge_lines(px)
+	# Abandon ship: your own ship's countdown.
+	if ship.abandon_at > 0 and is_human:
+		WreckPaint.draw_countdown(self, ship, px)
+
+
+## How wide (screen pixels) the Lance's aim line is.
+const AIM_LINE_W := 1.0
+## How wide (degrees) the Lance's recharge mark is when the recharge is full.
+const MARK_SPAN_DEG := 120.0
+## How strong the mark's empty track is while the Lance's gun is knocked out (a share of the mark's own brightness).
+const OUT_MARK_DIM := 0.3
+
+
+## The bolt mount of a Lance (the mount whose is_bolt is true on a hull tagged "beam"), or null for any other ship.
+static func bolt_mount(s: Ship) -> WeaponMount:
+	if s == null or not Ships.has_role(s.hull_id, "beam"):
+		return null
+	for m: WeaponMount in s.mounts:
+		if m.is_bolt:
+			return m
+	return null
+
+
+## Does the Lance's aim line show? True when the bolt gun `m` of `ship` is ready, the ship's battery can pay for the bolt, and
+## an enemy SHIP that `world`'s human team can pick (TargetKeys.is_candidate: never a Scum or jungle unit; a minion is refused by
+## the Ship test) bears on the nose (ArcView's own test, BEAR_SLACK) and is within the bolt's reach. `targets` is the list of
+## units to look through (the world's units). Pure: it reads and changes nothing.
+static func aim_shown(world: World, ship: Ship, m: WeaponMount, targets: Array) -> bool:
+	if world == null or ship == null or m == null or ship.gun_is_out(m) or not m.ready():
+		return false
+	if ship.energy.value < float(m.def.get("energy", 0.0)):
+		return false
+	var reach := m.reach * ship.range_mult
+	var from := m.world_pos()
+	for t: Variant in targets:
+		if not TargetKeys.is_candidate(world, t):
+			continue
+		var sh := t as Ship
+		if sh == null:
+			continue
+		if from.distance_to(sh.global_position) > reach + sh.radius:
+			continue
+		if ArcView._bears(ship, m, sh.global_position):
+			return true
+	return false
+
+
+## The thin aim line from your own Lance's gun along the nose to its reach, while aim_shown() says so: AIM_LINE_W pixels wide, the
+## bolt's team colour at ArcView.MARK_DIM_ALPHA. This node's frame is the world's, with the ship at the origin.
+func _draw_lance_aim(px: float) -> void:
+	var m := bolt_mount(ship)
+	if m == null or ship.world == null:
+		return
+	if not aim_shown(ship.world, ship, m, ship.world.units):
+		return
+	var c := Palette.bolt(ship.team)
+	var from := m.world_pos() - ship.global_position
+	var to := from + Vector2.from_angle(ship.rotation) * (m.reach * ship.range_mult)
+	draw_line(from, to, Color(c.r, c.g, c.b, c.a * ArcView.MARK_DIM_ALPHA), AIM_LINE_W * px)
+
+
+## How much of the bolt gun `m`'s recharge has run: 0.0 right after the shot, 1.0 when it is ready (a fill, never recharge_frac()
+## itself, which runs the other way).
+static func mark_frac(m: WeaponMount) -> float:
+	if m == null or m.ready():
+		return 1.0
+	return 1.0 - m.recharge_frac()
+
+
+## The recharge mark at the ship: an arc behind it (centred on the tail, MARK_SPAN_DEG wide when full) that fills with the recharge,
+## 2 pixels wide, in the team colour at ArcView.MARK_ALPHA, ship.radius + 6 pixels out. Hidden when the gun is ready.
+func _draw_lance_mark(px: float) -> void:
+	var m := bolt_mount(ship)
+	if m == null:
+		return
+	var c := Palette.team(ship.team)
+	var tail := ship.rotation + PI
+	if ship.gun_is_out(m):
+		# A knocked-out gun: the empty track of the mark, thin and dim, so it never reads as ready.
+		var span := deg_to_rad(MARK_SPAN_DEG) * 0.5
+		draw_arc(Vector2.ZERO, ship.radius + 6.0 * px, tail - span, tail + span, 24, Color(c.r, c.g, c.b, c.a * ArcView.MARK_ALPHA * OUT_MARK_DIM), px)
+		return
+	var f := mark_frac(m)
+	if f >= 1.0:
+		return
+	var half := deg_to_rad(MARK_SPAN_DEG) * f * 0.5
+	draw_arc(Vector2.ZERO, ship.radius + 6.0 * px, tail - half, tail + half, maxi(4, int(f * 24.0)), Color(c.r, c.g, c.b, c.a * ArcView.MARK_ALPHA), 2.0 * px)
+
+
+## The battery guns a charge line is drawn from: the charged side's guns that count at the reticle (ArcView.live()).
+func charge_guns() -> Array[WeaponMount]:
+	var out: Array[WeaponMount] = []
+	for m: WeaponMount in ship.mounts:
+		if m.battery and int(signf(m.offset.y)) == ship.charge_side and ArcView.live(ship, m, ship.controls.aim_point):
+			out.append(m)
+	return out
 
 
 ## The telegraph of a Broadside charge: a faint team-coloured line from each battery gun of the
 ## charged side to the aim point (one draw call per gun, only while ship.charge_t runs).
 func _draw_charge_lines(px: float) -> void:
 	var col := Palette.with_alpha(Palette.team(ship.team), 0.35)
-	var to := ship.controls.aim_point - ship.global_position
-	for m: WeaponMount in ship.mounts:
-		if m.battery and int(signf(m.offset.y)) == ship.charge_side:
-			draw_line(m.world_pos() - ship.global_position, to, col, 1.5 * px)
+	var to := ship.controls.aim_point - CameraRig.pos(ship)
+	for m: WeaponMount in charge_guns():
+		draw_line(CameraRig.pos(m.owner) + m.offset.rotated(CameraRig.rot(m.owner)) - CameraRig.pos(ship), to, col, 1.5 * px)
 
 
 ## Draw a small ring on each part of this big ship (PartRings.rings() for the human's team: nothing for an
@@ -633,6 +778,19 @@ func _draw_part_rings(px: float, rot: float) -> void:
 		draw_arc(at, rad + 1.5 * px, 0.0, TAU, 14, Palette.with_alpha(Palette.ICE, 0.35), px, true)
 		if int(r["state"]) == ShipSystems.OFF:
 			draw_arc(at, rad + 1.5 * px, -PI * 0.5, -PI * 0.5 + TAU * float(r["climb"]), 14, Palette.with_alpha(Palette.ICE, 0.9), 1.5 * px, true)
+
+
+## Draw the air venting from the open sections of a leaking ship (LifePanel.streak_lines()), when the player may see into it.
+## `k` is the drawing scale and `drawn_len` the hull's drawn length.
+func _draw_leaks(px: float, rot: float, k: float, drawn_len: float) -> void:
+	if not LifePanel.streaks_shown(ship):
+		return
+	var half := Vector2(drawn_len * 0.5, ship.radius * k * 0.8)
+	var lines := LifePanel.streak_lines(ship, half, px, rot, ship.world.time, Blink.reduced_motion)
+	leak_points = lines.size()
+	if not lines.is_empty():
+		# Width -1: plain lines one screen pixel wide, the cheapest there are.
+		draw_multiline(lines, Palette.ICE, -1.0)
 
 
 ## The ship's shape at scale `u`, turned to `rot`: filled and outlined in the
@@ -691,7 +849,7 @@ func _heat() -> float:
 ## look at the guns once a frame, which has to happen on every frame (a shot is seen
 ## as a jump of a gun's cooldown), and turns the kept pictures with the ship.
 func _update_hull(z: float) -> void:
-	_spin.rotation = ship.rotation
+	_spin.rotation = CameraRig.rot(ship)
 	_kicks.look_all(ship.mounts, ship.world.time if ship.world != null else 0.0)
 	var nose_age := _kicks.fixed_age
 	var bits := (1 if ship.ace_t > 0.0 else 0) | (2 if is_human else 0) | (4 if ship.flash > 0.0 else 0)
@@ -754,11 +912,19 @@ static func gate_mask(sh: ShieldZones) -> int:
 
 
 ## The text of a ship's name tag: "YOU" for the human's own ship, "YOU deputy" while the deputy flies it (Deputy.mark),
-## else the ship's name in capitals.
+## else the ship's name in capitals. In the Admiral's view the Admiral's own pilots also wear their lane's word
+## ("MARLIN · JUNGLE", HudMePanel.place_word); a bought ship's crew and the enemy do not.
 static func name_label(p_is_human: bool, p_ship: Ship) -> String:
 	if p_is_human:
 		return "YOU deputy" if Deputy.mark(p_ship) == "deputy" else "YOU"
-	return p_ship.display_name.to_upper()
+	var tag := p_ship.display_name.to_upper()
+	var p := p_ship.profile
+	var w := p_ship.world
+	if p != null and not p.is_crew and w != null and w.human_role == "admiral" and p_ship.team == w.human_team:
+		var word := HudMePanel.place_word(p.role)
+		if word != "":
+			tag += " · " + word.to_upper()
+	return tag
 
 
 ## Tell the bars' kept picture what the bars and the name look like now: nothing at all
@@ -777,10 +943,16 @@ func _update_gauges(z: float) -> void:
 	_gauges.want(ship.hull_id, DrawCache.STATE_BASE, bits, detail, z)
 
 
+## The green plus of a repair bay's mending (MendMark): shown where the bar is at zoom `z`, above the name where the
+## name is; `dt` is the frame's time (0 in a pause).
+func _update_mend(z: float, dt: float) -> void:
+	_mend.follow(ship, _ring_radius(z), z, DrawParts.bars and (is_human or z > 0.3), DrawParts.name_tag and (is_human or z > 0.45), dt)
+
+
 ## Draw the hull on its kept picture (the `draw` signal of _hull): the ship pointing
 ## along +x, because the picture turns with the ship, at the camera zoom of now.
 func _draw_hull_layer() -> void:
-	if ship == null or not ship.alive:
+	if ship == null or (not ship.alive and ship.wreck == null):
 		return
 	var cam := get_viewport().get_camera_2d()
 	var z := cam.zoom.x if cam != null else 1.0
@@ -900,6 +1072,6 @@ func _velocity_arrow(px: float) -> void:
 	var perp := Vector2(-n.y, n.x)
 	draw_colored_polygon(PackedVector2Array([tip, tip - n * 7.0 * px + perp * 4.0 * px, tip - n * 7.0 * px - perp * 4.0 * px]), col)
 	# Nose-vs-velocity slip tick.
-	var f := Vector2.from_angle(ship.rotation)
+	var f := Vector2.from_angle(CameraRig.rot(ship))
 	if absf(f.angle_to(n)) > 0.18 and sp > 40.0:
 		draw_line(f * 18.0 * px, n * 18.0 * px, Palette.with_alpha(Palette.VEIL, 0.8), 1.0 * px)

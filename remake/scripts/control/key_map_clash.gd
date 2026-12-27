@@ -24,6 +24,7 @@ const VARIANT_KEYS := [
 	{"key": "M", "variant": "mutiny", "label": "the mutiny variant", "modes": ["flying", "flying_board"]},
 	{"key": "F10", "variant": "surrender", "label": "the surrender vote", "modes": []},
 	{"key": "Delete", "variant": "surrender", "label": "the surrender vote", "modes": []},
+	{"key": "J", "variant": "abandon_ship", "label": "abandon ship", "modes": ["flying"]},
 ]
 
 # --- clashes ---------------------------------------------------------------------------

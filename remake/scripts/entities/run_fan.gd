@@ -38,8 +38,9 @@ const STRAFE_EPS := 0.12
 const GAIN := 2
 ## Points lost in a tick with turn or strafe input.
 const LOSS := 6
-## The names of the lanes, by lane number (0 = left, 1 = centre, 2 = right).
-const LANE_WORDS := ["left", "centre", "right"]
+## The names of the lanes, by lane number (0 = left, 1 = centre, 2 = right; the lanes 3 and 4 of a five-lane weapon, the Heavy salvo, are named by their number),
+## the keys of the lane counters. A weapon row that sends N lanes needs N words here (the hull data check reads every row).
+const LANE_WORDS := ["left", "centre", "right", "lane3", "lane4"]
 
 
 ## One tick of the score for Bomber `ship` (see HOW IT WORKS). `ship.turned` is

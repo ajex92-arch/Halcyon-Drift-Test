@@ -2,7 +2,7 @@ class_name CatchupFeature
 extends RefCounted
 ## WHAT THIS IS: the feature module for idea C6, catch-up income or shared
 ## team income (variants catchup:income and catchup:share). DESIGN note for
-## the user: the research rejected both because the money is passive or
+## the designer: the research rejected both because the money is passive or
 ## unearned and so softens the reward for skill; they are built so the
 ## screens can measure it (corr(skill, earned) and skill_rho_small are
 ## expected to drop).

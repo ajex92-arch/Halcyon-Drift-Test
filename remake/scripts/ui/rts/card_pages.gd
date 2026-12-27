@@ -2,7 +2,8 @@ class_name CardPages
 extends RefCounted
 ## WHAT THIS IS: the command card's contents as data: the three pages (Orders, Build, Base), every cell with its name,
 ## the key row it uses and its words, and where each cell sits for the home layout in force (B and C a 3x3 grid, A a 4x3
-## grid), in the grid, the fixed extra row of three keyless buttons, the More pop-out (up to 8 entries) and the pick
+## grid), in the grid, the fixed extra row of three keyless buttons, the More pop-out (Orders: 8 entries in B and C, 6 in A;
+## Base: 6 and 4, one fewer without the doctrine feature; Build: none) and the pick
 ## list of the page (Build's Capitals, Orders' Position). It is the table of DESIGN 5.6.
 ##
 ## HOW IT WORKS: only constants and small static functions. A cell is CELLS["<page>/<id>"] = {name, row, kind, tip}:
@@ -14,7 +15,7 @@ extends RefCounted
 ## key row of a page that has no cell, for the tour's check that every row has a place in every layout. A cell may carry the kind of
 ## the order its click ends in, shared with another cell (Stance and Position were both SET_STANCE; Goal carries DEFEND, the word its
 ## default click ends in, and its click routes by what is clicked); a cell whose kind is "" never lights. Then and First are the left-only routes of Shift and Ctrl on the right-click: they set the
-## overlay's next order mode. Full assault, Full retreat and Rally are mass orders: they need no selection and a press arms them
+## overlay's next order mode. Full assault, Full retreat and Gather fleet are mass orders: they need no selection and a press arms them
 ## (a second press sends).
 ##
 ## WHO USES IT: CommandCard (builds its buttons from it), tests/rts_tour.gd.
@@ -35,8 +36,8 @@ const CELLS := {
 	"orders/hold": {"name": "Hold", "row": "order_hold", "kind": OrderKinds.HOLD, "tip": "Hold: the selected squadrons stay where they are and fight from there."},
 	"orders/stop": {"name": "Stop", "row": "order_stop", "kind": OrderKinds.STOP, "tip": "Stop: the selected squadrons stop where they are."},
 	"orders/patrol": {"name": "Patrol", "row": "order_patrol", "kind": OrderKinds.PATROL, "tip": "Patrol between two spots."},
-	"orders/retreat": {"name": "Retreat", "row": "order_retreat", "kind": OrderKinds.RETREAT, "tip": "Retreat: the selected squadrons fly home and dock at the mothership; ships they lost are rebuilt for ore and the squadron launches again with its goal. A right-click on your mothership does the same."},
-	"orders/cancel_retreat": {"name": "Cancel retreat", "row": "", "kind": OrderKinds.RETREAT, "tip": "Cancel retreat: a squadron on its way home with no ship inside turns back to its goal."},
+	"orders/retreat": {"name": "Retreat", "row": "order_retreat", "kind": OrderKinds.RETREAT, "tip": "Retreat: the selected squadrons fly home and dock at the mothership; ships they lost are rebuilt with team funds and the squadron launches again with its goal. A right-click on your mothership does the same."},
+	"orders/cancel_retreat": {"name": "Cancel retreat", "row": "", "kind": OrderKinds.RETREAT, "tip": "Cancel retreat: a squadron on its way home with no ship inside goes on with its next order or its goal, else it stops."},
 	"orders/then": {"name": "Then", "row": "", "kind": OrderKinds.MOVE, "tip": "Then: the next order you give is added to the end of the squadron's list of waiting orders (up to six). Shift and a right-click does the same."},
 	"orders/first": {"name": "First", "row": "", "kind": OrderKinds.MOVE, "tip": "First: the next order you give is put first and the one running waits behind it. Ctrl and a right-click does the same."},
 	"orders/defend": {"name": "Defend", "row": "order_defend", "kind": OrderKinds.DEFEND, "tip": "Defend a point or one of your structures."},
@@ -52,7 +53,7 @@ const CELLS := {
 	"orders/merge": {"name": "Merge", "row": "order_merge", "kind": OrderKinds.MERGE, "tip": "Merge short squadrons into one."},
 	"orders/full_assault": {"name": "Full assault", "row": "order_full_assault", "kind": OrderKinds.PUSH_LANE, "tip": "Full assault: every squadron in the field pushes the lane nearest it. Press twice: the first press shows what will happen."},
 	"orders/full_retreat": {"name": "Full retreat", "row": "order_full_retreat", "kind": OrderKinds.RETREAT, "tip": "Full retreat: every squadron in the field flies home and docks. Press twice: the first press shows what will happen."},
-	"orders/rally_all": {"name": "Rally", "row": "order_rally_all", "kind": OrderKinds.MOVE, "tip": "Rally: every squadron in the field gathers at the rally point. Press twice: the first press shows what will happen."},
+	"orders/rally_all": {"name": "Gather fleet", "row": "order_rally_all", "kind": OrderKinds.MOVE, "tip": "Gather fleet: every squadron in the field that is not retreating gathers at the waypoint; with no waypoint, ahead of the mothership. Press twice: the first press shows what will happen."},
 	"build/scout": {"name": "Scout", "row": "build_scout", "kind": "", "tip": ""},
 	"build/fighter": {"name": "Fighter", "row": "build_fighter", "kind": "", "tip": ""},
 	"build/lance": {"name": "Lance", "row": "build_lance", "kind": "", "tip": ""},
@@ -64,21 +65,21 @@ const CELLS := {
 	"build/destroyer": {"name": "Destroyer", "row": "build_destroyer", "kind": "", "tip": ""},
 	"build/battlecruiser": {"name": "Battlecruiser", "row": "build_battlecruiser", "kind": "", "tip": ""},
 	"build/capitals": {"name": "Capitals", "row": "build_capitals", "kind": "", "tip": "Capital ships: opens the Destroyer and the Battlecruiser."},
-	"build/drone": {"name": "Drone", "row": "build_drone", "kind": "", "tip": "Build a mining drone. It flies to the richest safe resource node and mines ore."},
+	"build/drone": {"name": "Drone", "row": "build_drone", "kind": "", "tip": "Build a mining drone. It flies to a safe resource node, stays there and mines ore."},
 	"build/size": {"name": "Size", "row": "", "kind": "", "tip": "Ships in a squadron (1 to 3): click to change. Small hulls only."},
-	"build/repeat": {"name": "Repeat", "row": "", "kind": "", "tip": "Repeat: when a build of the hull you buy is done, the same item is queued again if the list and the fleet have room."},
+	"build/repeat": {"name": "Repeat", "row": "", "kind": "", "tip": "Repeat: when a build of the hull you buy is done, the same order is queued again if the queue and the fleet have room."},
 	"base/research": {"name": "Research", "row": "base_research", "kind": "", "tip": "Open the research board."},
 	"base/drone": {"name": "Drone", "row": "base_drone", "kind": "", "tip": "Build a mining drone."},
 	"base/deputy": {"name": "Deputy", "row": "base_deputy", "kind": "", "tip": "The deputy: a computer Admiral that helps you."},
 	"base/deputy_preset": {"name": "Dep. mode", "row": "base_deputy_preset", "kind": "", "tip": "The deputy's preset: Balanced, Attack, Defend or Economy."},
 	"base/turret": {"name": "Turret", "row": "base_turret", "kind": "", "tip": "Build a turret: click it, then click a resource node."},
-	"base/torpedo": {"name": "Torpedo", "row": "base_torpedo", "kind": "", "tip": "Build a torpedo turret: click it, then click one of your inner turret sites."},
+	"base/torpedo": {"name": "Torpedo", "row": "base_torpedo", "kind": "", "tip": "Build a torpedo turret: click it, then click one of your inner or inhibitor turret sites."},
 	"base/repair": {"name": "Repair bay", "row": "base_repair", "kind": "", "tip": "Send out a repair bay: click it, then click a spot."},
 	"base/ward": {"name": "Ward", "row": "base_ward", "kind": "", "tip": "Place a ward: click it, then click a spot your team can see."},
-	"base/waypoint": {"name": "Waypoint", "row": "base_waypoint", "kind": "", "tip": "Set the rally waypoint: click it, then click a spot."},
-	"base/rally": {"name": "Rally", "row": "base_rally", "kind": "", "tip": "Choose where new ships gather: click it, then click a spot."},
+	"base/waypoint": {"name": "Waypoint", "row": "base_waypoint", "kind": "", "tip": "Set the waypoint: click it, then click a spot."},
+	"base/rally": {"name": "New ships", "row": "base_rally", "kind": "", "tip": "Choose where new ships gather: click it, then click a spot."},
 	"base/move": {"name": "Move base", "row": "base_move", "kind": "", "tip": "Move the mothership: click it, then click a spot in a lane."},
-	"base/cancel": {"name": "Undo last", "row": "base_cancel", "kind": "", "tip": "Cancel the newest item of the build list."},
+	"base/cancel": {"name": "Undo last", "row": "base_cancel", "kind": "", "tip": "Cancel the newest order in the queue."},
 	"base/production": {"name": "Panel", "row": "base_production", "kind": "", "tip": "Show or fold the production panel."},
 	"base/hangar": {"name": "Hangar", "row": "hangar", "kind": "", "tip": "Open the hangar."},
 	"base/defenses": {"name": "Defenses", "row": "", "kind": "", "tip": "Open the defense posts: their state and Rebuild."},

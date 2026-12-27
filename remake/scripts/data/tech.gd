@@ -108,9 +108,9 @@ const FACILITIES := {
 	"sensors": {"label": "Advanced Sensors Array", "cost": 700.0, "time": 30.0, "req_fac": ["research"], "req_tech": [],
 		"blurb": "+20% vision for every friendly unit; opens sensor research."},
 	"hyperspace": {"label": "Hyperspace Module", "cost": 1200.0, "time": 40.0, "req_fac": ["research", "corvette"], "req_tech": [],
-		"blurb": "Pilots can launch straight to any friendly repair bay ({spool}s spool-up)."},
+		"blurb": "Pilots can launch straight to a friendly repair bay or turret ({spool}s spool-up)."},
 	"fleet": {"label": "Fleet Command Module", "cost": 2000.0, "time": 60.0, "req_fac": ["capital"], "req_tech": [],
-		"blurb": "Not used yet. The free minion waves keep coming and this module buys nothing; a later stage gives it a job."},
+		"blurb": "No effect this match."},
 }
 
 ## Research columns, in board order. "research" = General, "flagship" =
@@ -127,9 +127,10 @@ const COLUMN_LABEL := {"fighter": "Fighter", "research": "General", "corvette": 
 const TECHS := {
 	# Fighter column.
 	"fusionBombs": {"label": "Fusion Bombs", "column": "fighter", "req": [], "cost": 500.0, "time": 45.0, "effect": {"unlock_ship": "bomber"}, "blurb": "Unlocks the Bomber."},
+	"lancetTorps": {"label": "Strike Torpedoes", "column": "fighter", "req": [], "cost": 250.0, "time": 20.0, "effect": {"unlock_ship": "bomber_light"}, "blurb": "Unlocks the Light Bomber."},
 	"lanceBeams": {"label": "Lance Bolts", "column": "fighter", "req": [], "cost": 550.0, "time": 45.0, "effect": {"unlock_ship": "lance"}, "blurb": "Unlocks the Lance Fighter."},
-	"scoutEmp": {"label": "Scout EMP", "column": "fighter", "req": [], "cost": 300.0, "time": 15.0, "effect": {"scout_emp": true}, "blurb": "Scout Ping also stalls enemy engines within 900 for 3s."},
-	"improvedBombs": {"label": "Steady Sights", "column": "fighter", "req": ["fusionBombs"], "cost": 500.0, "time": 25.0, "effect": {"fan_gain": 1}, "blurb": "The Bomber's fan closes faster: tight in 2 s instead of 3 s."},
+	"scoutEmp": {"label": "Scout EMP", "column": "fighter", "req": [], "cost": 300.0, "time": 15.0, "effect": {"scout_emp": true}, "blurb": "Scout Ping cuts enemy thrust by 65% and blocks boost for 3s within 900 units."},
+	"improvedBombs": {"label": "Steady Sights", "column": "fighter", "req": ["fusionBombs"], "cost": 500.0, "time": 25.0, "effect": {"fan_gain": 1}, "blurb": "The Bomber's fan closes faster: tight in 2 s instead of 3 s. Unlocks the Heavy Bomber."},
 	"torpedoArmor": {"label": "Armoured Torpedoes", "column": "fighter", "req": ["improvedBombs"], "cost": 450.0, "time": 25.0, "effect": {"torp_hp": 0.5}, "blurb": "Bomber torpedoes take 50% more to shoot down."},
 	"fighterDrive1": {"label": "Fighter Drive 1", "column": "fighter", "req": [], "cost": 350.0, "time": 20.0, "effect": {"drive": "small"}, "blurb": "Strike craft: +8% top speed, +6% acceleration."},
 	"fighterDrive2": {"label": "Fighter Drive 2", "column": "fighter", "req": ["fighterDrive1"], "cost": 600.0, "time": 30.0, "effect": {"drive": "small"}, "blurb": "Strike craft: another +8% top speed, +6% acceleration."},
@@ -152,7 +153,7 @@ const TECHS := {
 	"corvetteArmor1": {"label": "Corvette Armor 1", "column": "corvette", "req": [], "cost": 400.0, "time": 22.0, "effect": {"armor": "medium"}, "blurb": "Corvettes: +15% hull."},
 	"corvetteArmor2": {"label": "Corvette Armor 2", "column": "corvette", "req": ["corvetteArmor1"], "cost": 600.0, "time": 30.0, "effect": {"armor": "medium"}, "blurb": "Corvettes: another +15% hull."},
 	# Frigate column.
-	"ionCannons": {"label": "Ion Cannons", "column": "frigate", "req": [], "cost": 900.0, "time": 60.0, "effect": {"unlock_ship": "ion"}, "blurb": "Unlocks the Ion Frigate."},
+	"ionCannons": {"label": "Ion Cannons", "column": "frigate", "req": [], "cost": 900.0, "time": 60.0, "effect": {"unlock_ship": "ion"}, "blurb": "Unlocks the Ion Frigate. Its ion beam hits shields only."},
 	"frigateDrive1": {"label": "Frigate Drive 1", "column": "frigate", "req": [], "cost": 400.0, "time": 22.0, "effect": {"drive": "large"}, "blurb": "Frigates: +8% top speed, +6% acceleration."},
 	"frigateDrive2": {"label": "Frigate Drive 2", "column": "frigate", "req": ["frigateDrive1"], "cost": 650.0, "time": 30.0, "effect": {"drive": "large"}, "blurb": "Frigates: another +8% top speed, +6% acceleration."},
 	"frigateArmor1": {"label": "Frigate Armor 1", "column": "frigate", "req": [], "cost": 450.0, "time": 24.0, "effect": {"armor": "large"}, "blurb": "Frigates: +15% hull."},
@@ -181,7 +182,7 @@ const TECHS := {
 	"msFlak": {"label": "Flak Batteries", "column": "flagship", "req": [], "cost": 1000.0, "time": 40.0, "effect": {"ms_flak": 4}, "blurb": "Mothership: 4 flak batteries against strike craft."},
 	"msHeavy1": {"label": "Heavy Batteries I", "column": "flagship", "req": [], "cost": 1200.0, "time": 45.0, "effect": {"ms_heavy": 2}, "blurb": "Mothership: 2 heavy cannon turrets against frigates and capitals."},
 	"msHeavy2": {"label": "Heavy Batteries II", "column": "flagship", "req": ["msHeavy1"], "cost": 1800.0, "time": 55.0, "effect": {"ms_heavy": 2}, "blurb": "Mothership: 2 more heavy cannon turrets."},
-	"msIon": {"label": "Ion Lance", "column": "flagship", "req": ["msHeavy1"], "req_fac": ["capital"], "cost": 2500.0, "time": 70.0, "effect": {"ms_ion": 1}, "blurb": "Mothership: a huge ion beam that carves through capital ships."},
+	"msIon": {"label": "Ion Lance", "column": "flagship", "req": ["msHeavy1"], "req_fac": ["capital"], "cost": 2500.0, "time": 70.0, "effect": {"ms_ion": 1}, "blurb": "Mothership: adds an ion beam that strips shields. It can't damage hull."},
 	# Launch bays: late-game ways to spend team money that make our minion
 	# waves stronger. (Playtest: late in the game, treasuries piled up to
 	# 19,000 credits with nothing left to buy, and no base was ever
@@ -196,7 +197,7 @@ const TECHS := {
 ## Every research id, in the order the board lists them (the board then
 ## sorts them into their columns), so an item sits below what it needs.
 const ORDER := [
-	"fusionBombs", "improvedBombs", "torpedoArmor", "lanceBeams", "scoutEmp", "fighterDrive1", "fighterDrive2",
+	"lancetTorps", "fusionBombs", "improvedBombs", "torpedoArmor", "lanceBeams", "scoutEmp", "fighterDrive1", "fighterDrive2",
 	"corvetteChassis", "frigateChassis", "repairBays", "repairDrones2", "repairDrones3", "repairDrones4", "bayDefenses",
 	"droneArmor1", "droneArmor2", "improvedMining", "pilotStipend",
 	"commandSystems", "corvetteDrive1", "corvetteDrive2", "corvetteArmor1", "corvetteArmor2",

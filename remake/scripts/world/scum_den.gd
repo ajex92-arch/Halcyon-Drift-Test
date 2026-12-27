@@ -7,13 +7,14 @@ extends Node2D
 ##
 ## HOW IT WORKS: MapDecor makes one for every camp (setup()). The drawing is made once, from a
 ## random number maker of its own (Mulberry, seeded from the camp's name), so every match
-## has the same heaps and no other random numbers are disturbed. Godot remembers the drawing,
+## has the same heaps and no other random numbers are disturbed. Everything is collected in one
+## LineList (drawing()) and handed over as one drawing command. Godot remembers the drawing,
 ## so _draw() runs once; lines are in world units, because a remembered drawing cannot follow
 ## the zoom. It is a node per camp, not one big drawing, so a camp off the screen costs nothing.
 ## It is drawn under the ships (MapDecor lies at z -10).
 ##
-## WHO USES IT: MapDecor.setup() makes them. It reads Palette (the SCUM_ colours) and SiteMarks
-## (the dashed ring).
+## WHO USES IT: MapDecor.setup() makes them; tests/wide1_den_check.gd reads drawing(). It reads
+## Palette (the SCUM_ colours), SiteMarks (the number of dashes of the ring) and LineList.
 
 ## How many scrap slabs lie round a den.
 const SLABS := 11
@@ -47,9 +48,18 @@ func setup(at: Vector2, radius: float, seed_value: int) -> void:
 
 ## Draw the heaps, the tape ring and the beacons (once; Godot keeps the picture).
 func _draw() -> void:
+	drawing().draw(self)
+
+
+## The heaps, the tape ring and the beacons as one list, in the order they lie on top of each other. With `where` given it
+## also gets "ring": [the first point of the ring, one past its last] and "girders": [the first number of the girders'
+## triangles, one past their last].
+func drawing(where: Dictionary = {}) -> LineList:
 	var rng := Mulberry.new(_seed)
+	var list := LineList.new()
 	# Step 1: the ring of hazard tape, broken into dashes, on the ground.
-	SiteMarks.dashed_circle(self, Vector2.ZERO, _radius * RING, Palette.with_alpha(Palette.SCUM_HAZARD, 0.28), EDGE_WIDTH + 1.0)
+	list.dashes(Vector2.ZERO, _radius * RING, Palette.with_alpha(Palette.SCUM_HAZARD, 0.28), EDGE_WIDTH + 1.0, SiteMarks.DASHES)
+	where["ring"] = [0, list.at.size()]
 	# Step 2: scrap slabs, spread round the den: each a torn, many-cornered piece of plate in
 	# gunmetal, grey or rust, with a bare-metal edge.
 	for i in SLABS:
@@ -69,9 +79,9 @@ func _draw() -> void:
 			fill = Palette.SCUM_RUST
 		elif pick > 0.3:
 			fill = Palette.SCUM_PLATE
-		draw_colored_polygon(pts, Palette.with_alpha(fill, 0.92))
+		list.shape(pts, Palette.with_alpha(fill, 0.92))
 		pts.append(pts[0])
-		draw_polyline(pts, Palette.with_alpha(Palette.SCUM_EDGE, 0.5), EDGE_WIDTH, true)
+		list.line(pts, Palette.with_alpha(Palette.SCUM_EDGE, 0.5), EDGE_WIDTH)
 	# Step 3: broken girders lying about: short bare-metal bars at odd angles.
 	var girders := PackedVector2Array()
 	for i in 4:
@@ -80,12 +90,16 @@ func _draw() -> void:
 		var bar := Vector2.from_angle(rng.next() * TAU) * _radius * (0.35 + rng.next() * 0.4)
 		girders.append(from)
 		girders.append(from + bar)
-	draw_multiline(girders, Palette.with_alpha(Palette.SCUM_PLATE, 0.9), GIRDER_WIDTH)
+	var from_number := list.idx.size()
+	for i in girders.size() / 2:
+		list.line(girders.slice(i * 2, i * 2 + 2), Palette.with_alpha(Palette.SCUM_PLATE, 0.9), GIRDER_WIDTH, 0.0)  # hard edges
+	where["girders"] = [from_number, list.idx.size()]
 	# Step 4: the warning beacons, spaced round the ring: a green glow, a dark ring and a
 	# hazard-yellow lamp.
 	var first := rng.next() * TAU
 	for i in BEACONS:
 		var at := Vector2.from_angle(first + TAU * float(i) / float(BEACONS)) * _radius * RING
-		draw_circle(at, 26.0, Palette.with_alpha(Palette.SCUM_GLOW, 0.13))
-		draw_circle(at, 11.0, Palette.SCUM_IRON_DARK)
-		draw_circle(at, 7.0, Palette.SCUM_HAZARD)
+		list.disc(at, 26.0, Palette.with_alpha(Palette.SCUM_GLOW, 0.13))
+		list.disc(at, 11.0, Palette.SCUM_IRON_DARK)
+		list.disc(at, 7.0, Palette.SCUM_HAZARD)
+	return list

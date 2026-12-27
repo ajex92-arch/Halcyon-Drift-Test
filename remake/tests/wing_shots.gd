@@ -1,5 +1,5 @@
 extends Node
-## WHAT THIS IS: the picture tour of the pilot's wing. It saves the pictures the user is shown: the four shapes
+## WHAT THIS IS: the picture tour of the pilot's wing. It saves the pictures the designer is shown: the four shapes
 ## of a wing on a straight lane for both teams (at the play zoom and close), the two guards (a Destroyer and the
 ## mothership) the same way, the HUD with the wing strip in its states, the order wheel, a refusal pop-up, the
 ## attack and guard brackets, the held-key lines and rings, and the start screen with its two wing switches.

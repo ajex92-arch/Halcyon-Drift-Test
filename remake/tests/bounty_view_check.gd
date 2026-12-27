@@ -1,6 +1,6 @@
 extends Node
 ## WHAT THIS IS: the check of the two places that show a pilot's running bounty besides the kill line: the Tab list (the table of
-## both teams' pilots, which gets one more column titled Scoreboard.FIGURE_TITLE, "On head") and the minimap (a ring with the
+## both teams' pilots, which gets one more column titled Scoreboard.FIGURE_TITLE, "Bounty") and the minimap (a ring with the
 ## figure beside a ship that carries one). With the rule switch "bounties" on, a pilot carries a running bounty (their score above a
 ## buffer of 100 points, at most 700); the feature's own reader running_bounty gives it, and a score of 400 reads 300. Both displays
 ## read that number and write nothing in the match, and with the switch off the table keeps its 7 columns and the minimap its marks.
@@ -22,11 +22,11 @@ extends Node
 ##
 ## WHO USES IT: main.gd loads it for --test=bounty_view_check (it calls setup()); it is a row of the check list.
 
-## The titles of the first seven columns of a team's table, as today.
-const TITLES := ["Pilot", "Ship", "K / D / A", "Minions", "Bounties", "Earned", "Status"]
-## The widths of those seven columns in pixels, as today.
-const WIDTHS := [150.0, 150.0, 90.0, 70.0, 80.0, 80.0, 185.0]
-## The window's smallest width in pixels, which the eight columns must fit.
+## The titles of the first eight columns of a team's table, as today.
+const TITLES := ["Pilot", "Lane", "Ship", "K / D / A", "Minions", "Scum shares", "Earned", "Status"]
+## The widths of those eight columns in pixels, as today.
+const WIDTHS := [150.0, 60.0, 150.0, 90.0, 70.0, 80.0, 80.0, 185.0]
+## The window's smallest width in pixels, which the nine columns must fit.
 const WINDOW_W := 1280.0
 
 ## A stand-in for a feature that blacks a contact out of the minimap, the way the beacons variant does: it hides one ship.
@@ -197,9 +197,9 @@ func _title_labels(g: GridContainer) -> int:
 	return n
 
 
-## True when grid `g` has eight columns and eight title Labels.
+## True when grid `g` has the figure's column: nine columns and nine title Labels.
 func _has_eighth(g: GridContainer) -> bool:
-	return g.columns == 8 and _title_labels(g) >= 8
+	return g.columns == 9 and _title_labels(g) >= 9
 
 
 ## The row (1 is the first pilot under the titles) of pilot `p` in grid `g`, or -1 when the grid has no line for them.
@@ -221,9 +221,9 @@ func _cell(g: GridContainer, p: PilotProfile, c: int) -> Label:
 	return g.get_child(r * g.columns + c) as Label
 
 
-## T01: with the feature on each team's table has the eighth title Scoreboard.FIGURE_TITLE ("On head").
+## T01: with the feature on each team's table has the ninth title Scoreboard.FIGURE_TITLE ("Bounty").
 func _t01() -> void:
-	var label := "T01 tab: with the feature on each team's table has the eighth title Scoreboard.FIGURE_TITLE"
+	var label := "T01 tab: with the feature on each team's table has the ninth title Scoreboard.FIGURE_TITLE"
 	var title := _figure_title()
 	if title == "":
 		_check(label, false, "missing Scoreboard.FIGURE_TITLE")
@@ -234,9 +234,9 @@ func _t01() -> void:
 		var g: GridContainer = sb._grids[t]
 		if not _has_eighth(g):
 			bad.append("team %d has %d columns and %d title labels" % [t, g.columns, _title_labels(g)])
-		elif (g.get_child(7) as Label).text != title:
-			bad.append("team %d eighth title reads '%s'" % [t, (g.get_child(7) as Label).text])
-	_check(label, bad.is_empty() and title == "On head", "%s; the constant reads '%s' (want 'On head')" % ["; ".join(bad), title])
+		elif (g.get_child(8) as Label).text != title:
+			bad.append("team %d ninth title reads '%s'" % [t, (g.get_child(8) as Label).text])
+	_check(label, bad.is_empty() and title == "Bounty", "%s; the constant reads '%s' (want 'Bounty')" % ["; ".join(bad), title])
 	sb.free()
 
 
@@ -258,8 +258,8 @@ func _t02() -> void:
 		return
 	_set_score(a, 400.0)
 	sb._refresh()
-	var la := _cell(g, a, 7)
-	var lb := _cell(g, b, 7)
+	var la := _cell(g, a, 8)
+	var lb := _cell(g, b, 8)
 	var ok := la != null and lb != null and la.text == "+300" and la.get_theme_color("font_color") == Palette.ACE and lb.text == ""
 	_check(label, ok, "carrier cell '%s', idle cell '%s'" % [la.text if la != null else "none", lb.text if lb != null else "none"])
 	sb.free()
@@ -285,8 +285,8 @@ func _t03() -> void:
 	var kept := e.ship.visible_mask
 	e.ship.visible_mask = 0
 	sb._refresh()
-	var fig := _cell(g, e, 7)
-	var status := _cell(g, e, 6)
+	var fig := _cell(g, e, 8)
+	var status := _cell(g, e, 7)
 	e.ship.visible_mask = kept
 	var unseen := status != null and status.text == "Unseen"
 	var ok := unseen and fig != null and fig.text == "+300"
@@ -294,20 +294,20 @@ func _t03() -> void:
 	sb.free()
 
 
-## T04: with no feature the table has 7 columns, the titles and the widths of today (the feature is taken out of the match for the
+## T04: with no feature the table has 8 columns, the titles and the widths of today (the feature is taken out of the match for the
 ## case and put back after it).
 func _t04() -> void:
-	var label := "T04 tab: with no feature the table has 7 columns, the titles and the widths of today"
+	var label := "T04 tab: with no feature the table has 8 columns, the titles and the widths of today"
 	world.features.erase("bounties")
 	var sb := _board(false)
 	world.features["bounties"] = _f
 	var bad: Array = []
 	for t in 2:
 		var g: GridContainer = sb._grids[t]
-		if g.columns != 7 or _title_labels(g) != 7 or g.get_child_count() % 7 != 0:
+		if g.columns != 8 or _title_labels(g) != 8 or g.get_child_count() % 8 != 0:
 			bad.append("team %d has %d columns, %d title labels, %d cells" % [t, g.columns, _title_labels(g), g.get_child_count()])
 			continue
-		for c in 7:
+		for c in 8:
 			var l := g.get_child(c) as Label
 			if l.text != TITLES[c] or not is_equal_approx(l.custom_minimum_size.x, float(WIDTHS[c])):
 				bad.append("team %d title %d reads '%s' at %.0f" % [t, c, l.text, l.custom_minimum_size.x])
@@ -315,9 +315,9 @@ func _t04() -> void:
 	sb.free()
 
 
-## T05: the eight widths of one team's table sum to 885 and fit 1280 (the widths come from the title Labels, never a constant).
+## T05: the nine widths of one team's table sum to 945 and fit 1280 (the widths come from the title Labels, never a constant).
 func _t05() -> void:
-	var label := "T05 tab: the eight widths of one team's table sum to 885 and fit 1280"
+	var label := "T05 tab: the nine widths of one team's table sum to 945 and fit 1280"
 	var sb := _board(false)
 	var g: GridContainer = sb._grids[0]
 	if not _has_eighth(g):
@@ -325,10 +325,10 @@ func _t05() -> void:
 		sb.free()
 		return
 	var sum := 0.0
-	for c in 8:
+	for c in 9:
 		sum += (g.get_child(c) as Label).custom_minimum_size.x
-	var total := sum + float(g.get_theme_constant("h_separation") * 7)
-	_check(label, is_equal_approx(sum, 885.0) and total <= WINDOW_W, "the widths sum to %.0f (want 885), with the gaps %.0f (at most %.0f)" % [sum, total, WINDOW_W])
+	var total := sum + float(g.get_theme_constant("h_separation") * 8)
+	_check(label, is_equal_approx(sum, 945.0) and total <= WINDOW_W, "the widths sum to %.0f (want 945), with the gaps %.0f (at most %.0f)" % [sum, total, WINDOW_W])
 	sb.free()
 
 
@@ -354,9 +354,9 @@ func _t06() -> void:
 	_set_score(a, 400.0)
 	sb._refresh()
 	var g0: GridContainer = sb._grids[0]
-	var fig := _cell(g0, a, 7)
-	var ok := sb.embedded and (g0.get_child(7) as Label).text == title and fig != null and fig.text == "+300"
-	_check(label, ok, "embedded %s, eighth title '%s', figure '%s'" % [str(sb.embedded), (g0.get_child(7) as Label).text, fig.text if fig != null else "none"])
+	var fig := _cell(g0, a, 8)
+	var ok := sb.embedded and (g0.get_child(8) as Label).text == title and fig != null and fig.text == "+300"
+	_check(label, ok, "embedded %s, ninth title '%s', figure '%s'" % [str(sb.embedded), (g0.get_child(8) as Label).text, fig.text if fig != null else "none"])
 	sb.free()
 
 

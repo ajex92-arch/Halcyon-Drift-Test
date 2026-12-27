@@ -95,7 +95,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 ## A unit died (Events.unit_killed): remember when a pilot ship dies.
 func _on_killed(unit: Node, _info: RefCounted) -> void:
 	var u := unit as Unit
-	if u != null and u.kind == Unit.K_SHIP and u.team < 2:
+	if u != null and u.kind == Unit.K_SHIP and u.team < 2 and (u as Ship).wreck == null:
 		(deaths[u.team] as Array).append(world.time)
 
 
@@ -198,7 +198,7 @@ func swap(team: int) -> void:
 		ts.admiral_docked = true
 		world.admiral_ai[team] = AdmiralAI.new(world, team)
 		world.human_role = "pilot"
-		Events.toast.emit("You are now a pilot (seat %d). A computer admiral has the chair." % (ap.slot + 1))
+		Events.toast.emit("You're Pilot %d. The computer now leads." % (ap.slot + 1))
 		# The HUD opens the hangar when the human respawns as a pilot.
 		Events.respawned.emit(ap)
 	elif world.admiral_ai[team] != null:

@@ -24,7 +24,7 @@ extends RefCounted
 ## Every speed the game knows, in hundredths of normal speed, slowest first.
 const ALL := [50, 75, 100, 150, 200]
 ## The words send() gives for the order queue's refusal "unbuilt" (nothing carries out the order).
-const NOT_READY := "Comes with a later stage"
+const NOT_READY := "Speed unavailable"
 ## The words send() gives for a number that is not a speed of ours (the queue's refusal "value").
 const NOT_A_SPEED := "Not a speed we have"
 ## What the speed row says when a match with other people does not allow changing the speed (the

@@ -14,6 +14,10 @@ extends RefCounted
 ##     an assault, a structure to push, an enemy pilot to hunt, and, with
 ##     nothing else to do, an enemy minion near our wave's front minion to
 ##     farm (fly out to gun reach of it and shoot, last hits first).
+##     A ship of the line (the captain) parks across the lane at a plain
+##     station (post_across: PilotCombat turns its broadside up and down the
+##     lane), and at a siege holds on one side of the enemy mothership by
+##     seat, a turn about the mothership's centre that keeps its distance.
 ##   - the opening (opening_active(), opening_goal()): at the start of the
 ##     match the station is somewhere else. For the first
 ##     Rules.AI_OPENING_HOLD (10) seconds every AI pilot waits near its own
@@ -26,7 +30,7 @@ extends RefCounted
 ##     they hold the mid lane's anchor. The flex pilot holds the anchor of the
 ##     lane its rotation starts on, the top lane (see rotation_lane() and
 ##     FLEX_ROTATION_SHIFT), and keeps that one for the whole opening.
-##   - think_jungle(): small ships pick the nearest derelict camp (camps on
+##   - think_jungle(): ships that fly the jungle (flies_jungle: strike craft, and corvettes on the new map) pick the nearest derelict camp (camps on
 ##     our half of the map first) and clear it. A jungler joins the opening
 ##     first and goes to its camp when the opening ends.
 ##   - think_home(): retreating, or going home to shop: fly to a repair bay
@@ -78,8 +82,8 @@ const OPENING_HOLD_OUT := 600.0
 ## When we fall back during the opening, how far (world units) we back off
 ## toward our side.
 const OPENING_FALLBACK := 2200.0
-## Moves where the flex pilot's lane rotation starts (user decision,
-## 2026-10-17: "Start rotation on a side lane"). The lane is picked from
+## Moves where the flex pilot's lane rotation starts (since 2026-10-17 the
+## rotation starts on a side lane). The lane is picked from
 ## MapLayout.LANE_ORDER (top, mid, bot) by (seat number + this + the number
 ## of 90-second periods so far) modulo 3. With 0 a flex pilot in seat 7
 ## would start on the middle lane; with 2 it starts on the top lane and goes
@@ -121,6 +125,15 @@ var _ai_ref: WeakRef
 var _front_s := -1.0
 ## The lane lines of _lane_line(), by "<lane>/<team>" (shared by every brain).
 static var _lines := {}
+## The direction across the lane (a unit vector) in which a ship of the line at its plain lane post
+## points its nose, so that its broadside faces up and down the lane; Vector2.ZERO when the post is not
+## a plain one or the ship is not a ship of the line. _pick_station() sets it.
+var post_across := Vector2.ZERO
+## True while a jungler with no camp for it does the lane job (think_jungle()): in_jungle() answers false then, and
+## _pick_station() gives it its own side of the lane.
+var helping_lane := false
+## The lane of the latest help, for the decision log (_help_lane() sets it; cover_lane is restored after its think).
+var helped_lane := ""
 
 
 ## Remember which brain we belong to.
@@ -359,6 +372,22 @@ func _opening_hold_spot(ship: Ship) -> Vector2:
 	return ms.global_position + ahead * (ms.half_len + OPENING_HOLD_OUT + OPENING_SPACING * float(slot % 3)) + side * (float(slot % 4) - 1.5) * OPENING_SPACING
 
 
+## A jungler's help on a lane begins or ends: one line in the decision log each time (only with --admiral-log). The
+## help's fall-back timer ends with it, so it is not carried into a camp fight.
+func set_helping(on: bool) -> void:
+	if helping_lane == on:
+		return
+	helping_lane = on
+	var brain := ai
+	if not on:
+		brain.fallback_t = 0.0
+	var lg := AdmiralLog.of(brain.world)
+	if lg == null or not lg.enabled:
+		return
+	var text := "starts helping the %s lane: no camp is free for it" % lane_id() if on else "stops helping the lane: back to its own job"
+	lg.pilot(brain.profile.team, PilotLog.who_of(brain), text, "plan", {"rule": "pilot.help" if on else "pilot.help_end", "seat": brain.profile.slot})
+
+
 ## Lane state: choose our station, keep out from under enemy turrets, then
 ## choose what to attack (assault, push, prey or farm). Sets the brain's goal,
 ## target, lock_target and intent.
@@ -395,7 +424,7 @@ func think_lane(ship: Ship) -> void:
 			brain.target = ems
 			brain.lock_target = ems
 			brain.intent = "push"
-			brain.goal = PilotTargeting.standoff(ship, ems, station)
+			brain.goal = _spread_siege(ship, ems.global_position, PilotTargeting.standoff(ship, ems, station))
 			return
 	# Step 5: push. A structure our minions are tanking near our front (or
 	# one a big ship can take on its own). It beats farming minions, but we
@@ -458,8 +487,19 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 	# wins over the opening. The AI admiral's own waypoint, which goes up at
 	# 60 s in every match, does not: it would pull those seats off their
 	# anchors while the waves are still on their way (DESIGN.md C25).
+	# With --ai-set post_guard=3 (a test option), seat 4 also leaves the
+	# computer Admiral's waypoint alone while the middle defense post stands
+	# alone (_mid_post_alone()).
 	var opening := opening_active()
 	var rally := ts.has_waypoint() and (world.time > 600.0 or (opening and ts.waypoint_by_human)) and (profile.slot in [1, 4] or profile.role == "flex")
+	# An assault on a mothership that is not where we knew it (TeamState.known_ems, "lost") is not followed: no
+	# siege goal, and no rally to the computer Admiral's waypoint. A person's waypoint stands, and so does a
+	# person's siege (TeamState.siege_by): the pilots fly on to the place where the team knows the mothership.
+	var siege_lost: bool = ts.siege_phase == "assault" and ts.siege_by != "human" and bool(ts.known_ems()["lost"])
+	if siege_lost and not ts.waypoint_by_human:
+		rally = false
+	if rally and profile.slot == 4 and not ts.waypoint_by_human and AiSet.value(ship.team, "post_guard", 0.0) == 3.0 and _mid_post_alone(ship.team):
+		rally = false
 	# Feature hook (the group_late variant, GroupLateFeature): after 25:00 it
 	# replaces this rally with its own grouping on the push lane. `grouped`
 	# is empty (nothing changes) unless the feature is on, active for our
@@ -482,6 +522,7 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 	# (the middle for junglers and the flex pilot), and the station is the
 	# one opening_goal() gives instead of a spot behind the wave.
 	var pts: PackedVector2Array
+	var across := Vector2.ZERO
 	if opening and not rally and grouped.is_empty():
 		lane = opening_lane()
 		pts = MapLayout.lane_points(lane, ship.team)
@@ -509,7 +550,12 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 		# STATION_SIDE. A very big hull, whose radius times 2.2 is more than
 		# 450, spreads by that instead, so neighbours do not overlap).
 		var side := Util.port_of((Util.polyline_at(pts, s_goal + 50.0) - Util.polyline_at(pts, s_goal)).angle())
+		across = side
 		var side_idx: int = STATION_SIDE[profile.slot] if profile.slot < STATION_SIDE.size() else (profile.slot % 3) - 1
+		# A jungler helping a lane takes a side no laner of that lane holds: the middle lane's centre (seats 1 and 4
+		# hold its two sides), else one side (the top and bottom laners hold the centre).
+		if helping_lane:
+			side_idx = 0 if lane == "mid" else 1
 		brain.goal += side * float(side_idx) * maxf(450.0, ship.radius * 2.2)
 		# Step 3b: keep the station off our own turrets and defense posts. A ship
 		# cannot fly into one (they are solid), and a pilot counts as arrived once
@@ -535,7 +581,7 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 	# mothership - the only win condition (playtest: 17 turrets fell in a
 	# match but no mothership was ever touched while big ships held separate
 	# stations).
-	if brain.fallback_t <= 0.0 and ts.siege_lane != "" and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
+	if brain.fallback_t <= 0.0 and ts.siege_lane != "" and not siege_lost and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
 		plain = false
 		if ts.siege_phase == "gather":
 			# Mass at the staging point (spread 400 around it by seat) so the
@@ -555,7 +601,23 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 	if brain.hold_point != Vector2.INF:
 		brain.goal = brain.hold_point
 		plain = false
+	post_across = across if (plain and PilotCombat.is_line(ship, profile)) else Vector2.ZERO
 	return lane if plain else ""
+
+
+## True while `team`'s middle defense post stands or is being built and no finished turret of the team is left on the
+## team's middle node of kind "inhibitor" (a turret still being built does not count).
+func _mid_post_alone(team: int) -> bool:
+	var world := ai.world
+	if world.defense_posts.site_of(team, "mid").post == null:
+		return false
+	for n in world.nodes:
+		if n.lane == "mid" and n.node_kind == "inhibitor" and n.side == team:
+			for t: Turret in world.turrets:
+				if t.node == n and t.team == team and t.alive and t.is_built():
+					return false
+			return true
+	return false
 
 
 ## Step 3b of _pick_station(): if our own live turret or defense post `t` is
@@ -572,18 +634,21 @@ func _clear_of(brain: PilotAI, ship: Ship, t: Unit, side: Vector2) -> void:
 
 ## The point on our siege lane just inside our weapon reach (80% of our
 ## main reach) of the enemy mothership's hull. We walk back along the lane
-## from where the mothership is now (it may have moved up the lane).
+## from where the team knows the mothership (TeamState.known_ems; it may
+## have moved up the lane).
 func siege_point(lane: String, ship: Ship) -> Vector2:
 	var brain := ai
 	var world := brain.world
 	var ems := world.mothership(1 - ship.team)
+	var ts := world.teams[ship.team]
+	var at: Vector2 = ts.known_ems()["pos"]
 	var pts := MapLayout.lane_points(lane, ship.team)
 	var want := PilotTargeting.main_reach(ship) * 0.8
 	var on := world.teams[ship.team].enemy_ms_on_lane(lane)
 	if float(on["dist"]) > 4000.0:
 		# The mothership is more than 4,000 off this lane (the admiral
 		# re-targets the siege): close on it straight from here.
-		return ems.global_position + (ship.global_position - ems.global_position).normalized() * (want + ems.half_len)
+		return _spread_siege(ship, at, at + (ship.global_position - at).normalized() * (want + ems.half_len))
 	# Binary search along the 15,000 of lane before it (the hull distance
 	# shrinks as the lane closes on the mothership). Like guessing a number
 	# by halving the range each time: 12 halvings narrow 15,000 down to
@@ -592,23 +657,44 @@ func siege_point(lane: String, ship: Ship) -> Vector2:
 	var lo := maxf(0.0, hi - 15000.0)
 	for _i in 12:
 		var mid := (lo + hi) * 0.5
-		if ems.hull_dist(Util.polyline_at(pts, mid)) >= want:
+		if ts.known_ems_hull_dist(Util.polyline_at(pts, mid)) >= want:
 			lo = mid
 		else:
 			hi = mid
-	return Util.polyline_at(pts, lo)
+	return _spread_siege(ship, at, Util.polyline_at(pts, lo))
+
+
+## A siege point for `ship`: for a ship of the line (not a yard crew's) the point `p` turned about
+## `centre` (the enemy mothership's place) to one side or the other by seat (PilotCombat.siege_side), so two
+## such ships hold on either side of the lane at the same distance; every other ship gets `p` as it is.
+func _spread_siege(ship: Ship, centre: Vector2, p: Vector2) -> Vector2:
+	if not PilotCombat.is_line(ship, ai.profile):
+		return p
+	return PilotCombat.spread_about(centre, p, PilotCombat.siege_side(ship) * PilotCombat.SIEGE_SPREAD)
 
 
 # --- jungle and home ------------------------------------------------------------------------
 
-## Jungle state. Big ships can't fly the jungle, so they go back to the
-## lane. Small ships pick a derelict camp (the nearest, with camps on the
+## Is `brain` on the jungle's own job: the state "jungle", and not a jungler helping a lane?
+static func in_jungle(brain: PilotAI) -> bool:
+	return brain.state == "jungle" and not brain.goals.helping_lane
+
+
+## May ship fly the jungle (its camps, its small gates and the bays anchored in it)? Strike craft always; on the new map a corvette too (its
+## route level, PilotAI.level_of, is the corvette level of the jungle's small gates). Frigates and capital ships
+## never. On the standard map only strike craft, as before. Pure.
+static func flies_jungle(ship: Ship) -> bool:
+	return ship.is_small() or (JungleBigFeature.new_map_levels() and PilotAI.level_of(ship) == RouteGraph.LEVEL_CORVETTE)
+
+
+## Jungle state. Ships that cannot fly the jungle (flies_jungle: frigates and capital ships, and corvettes on the standard map) go back to the
+## lane. Ships that fly it pick a derelict camp (the nearest, with camps on the
 ## enemy's half counting 6,000 further), fly to 450 from it, and shoot it
 ## once within 1,200 if seen and nothing better is in range. With no camp, back to
 ## the lane.
 func think_jungle(ship: Ship) -> void:
 	var brain := ai
-	if not ship.is_small():
+	if not flies_jungle(ship):
 		brain.state = "lane"
 		return
 	# Step 0: the opening. A jungler goes out with the lane pilots first (to
@@ -620,21 +706,27 @@ func think_jungle(ship: Ship) -> void:
 	if opening_active():
 		think_lane(ship)
 		return
+	# New map (four camps): with no camp up, stay a jungler and help the nearest lane until one is.
+	if JungleBigFeature.new_map_levels() and brain.world.jungle_director.live_camps().is_empty():
+		brain.camp = null
+		_help_lane(ship)
+		return
 	# Step 1: our camp is gone (or we have none): choose a new one.
 	if brain.camp == null or not is_instance_valid(brain.camp) or not brain.camp.alive:
 		brain.camp = null
 		# Start a camp only with most of our hull (shields regenerate on the
 		# way).
 		# (Not while an engine pod is out: ShipSystems.captain_holds().)
-		if ship.hull_frac() < 0.6 and (ship.parts == null or not ship.parts.captain_holds()):
+		if ship.hull_frac() < 0.6 and not brain.doomed and (ship.parts == null or not ship.parts.captain_holds()):
 			brain.state = "retreat"
 			return
 		var bd := INF
 		var lone := brain.senses.allies_near(ship, 2200.0) == 0
 		for d: Unit in brain.world.jungle_director.live_camps():
 			# Carriers (they launch snub fighters) are a two-pilot job, or a
-			# Lance's.
-			if lone and (d as Derelict).ctype == "carrier" and not Ships.has_role(ship.hull_id, "beam"):
+			# Lance's. A jungler helping a lane does not leave it for one: the laner
+			# beside it now would not come along.
+			if (lone or helping_lane) and (d as Derelict).ctype == "carrier" and not Ships.has_role(ship.hull_id, "beam"):
 				continue
 			# Feature hook: a feature module may rule a camp out (see
 			# _feature_allows_camp()); none is on by default.
@@ -647,6 +739,9 @@ func think_jungle(ship: Ship) -> void:
 			if dist < bd:
 				bd = dist
 				brain.camp = d
+	# A camp to clear ends a help (before the target is picked: the camp's monsters count again).
+	if brain.camp != null:
+		set_helping(false)
 	# Step 2: shoot the best target near us, and fly to the camp.
 	brain.target = brain.targeting.pick_target(ship, PilotTargeting.engage_range(ship))
 	if brain.camp != null:
@@ -656,8 +751,24 @@ func think_jungle(ship: Ship) -> void:
 		if brain.target == null and brain.camp.visible_to(ship.team) and ship.global_position.distance_to(brain.camp.global_position) < 1200.0 \
 				and not (brain.skip_id != 0 and brain.camp.get_instance_id() == brain.skip_id and brain.world.time < brain.skip_until):
 			brain.target = brain.camp
+	elif JungleBigFeature.new_map_levels():
+		# Camps are up but none is for us (a lone pilot and a carrier, a feature's rule): the same.
+		_help_lane(ship)
 	else:
 		brain.state = "lane"
+
+
+## The lane job on the lane nearest to us; the state stays "jungle", so the next think looks for a camp again.
+func _help_lane(ship: Ship) -> void:
+	var brain := ai
+	var was := brain.cover_lane
+	brain.cover_lane = brain.world.map.lane_for(ship.global_position)
+	helped_lane = lane_id()
+	set_helping(true)
+	# The fall-back is chosen with this think's job (think_lane() reads the timer).
+	brain.consider_fallback(ship)
+	think_lane(ship)
+	brain.cover_lane = was
 
 
 ## Feature hook: may jungler `ship` clear camp `d`? Asks every feature in
@@ -672,11 +783,93 @@ func _feature_allows_camp(ship: Ship, d: Derelict) -> bool:
 	return true
 
 
+## Does `ship` choose and keep its bay by the damage rule? (Not a wingman or a bought ship: they keep today's way home.)
+func _minds_bay(ship: Ship) -> bool:
+	return not ai is WingmanAI and HurtRule.minds(ship)
+
+
+## The repair bay worth flying to for `ship` on its way home, or null (then it docks); `ms` is our mothership. The
+## bay nearest the ship, when it is less than 60% as far as the mothership and the ship is not too thin in crew. With
+## HurtRule on, the bay of a trip that runs stays (_trip_bay()), and a fresh one needs a drone that is free: a holed ship
+## takes it however thin its crew (and, however far, when the mothership is out of reach alive); a whole one only a ship
+## under frigate size with an engine or an aimed gun under half, or a cockpit under RepairData.COCKPIT_BAY_PCT percent.
+func home_bay(ship: Ship, ms: Mothership) -> RepairBay:
+	var brain := ai
+	var minds := _minds_bay(ship)
+	if minds:
+		var kept := _trip_bay(ship)
+		if kept != null:
+			return kept
+	var bay := brain.world.best_bay(ship.team, ship.global_position)
+	# Ships that cannot fly the jungle (flies_jungle) cannot fly into it: a bay anchored there is out of
+	# their reach (they'd pin themselves on the rocks).
+	if bay == null or (not flies_jungle(ship) and not brain.world.map.in_open_lane(bay.global_position)):
+		return null
+	var near := bay.global_position.distance_to(ship.global_position) < ms.global_position.distance_to(ship.global_position) * 0.6
+	var full := ship.air_crew == null or ship.air_crew.share() >= LifeData.BAY_CREW_SHARE
+	if not minds:
+		# A crewed ship too thin goes home to dock: its crew comes back only there, and at a bay it would wait for good.
+		return bay if near and (full or not ship.by_function) else null
+	if is_instance_valid(brain.bay_left) and bay == brain.bay_left:
+		return null
+	if HurtRule.holes(ship) > 0:
+		var beyond := HurtRule.with_reserve(HurtRule.way_home(ship, ms)) >= HurtRule.until(ship, 0)
+		return bay if (near or beyond) and _can_seal(bay, ship) else null
+	# (A bay has one drone: on a frigate or a capital a part takes it a minute or three.)
+	if ship.size_class < Rules.SIZE_LARGE and near and full and HurtRule.bay_hurt(ship) and _can_seal(bay, ship):
+		return bay
+	return null
+
+
+## The bay of the trip that runs (PilotAI.trip_bay), or null. It is dropped when the breach it was chosen for is sealed
+## (chosen for none: when no engine, aimed gun or cockpit is under half health), when it is dead, or when the ship has
+## been inside its range without its drone for LifeData.BAY_WAIT_S in sum over the trip; that last bay is not chosen again in
+## this trip.
+func _trip_bay(ship: Ship) -> RepairBay:
+	var brain := ai
+	if not is_instance_valid(brain.trip_bay):
+		return null
+	var bay := brain.trip_bay
+	var holed := HurtRule.holes(ship) > 0
+	if holed:
+		brain.trip_holed = true
+	var over := not bay.alive or (not holed and (brain.trip_holed or not HurtRule.bay_hurt(ship, true)))
+	var inside := ship.global_position.distance_to(bay.global_position) <= float(Structures.REPAIR_BAY["range"])
+	var waits := not over and inside and not _can_seal(bay, ship)
+	# The time since a look that found the ship waiting counts, whatever this one finds.
+	if brain.bay_wait >= 0:
+		brain.bay_waited += brain.world.tick_count - brain.bay_wait
+	brain.bay_wait = brain.world.tick_count if waits else -1
+	if waits and brain.bay_waited >= LifeData.BAY_WAIT_S * 60:
+		brain.bay_left = bay
+		brain.bay_waited = 0
+		over = true
+	if not over:
+		return bay
+	brain.trip_bay = null
+	brain.bay_wait = -1
+	return null
+
+
+## May the drone of `bay` seal `ship` now: the bay repairs, and a live drone of it has no patient or has this ship.
+func _can_seal(bay: RepairBay, ship: Ship) -> bool:
+	if not bay.can_repair():
+		return false
+	for d: Variant in bay.drones:
+		if not is_instance_valid(d) or not (d as RepairDrone).alive:
+			continue
+		var patient: Variant = (d as RepairDrone).target
+		if patient == null or not is_instance_valid(patient) or patient == ship or not (patient as Unit).alive:
+			return true
+	return false
+
+
 ## Retreat and home states: shoot only what is within 900 while we leave,
-## and fly to a repair bay (only when retreating, and only when the bay is
-## less than 60% as far as the mothership) or else to 200 past the
+## and fly to a repair bay (only when retreating, and only a bay home_bay()
+## answers) or else to 200 past the
 ## mothership's bow (its front end), asking to dock once close to its hull.
 func think_home(ship: Ship, ms: Mothership) -> void:
+	set_helping(false)
 	var brain := ai
 	var c := ship.controls
 	# Feature hooks: Recall (channel a recall far from home, and hold still
@@ -685,12 +878,13 @@ func think_home(ship: Ship, ms: Mothership) -> void:
 		if f.has_method("ai_think_home") and f.ai_think_home(brain, ship, ms):
 			return
 	brain.target = brain.targeting.pick_target(ship, 900.0)
-	var bay := brain.world.best_bay(ship.team, ship.global_position)
-	# Big ships can't fly into the jungle: a bay anchored there is out of
-	# their reach (they'd pin themselves on the rocks).
-	if bay != null and not ship.is_small() and not brain.world.map.in_open_lane(bay.global_position):
-		bay = null
-	if brain.state == "retreat" and bay != null and bay.global_position.distance_to(ship.global_position) < ms.global_position.distance_to(ship.global_position) * 0.6:
+	var bay := home_bay(ship, ms) if brain.state == "retreat" else null
+	# The bay of a trip is chosen once.
+	if bay != null and _minds_bay(ship) and not is_instance_valid(brain.trip_bay):
+		brain.trip_bay = bay
+		brain.trip_holed = HurtRule.holes(ship) > 0
+		brain.bay_wait = -1
+	if bay != null:
 		brain.goal = bay.global_position
 	else:
 		brain.goal = ms.global_position + Vector2.from_angle(ms.rotation) * (ms.half_len + 200.0)

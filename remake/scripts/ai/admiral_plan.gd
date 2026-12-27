@@ -70,10 +70,16 @@ static func next_step(ts: TeamState, lookahead: float = LOOKAHEAD, front: Array 
 	var plan: Array = PLAN if ts.plan_override.is_empty() else ts.plan_override
 	if ts.plan_hook.is_valid():
 		plan = ts.plan_hook.call(ts, plan)
+	# With a human pilot in the match every computer Admiral takes the Light
+	# Bomber's own research first, so neither side pays for it alone. It is asked
+	# at each call (a seat can change hands) and goes ahead of a preset's steps.
+	var ahead: Array = front
+	if TeamView.human_pilot_in_match(ts.world):
+		ahead = [["t", "lancetTorps"]] + front
 	# A preset's own steps go in front of whatever order that left.
-	var front_size := front.size()
+	var front_size := ahead.size()
 	if front_size > 0:
-		plan = front + plan
+		plan = ahead + plan
 	var place := -1
 	for s: Array in plan:
 		place += 1

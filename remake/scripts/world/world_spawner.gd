@@ -19,23 +19,23 @@ extends RefCounted
 ## The pilot ship scene.
 const SHIP_SCENE := preload("res://scenes/entities/ship.tscn")
 ## The lane minion scene.
-const MINION_SCENE := preload("res://scenes/entities/minion.tscn")
+var MINION_SCENE: PackedScene = load("res://scenes/entities/minion.tscn")
 ## The turret scene.
-const TURRET_SCENE := preload("res://scenes/entities/turret.tscn")
+var TURRET_SCENE: PackedScene = load("res://scenes/entities/turret.tscn")
 ## The defense post scene.
-const POST_SCENE := preload("res://scenes/entities/defense_post.tscn")
+var POST_SCENE: PackedScene = load("res://scenes/entities/defense_post.tscn")
 ## The repair bay scene.
-const BAY_SCENE := preload("res://scenes/entities/repair_bay.tscn")
+var BAY_SCENE: PackedScene = load("res://scenes/entities/repair_bay.tscn")
 ## The repair drone scene.
-const REPAIR_DRONE_SCENE := preload("res://scenes/entities/repair_drone.tscn")
+var REPAIR_DRONE_SCENE: PackedScene = load("res://scenes/entities/repair_drone.tscn")
 ## The mining drone scene.
-const MINING_DRONE_SCENE := preload("res://scenes/entities/mining_drone.tscn")
+var MINING_DRONE_SCENE: PackedScene = load("res://scenes/entities/mining_drone.tscn")
 ## The ward scene.
-const WARD_SCENE := preload("res://scenes/entities/ward.tscn")
+var WARD_SCENE: PackedScene = load("res://scenes/entities/ward.tscn")
 ## The derelict (jungle monster) scene.
-const DERELICT_SCENE := preload("res://scenes/entities/derelict.tscn")
+var DERELICT_SCENE: PackedScene = load("res://scenes/entities/derelict.tscn")
 ## The snub fighter scene.
-const SNUB_SCENE := preload("res://scenes/entities/snub_fighter.tscn")
+var SNUB_SCENE: PackedScene = load("res://scenes/entities/snub_fighter.tscn")
 
 ## The world the new units go into.
 var world: World

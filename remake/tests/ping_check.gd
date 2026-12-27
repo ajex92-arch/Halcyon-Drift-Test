@@ -393,6 +393,9 @@ func _answer_at(brain: PilotAI, ship: Ship, slot: int, distance: float) -> Ping:
 	brain.state = "lane"
 	ship.global_position = Vector2(distance, 0.0)
 	var o := _order_to(slot)
+	# The tick in _order_to() moved the ship (its own speed, and on Halcyon Trace the push of the rocks that lie at these
+	# places of the map's edge): put it back, so the distance the pilot judges is exactly `distance`.
+	ship.global_position = Vector2(distance, 0.0)
 	PilotPings.think(world, ship, brain)
 	return o
 

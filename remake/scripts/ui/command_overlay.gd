@@ -22,10 +22,10 @@ extends Node2D
 ## Orders: every order is `world.orders.submit(Order.make(kind, team, ADMIRAL_SEAT, true, ...))`. The smart
 ## right-click (smart_order_at; with Shift the order is added to the squadron's list, with Ctrl put first) sends Move for a click on open ground, Attack for a click on an enemy unit the
 ## team sees (the enemy mothership too), Escort for a friendly ship and Defend for a structure of ours; our mothership says
-## "Retreat: later stage" and sends nothing. The answer of the last click is in `result_text`
+## "Retreat: unavailable" and sends nothing. The answer of the last click is in `result_text`
 ## (the card prints it) and arrives by `result_changed`.
 ## This node lives under World (not under the HUD), so it draws in world positions and gets the clicks the
-## HUD's buttons didn't take, before the ship's guns do. For everyone it also draws the team's rally waypoint
+## HUD's buttons didn't take, before the ship's guns do. For everyone it also draws the team's waypoint
 ## (CommandOverlayDraw does all the drawing).
 ##
 ## WHO USES IT: Hud makes it from scenes/ui/command_overlay.tscn (hud.overlay). AdmiralBoard arms tools and uses
@@ -35,6 +35,9 @@ extends Node2D
 
 ## The selection changed (a squadron added, removed, narrowed to, cleared).
 signal selection_changed
+## The selection shrank by itself (a selected squadron docked or died), not by the player's doing: `was` is what it held.
+## Sent before selection_changed.
+signal selection_shrunk(was: Array[int])
 ## The answer line (result_text) changed.
 signal result_changed
 
@@ -43,11 +46,11 @@ signal result_changed
 const TOOL_TEXT := {
 	"bay": "Click where the repair bay should anchor",
 	"ward": "Click a spot your team can see to place a ward",
-	"waypoint": "Click to set the rally waypoint",
+	"waypoint": "Click to set the waypoint",
 	"move": "Click a spot in a lane to move the mothership",
 	"rally": "Click where new ships should gather",
 	"turret": "Click a resource node to build a turret there",
-	"torpedo": "Click one of your inner turret sites to build a torpedo turret",
+	"torpedo": "Pick your inner or inhibitor site to build a torpedo turret",
 	"verb_move": "Click where the selected squadrons should move",
 	"verb_defend": "Click a point or one of your units or structures for the squadrons to defend",
 	"verb_escort": "Click a friendly ship for the squadrons to escort",
@@ -69,6 +72,18 @@ var tool := ""
 var sel_squads: Array[int] = []
 ## Is our mothership selected?
 var sel_base := false
+## The id of the ore node whose drone box is open, "" for none. A left click on an ore field sets it (_release()); tidy(),
+## the command view and the box (DroneBox) clear it.
+var drone_node := ""
+## The id of the ship item of the build list that is picked: orders go to it as its first order (pick_build()). "" for none.
+## Never set together with a map selection.
+var build_pick := ""
+## The picked item itself: it names its squad record once it has started, and still does after it has left the list.
+var _pick_item: Dictionary = {}
+## True after the picked item was cancelled: the card keeps its Orders page until the player's next click or key.
+var page_held := false
+## The mark of a picked row's first order as last drawn (OrderLines.first_line; the drawing writes it, a test reads it).
+var first_shown := {}
 ## The sticky Add toggle: every click and box adds to the selection (the Shift route for the mouse only).
 var add_mode := false
 ## The mode the next order of the squadron cells carries: "replace" (the plain order), or "append" and "front" after the Then
@@ -83,6 +98,8 @@ var result_ok := true  # false: a refusal (shown with the danger triangle)
 ## whether one has been picked.
 var rally_spot := Vector2i.ZERO
 var rally_set := false  # true once a spot was picked
+## The command view's yard settings (set by CommandView.setup()): a spot clicked with the rally tool switches them to it.
+var yard: Dictionary = {}
 ## Where a box-select drag started (world position), or Vector2.INF
 ## ("infinity", meaning no box is being drawn).
 var _drag_from := Vector2.INF
@@ -141,11 +158,11 @@ func select_allowed() -> bool:
 	return can_command() and (world.teams[team].admiral_docked or world.mode3())
 
 
-## Arm tool `t`, so the next map click uses it. The verb "verb_move" needs a selection first.
+## Arm tool `t`, so the next map click uses it. The verb "verb_move" needs a selection (or a picked build row) first.
 func arm(t: String) -> void:
 	if not can_command():
 		return
-	if t.begins_with("verb_") and sel_squads.is_empty():
+	if t.begins_with("verb_") and sel_squads.is_empty() and build_pick == "":
 		say("Select squadrons first", false)
 		return
 	tool = t
@@ -169,6 +186,11 @@ func hint() -> String:
 ## orders that feature modules add, see CommandOrders) the order's hint,
 ## else "Click the map".
 func tool_text() -> String:
+	if build_pick != "" and tool == "verb_defend":
+		return "Click what the ships you picked should defend"  # the long line is cut off under the card
+	if build_pick != "" and TOOL_TEXT.has(tool):
+		# A picked build row has no selected squadrons: the orders are for the ships that were picked.
+		return str(TOOL_TEXT[tool]).replace("selected squadrons", "ships you picked").replace("the squadrons", "the ships you picked")
 	if TOOL_TEXT.has(tool):
 		return TOOL_TEXT[tool]
 	var h := CommandOrders.hint(world, tool)
@@ -195,14 +217,14 @@ func blocker_at(p: Vector2) -> String:
 				b = "Too big for the jungle: pick a lane or the base"
 			return b
 		"verb_move", "verb_defend", "verb_escort", "verb_push", "verb_merge", "verb_goal":
-			if sel_squads.is_empty():
+			if sel_squads.is_empty() and build_pick == "":
 				return "Select squadrons first"
 			if not Rect2(0.0, 0.0, MapLayout.W, MapLayout.H).has_point(p):
 				return "Outside the map"
 		"turret", "torpedo":
 			var n := node_at(p, tool == "torpedo")
 			if n == null:
-				return "Click a resource node" if tool == "turret" else "Click one of your inner turret sites"
+				return "Click a resource node" if tool == "turret" else "Pick your inner or inhibitor site"
 			return cmd.turret_blocker(team, n.node_id, "torp" if tool == "torpedo" else "pd")
 		_:
 			# An order that a feature module added (CommandOrders).
@@ -227,11 +249,16 @@ func node_at(p: Vector2, torpedo_only: bool) -> ResourceNode:
 	return best
 
 
+## With a turret tool and the pointer on the minimap the world preview is not drawn: the minimap lights the site itself.
+func preview_hidden() -> bool:
+	return (tool == "turret" or tool == "torpedo") and get_viewport().gui_get_hovered_control() is Minimap
+
+
 ## Carry out the armed tool at world point `p` (a map click or a minimap
 ## click). AdmiralCommand returns "" when the order worked: then the tool
 ## is used up. On a refusal the tool stays armed so the Admiral can try
-## another spot.
-func apply_at(p: Vector2) -> void:
+## another spot. `site` is the resource node a minimap click already chose for a turret tool (Minimap.site_at()).
+func apply_at(p: Vector2, site: ResourceNode = null) -> void:
 	if not can_command():
 		disarm()
 		return
@@ -256,8 +283,9 @@ func apply_at(p: Vector2) -> void:
 			# Not an order: the production panel and the card use the spot when they buy ships.
 			rally_spot = at
 			rally_set = true
+			yard["rally"] = "point"
 		"turret", "torpedo":
-			var n := node_at(p, tool == "torpedo")
+			var n := site if site != null else node_at(p, tool == "torpedo")
 			if n == null:
 				msg = blocker_at(p)
 			else:
@@ -280,8 +308,8 @@ func apply_at(p: Vector2) -> void:
 ## left click (apply_at) and the main view's right click, so the match log carries it. Move only, never Attack, even when
 ## an attack verb is armed (that verb is put away and the click is a Move). With nothing selected it sends nothing and says
 ## "Select squadrons first". With the setting "Minimap orders" off (Minimap.orders_on) it sends nothing and says so. The
-## camera stays put (the minimap moves it only for a left click).
-func order_at(p: Vector2) -> void:
+## camera stays put (the minimap moves it only for a left click). `mode` is click_mode() of the click: the map's Shift and Ctrl.
+func order_at(p: Vector2, mode: String = "replace") -> void:
 	if tool != "":
 		var attack := tool.begins_with("verb_attack") or tool.begins_with("attack")
 		disarm()
@@ -292,6 +320,9 @@ func order_at(p: Vector2) -> void:
 	if not Minimap.orders_on:
 		say("Minimap orders are off (pause menu)", false)
 		return
+	# With nobody to take the order nothing is sent, so no mode may stay behind for the next one.
+	if mode != "replace" and (not sel_squads.is_empty() or build_pick != ""):
+		next_mode = mode
 	RtsSquadOrders.send(self, OrderKinds.MOVE, "point", Order.point(p), sel_squads, "Move")
 
 
@@ -299,6 +330,7 @@ func order_at(p: Vector2) -> void:
 
 ## Replace the selection with squadrons `ids` and the mothership `base`, or (with `add`) add them to it.
 func set_selection(ids: Array[int], base: bool, add: bool = false) -> void:
+	drop_pick()
 	var before := _signature()
 	if add:
 		for id in ids:
@@ -313,6 +345,7 @@ func set_selection(ids: Array[int], base: bool, add: bool = false) -> void:
 
 ## Toggle one squadron in or out of the selection (Shift+click).
 func toggle_squad(id: int) -> void:
+	drop_pick()
 	var before := _signature()
 	if sel_squads.has(id):
 		sel_squads.erase(id)
@@ -323,6 +356,7 @@ func toggle_squad(id: int) -> void:
 
 ## Toggle the mothership in or out of the selection (Shift+click on it).
 func toggle_base() -> void:
+	drop_pick()
 	var before := _signature()
 	sel_base = not sel_base
 	_changed(before)
@@ -335,8 +369,35 @@ func remove_squad(id: int) -> void:
 	_changed(before)
 
 
+## Pick the ship item `id` of the build list: orders now go to it (RtsSquadOrders.send()), and the map selection is dropped.
+func pick_build(id: String) -> void:
+	var before := _signature()
+	sel_squads.clear()
+	sel_base = false
+	add_mode = false
+	build_pick = id
+	page_held = false
+	_pick_item = (world.teams[team] as TeamState).production.find(id)
+	# Merge needs ships that exist.
+	if tool == "verb_merge":
+		disarm()
+	_changed(before)
+
+
+## End the pick of a build row. The map selection is not touched (with no pick this does nothing at all).
+func drop_pick() -> void:
+	if build_pick == "":
+		return
+	var before := _signature()
+	build_pick = ""
+	if tool.begins_with("verb_") and sel_squads.is_empty():
+		disarm()
+	_changed(before)
+
+
 ## Empty the selection (a click on empty map, Esc's last step). The sticky Add switches off with it.
 func clear_selection() -> void:
+	drop_pick()
 	var before := _signature()
 	sel_squads.clear()
 	sel_base = false
@@ -362,20 +423,42 @@ func selected_records() -> Array[Squad]:
 	return out
 
 
-## Drop the squadrons that no longer exist or have no ship alive from the selection.
+## Drop the squadrons that no longer exist or have no ship alive from the selection, and close the drone box once
+## something is selected, a tool is armed or a map click may not select.
 func tidy() -> void:
+	if drone_node != "" and (not sel_squads.is_empty() or sel_base or build_pick != "" or tool != "" or not select_allowed()):
+		drone_node = ""
+	# A picked build row ends when its item leaves the list (launched or cancelled).
+	if world != null and build_pick != "" and (world.teams[team] as TeamState).production.find(build_pick).is_empty():
+		_end_pick()
 	if world == null or sel_squads.is_empty():
 		return
 	var live := RtsSelect.live_ids(world, team, sel_squads)
 	if live.size() != sel_squads.size():
 		var before := _signature()
+		var was := sel_squads
 		sel_squads = live
+		selection_shrunk.emit(was)
 		_changed(before)
+
+
+## The picked item has left the list. Launched: its squadron becomes the map selection, so the next click or key goes to
+## it. Cancelled: nothing is selected, and the card keeps its Orders page (page_held), so the next key buys nothing.
+func _end_pick() -> void:
+	var born: Array[int] = [int(_pick_item.get("squad", 0))]
+	var live := RtsSelect.live_ids(world, team, born)
+	var before := _signature()
+	build_pick = ""
+	sel_squads = live
+	page_held = live.is_empty()
+	if live.is_empty() and tool.begins_with("verb_"):
+		disarm()
+	_changed(before)
 
 
 ## The selection as one text, to tell whether it changed.
 func _signature() -> String:
-	return "%s/%s" % [str(sel_squads), str(sel_base)]
+	return "%s/%s/%s" % [str(sel_squads), str(sel_base), build_pick]
 
 
 ## Send selection_changed when the selection differs from `before`; the Add toggle goes off when it empties.
@@ -390,7 +473,7 @@ func _changed(before: String) -> void:
 
 ## Say `text` on the card's result line (`ok` false for a refusal).
 func say(text: String, ok: bool = true) -> void:
-	result_text = text
+	result_text = Rules.display_label(text)
 	result_ok = ok
 	result_changed.emit()
 
@@ -404,6 +487,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if world == null or not is_admiral():
 		return
 	if event is InputEventMouseButton:
+		# A launch in this very frame counts first: the click then goes to the new squadron.
+		tidy()
 		var mb := event as InputEventMouseButton
 		var p := get_global_mouse_position()
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -420,9 +505,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if tool != "":
 				disarm()
 				get_viewport().set_input_as_handled()
-			elif select_allowed() and (not sel_squads.is_empty() or world.mode3()):
+			elif select_allowed() and (not sel_squads.is_empty() or build_pick != "" or world.mode3()):
 				# In mode 3 the click is swallowed even with nothing selected, so it never fires the special.
-				if not sel_squads.is_empty():
+				if not sel_squads.is_empty() or build_pick != "":
 					_right_click_order(mb, p)
 				get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _press_screen != Vector2.INF and not _dc_done:
@@ -433,16 +518,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_drag_to = get_global_mouse_position()
 
 
-## The right click with squadrons selected: Shift+right-click on the numbered dot of a waiting order takes that order off its list;
-## otherwise the smart order, plain (replace), with Shift added to the end of the list (append) and with Ctrl put first (front).
+## The right click with squadrons selected: Shift+right-click on the numbered dot of a waiting order takes that order off the list
+## of every selected squadron that has it; otherwise the smart order, plain (replace), with Shift added to the end of the list (append) and with Ctrl put first (front).
 func _right_click_order(mb: InputEventMouseButton, p: Vector2) -> void:
 	if mb.shift_pressed:
 		var dot := OrderLines.dot_at(self, p, RtsSquadOrders.view_px(world))
 		if not dot.is_empty():
-			RtsSquadOrders.remove_entry(self, int(dot[0]), int(dot[1]))
+			RtsSquadOrders.remove_at_dot(self, int(dot[0]), int(dot[1]))
 			return
-	var mode := "append" if mb.shift_pressed else ("front" if mb.ctrl_pressed else "replace")
-	RtsSquadOrders.smart_order_at(self, p, mode)
+	RtsSquadOrders.smart_order_at(self, p, click_mode(mb))
+
+
+## The list mode a right click's keys ask for, on the map and on the minimap: Shift adds to the end ("append"), Ctrl puts
+## first ("front"), neither replaces.
+static func click_mode(mb: InputEventMouseButton) -> String:
+	return "append" if mb.shift_pressed else ("front" if mb.ctrl_pressed else "replace")
 
 
 ## The left button went down on the map: note where (the click acts on release); a double-click acts now.
@@ -463,13 +553,31 @@ func _press(mb: InputEventMouseButton, p: Vector2) -> void:
 	_dc_done = true
 
 
-## The left button came up: a box takes what is inside it, a click takes what is under it (or clears).
+## The ore node a click at world point `p` opens the drone box for, "" for none: the nearest node with rocks within its
+## own size, or within the pick reach and 60 units more when that is wider. A turret site has no rocks.
+func drone_field_at(p: Vector2) -> String:
+	var px := 1.0 / maxf(0.0001, world.camera.zoom.x)
+	var best := ""
+	var best_d := maxf(MapLayout.NODE_RADIUS, RtsSelect.PICK_PX * px + 60.0)
+	for n: ResourceNode in world.nodes:
+		if n.ore.size() == 0:
+			continue
+		var d := n.global_position.distance_to(p)
+		if d <= best_d:
+			best_d = d
+			best = n.node_id
+	return best
+
+
+## The left button came up: a box takes what is inside it, a click takes what is under it (or clears). A plain click that
+## takes nothing on an ore field opens the drone box, except over the board and in a playback.
 func _release(mb: InputEventMouseButton, p: Vector2) -> void:
 	var was_box := _drag_from != Vector2.INF
 	var done := _dc_done
 	_press_screen = Vector2.INF
 	_drag_from = Vector2.INF
 	_dc_done = false
+	drone_node = ""
 	if done:
 		return
 	var adding := mb.shift_pressed or add_mode
@@ -499,6 +607,8 @@ func _release(mb: InputEventMouseButton, p: Vector2) -> void:
 		_:
 			if not adding:
 				clear_selection()
+				if not world.board_open and not world.orders.replaying and not world.orders.replaying_ai:
+					drone_node = drone_field_at(p)
 
 
 ## Every frame: ask Godot to redraw us (queue_redraw makes it call _draw), and find the squadron under the pointer

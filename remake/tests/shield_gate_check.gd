@@ -9,8 +9,8 @@ extends Node
 ## where time must pass. It checks:
 ##   - (a) a Fighter (shield 200, its own table: 56 in the front zone): a hit of 80 on the front zone empties it,
 ##     reaches neither the hull nor the armour, and starts a gate of gate_seconds();
-##   - the scale: a pool of 120 or fewer gets 0.33 s, 3,000 or more 2.25 s, a Battlecruiser
-##     2.25 s, in between a straight line (computed here from the constants);
+##   - the scale: a pool of 120 or fewer gets 0.33 s, 3,000 or more 0.75 s, a Battlecruiser
+##     0.75 s, in between a straight line (computed here from the constants);
 ##   - (b) during the gate a hit on that zone changes nothing anywhere; a hit on another zone
 ##     drains that zone and does not gate it;
 ##   - (c) the gate counts down in seconds and ends (a tick more or less), then a hit passes
@@ -137,7 +137,7 @@ func _keep(s: Unit) -> float:
 ## constants, so a wrong gate_seconds() shows).
 func _gate_for(pool: float) -> float:
 	var t := clampf((pool - 120.0) / (3000.0 - 120.0), 0.0, 1.0)
-	return 0.33 + t * (2.25 - 0.33)
+	return 0.33 + t * (0.75 - 0.33)
 
 
 ## A copy of the armour section hit points of `s`.
@@ -171,7 +171,7 @@ func _case_break() -> void:
 	_expect(s.shields.values[Rules.ZONE_FRONT] == 0.0, "(a) the front zone holds %s after a break" % s.shields.values[Rules.ZONE_FRONT])
 	var want := _gate_for(200.0)
 	_expect(absf(s.shields.gate_left[Rules.ZONE_FRONT] - want) < 1.0e-4, "(a) the gate is %s, wanted %s" % [s.shields.gate_left[Rules.ZONE_FRONT], want])
-	_expect(absf(s.shields.gate_seconds() - 0.38333) < 1.0e-3, "(a) a Fighter's gate_seconds() is %s, not about 0.383" % s.shields.gate_seconds())
+	_expect(absf(s.shields.gate_seconds() - 0.34167) < 1.0e-3, "(a) a Fighter's gate_seconds() is %s, not about 0.342" % s.shields.gate_seconds())
 	for z in [Rules.ZONE_REAR, Rules.ZONE_LEFT, Rules.ZONE_RIGHT]:
 		_expect(s.shields.gate_left[z] == 0.0 and absf(s.shields.values[z] - s.shields.cap(z)) < 1.0e-3, "(a) zone %d changed" % z)
 	print("shield_gate_check: (a) a Fighter's front zone broke by 80 on 56: hull took %.3f, gate %.4f s (the formula says %.4f)" % [took, s.shields.gate_left[Rules.ZONE_FRONT], want])
@@ -190,15 +190,15 @@ func _case_scale() -> void:
 	sh.setup(80.0, 10.0, 3.5)
 	_expect(absf(sh.gate_seconds() - 0.33) < 1.0e-6, "scale: a pool under 120 gives %s, not 0.33" % sh.gate_seconds())
 	sh.setup(3000.0, 10.0, 3.5)
-	_expect(absf(sh.gate_seconds() - 2.25) < 1.0e-6, "scale: a pool of 3000 gives %s, not 2.25" % sh.gate_seconds())
+	_expect(absf(sh.gate_seconds() - 0.75) < 1.0e-6, "scale: a pool of 3000 gives %s, not 0.75" % sh.gate_seconds())
 	sh.setup(5000.0, 10.0, 3.5)
-	_expect(absf(sh.gate_seconds() - 2.25) < 1.0e-6, "scale: a pool over 3000 gives %s, not 2.25" % sh.gate_seconds())
+	_expect(absf(sh.gate_seconds() - 0.75) < 1.0e-6, "scale: a pool over 3000 gives %s, not 0.75" % sh.gate_seconds())
 	# A capital, for real: a Battlecruiser's front zone breaks and gets the longest gate; a Scout the shortest.
 	var bc := _ship("battlecruiser")
 	var h0 := bc.hull
 	var took := _break_front(bc)
 	_expect(took == 0.0 and bc.hull == h0, "scale: the Battlecruiser's breaking hit hurt the hull (%.3f)" % took)
-	_expect(absf(bc.shields.gate_left[Rules.ZONE_FRONT] - 2.25) < 1.0e-4, "scale: the Battlecruiser's gate is %s, not 2.25" % bc.shields.gate_left[Rules.ZONE_FRONT])
+	_expect(absf(bc.shields.gate_left[Rules.ZONE_FRONT] - 0.75) < 1.0e-4, "scale: the Battlecruiser's gate is %s, not 0.75" % bc.shields.gate_left[Rules.ZONE_FRONT])
 	var sc := _ship("scout")
 	_break_front(sc)
 	_expect(absf(sc.shields.gate_left[Rules.ZONE_FRONT] - 0.33) < 1.0e-4, "scale: the Scout's gate is %s, not 0.33" % sc.shields.gate_left[Rules.ZONE_FRONT])
@@ -335,7 +335,7 @@ func _case_pierce() -> void:
 	ib.strength = 60.0
 	var took_b := b.take_hit(ib, 30.0)
 	_expect(took_a > 1.0 and absf(took_a - took_b) < 1.0e-4, "(e) a half pierce took %.4f, the piercing half alone takes %.4f" % [took_a, took_b])
-	_expect(absf((ha - a.hull) - took_a) < 1.0e-4, "(e) the hull lost %.4f, the hit reported %.4f" % [ha - a.hull, took_a])
+	_expect(_hull_took(a, ha, took_a), "(e) the hull lost %.4f, the hit reported %.4f" % [ha - a.hull, took_a])
 	print("shield_gate_check: (e) a full pierce never gates and is never swallowed; a half pierce that broke a zone hurt the hull by %.3f (the piercing half alone: %.3f)" % [took_a, took_b])
 	_put(s)
 	_put(a)
@@ -417,6 +417,15 @@ func _case_pools() -> void:
 	_put(bay)
 
 
+## True when the hull of `u`, which read `before`, shows the hit that reported `took`. A ship that dies by function
+## (damage_model on) has its hull written from the parts' meter, so there it only has to drop; on the others it drops
+## by exactly the damage the hit reported.
+func _hull_took(u: Unit, before: float, took: float) -> bool:
+	if u.by_function:
+		return u.hull < before
+	return absf((before - u.hull) - took) < 1.0e-4
+
+
 ## Every zone's gate time added up.
 func _gates(sh: ShieldZones) -> float:
 	return sh.gate_left[0] + sh.gate_left[1] + sh.gate_left[2] + sh.gate_left[3]
@@ -428,7 +437,7 @@ func _case_no_shield() -> void:
 	s.shields = null
 	var h0 := s.hull
 	var took := s.take_hit(_note(_front()), 20.0)
-	_expect(took > 1.0 and absf((h0 - s.hull) - took) < 1.0e-4, "(h) a unit with no shield took %.3f" % took)
+	_expect(took > 1.0 and _hull_took(s, h0, took), "(h) a unit with no shield took %.3f, the hull lost %.3f" % [took, h0 - s.hull])
 	# A shield that was empty before the hit: the hit passes whole, no gate.
 	var e := _ship("fighter")
 	var c := _ship("fighter")

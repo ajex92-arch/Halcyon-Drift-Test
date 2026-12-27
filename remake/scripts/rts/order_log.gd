@@ -16,10 +16,13 @@ extends RefCounted
 ##   wings= is the wing the human's seat gets, cwings= is 1 when the computer pilots' seats get one: Squads;
 ##   play= and opts= are the switches that change the match, screen= the ones that only change what the
 ##   human sees; build= is the build that wrote the log: BuildId. A v1 log has none of play, opts, screen.)
+##   A match played on a map other than the standard one also has map=<id> (the --map launch option) after screen=
+##   and before practice= and fp0=; a standard match's header has no such word, so it is the text it always was.
 ##   o <apply_tick> <team> <seat> <h|a|t> <id> <KIND> <json> <ok or reason code>   (see Order)
 ##   c <tick> <seat> <aim> <face> <forward> <strafe> <flags> <focus> <energy>   a human pilot's flight controls
 ##   b <tick> <seat> <command> <json arguments> <ok or refused>   a command the human gave on a screen
 ##   f <tick> <team> <op> <word> <word>   a decision of the computer Admiral about its own ship (AdmiralField)
+##   i <tick> <team> <seat> <KIND> <reason code>   a person's order that was refused as it was given
 ##   h <tick> <units> <hash8>      the fingerprint at the top of that tick, every 300 ticks
 ##   end <tick> <units> <hash8>    the last line, written once
 ## (The c and b lines are described in HumanLines and docs/RTS_ORDERS.md: a c line is written only
@@ -96,6 +99,12 @@ static func make_header(w: World) -> String:
 		"wings=%s" % Squads.wings_text(), "cwings=%d" % Squads.cwings_flag(),
 		"play=%s" % play_word(), "opts=%s" % opts_word(), "screen=%s" % screen_word(),
 	]))
+	# The map: named only for a match played on a map other than the standard one (the launch option --map), so a
+	# standard match's header is the text it always was. An option that asks for the standard map, or names a map
+	# that cannot be loaded, plays the standard map and adds no word.
+	var map_id: Variant = Game.opt("map")
+	if WorldSetup.read_map_option(map_id)["plan"] != null:
+		parts.append("map=%s" % str(map_id))
 	# A practice range is marked from its first tick: who else is on the map (the switches' presses are
 	# the log's own PRACTICE order lines). A normal match's header has no such word.
 	if w.practice:
@@ -141,6 +150,12 @@ static func opts_word() -> String:
 	var items := PackedStringArray()
 	for key: String in ReplayOptions.SIM_OPTIONS:
 		var v: Variant = Game.opt(key)
+		if key == "parts":
+			# The ships' parts switch is written whenever it was typed, off as well as on: "off", "0"
+			# and "false" all mean off, and the line below would drop two of them.
+			if v != null:
+				items.append("parts:on" if Rules.parts_on() else "parts:off")
+			continue
 		if v == null or str(v) == "false" or str(v) == "0":
 			continue
 		items.append(key if v is bool else "%s:%s" % [key, str(v)])
@@ -168,6 +183,15 @@ func record(o: Dictionary, code: String) -> void:
 	if not is_open():
 		return
 	_add(Order.to_line(o, code))
+
+
+## Add an `i` line: order `o` of a person was refused as it was given, with the reason `code`, when `tick` ticks had
+## been taken. Only what the playback needs to file the same happening: tick, team, seat, kind and reason.
+func refusal(tick: int, o: Dictionary, code: String) -> void:
+	if not is_open():
+		return
+	var kind := str(o.get("kind", ""))
+	_add("i %d %d %d %s %s" % [tick, int(o["team"]), int(o["seat"]), kind if kind != "" else "-", code])
 
 
 ## Add a `c` line: the flight controls `c` of the human pilot in `seat`, as the ship uses them on
@@ -252,6 +276,8 @@ static func fingerprint(w: World) -> String:
 	for t in 2:
 		parts.append("tr%d:%d" % [t, roundi(w.teams[t].treasury)])
 	parts.append("proj:%d" % w.projectiles.count())
+	# Abandon ship: the countdowns and the wrecks, only while there are any.
+	parts.append_array(ShipWreck.marks(w))
 	# Join it all into one long text and hash it (%08x = 8 hex digits).
 	var s := "|".join(parts)
 	return "%d units, %08x" % [w.units.size(), hash(s)]
@@ -268,11 +294,11 @@ static func fingerprint_pair(w: World) -> String:
 ## result words, "controls": the `c` lines in file order, each [tick, seat, text after the seat],
 ## "commands": the `b` lines in file order (HumanLines.parse_command), "field": the `f` lines in file
 ## order ({"field": true, "apply_tick", "team", "op", "a", "b", "after": how many order lines the file
-## has before it}), "hashes": tick ->
+## has before it}), "refusals": the `i` lines in file order as order records that carry "refused" (the reason), "hashes": tick ->
 ## "<units> <hash8>", "end": the end line's "<tick> <units> <hash8>" or "", "last_tick": the
 ## highest tick any line names}. An unreadable file gives an empty header.
 static func read(file_path: String) -> Dictionary:
-	var out := {"header": "", "head": {}, "version": 1, "orders": [], "results": [], "controls": [], "commands": [], "field": [], "hashes": {}, "end": "", "last_tick": 0}
+	var out := {"header": "", "head": {}, "version": 1, "orders": [], "results": [], "controls": [], "commands": [], "field": [], "refusals": [], "hashes": {}, "end": "", "last_tick": 0}
 	var f := FileAccess.open(file_path, FileAccess.READ)
 	if f == null:
 		return out
@@ -310,6 +336,12 @@ static func read(file_path: String) -> Dictionary:
 				(out["field"] as Array).append({"field": true, "apply_tick": int(fw[1]), "team": int(fw[2]), "op": fw[3],
 					"a": "" if fw[4] == "-" else fw[4], "b": "" if fw[5] == "-" else fw[5], "after": (out["orders"] as Array).size()})
 				last = maxi(last, int(fw[1]))
+		elif line.begins_with("i "):
+			var iw := line.split(" ", false)
+			if iw.size() >= 6:
+				(out["refusals"] as Array).append({"refused": iw[5], "apply_tick": int(iw[1]), "team": int(iw[2]), "seat": int(iw[3]), "human": true,
+					"kind": iw[4], "id": 0, "subjects": [], "target_kind": "none", "target": 0})
+				last = maxi(last, int(iw[1]))
 		elif line.begins_with("h "):
 			var w := line.split(" ", false)
 			if w.size() >= 4:

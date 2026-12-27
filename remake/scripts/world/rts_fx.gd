@@ -79,7 +79,7 @@ static func _slide(world: World, e: Dictionary, k: float) -> void:
 		return
 	var eased := k * k * (3.0 - 2.0 * k)
 	var missing := (Vector2(e["from"]) - Vector2(e["to"])) * (1.0 - eased)
-	visual.global_position = ship.global_position + missing
+	visual.global_position = CameraRig.pos(ship) + missing
 
 
 ## The warp streak at progress `k` (0 at the edge, 1 at the spot).

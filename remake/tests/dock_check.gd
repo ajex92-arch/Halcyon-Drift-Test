@@ -48,6 +48,18 @@ const LABELS := {
 	"D25": "refit: a held finished refit keeps the squadron inside and nothing relaunches it",
 	"D26": "inside: with some ships aboard and some still out every order but a stance or a formation is refused Already docked and the retreat goes on",
 	"D27": "dock: the last ship in space dying while others are aboard completes the dock: state 4, a refit item for the dead ship",
+	"D28": "pull-back: a human Admiral's squadron of 3 that lost one ship (2 living) fights on: no Retreat stands",
+	"D29": "pull-back: a human Admiral's squadron down to its last ship (peak 3) gets a standing Retreat by itself, its goal kept, the note read, one squadron_retreating event",
+	"D30": "pull-back: the squadron that pulled back docks, the refit item is made for the 2 missing ships and it launches with 3 and its goal",
+	"D31": "pull-back: Cancel retreat after the automatic Retreat is accepted and the squadron is not sent home again (the hold)",
+	"D32": "pull-back: a computer Admiral's squadron down to its last ship gets no Retreat from this rule",
+	"D33": "pull-back: a squadron of one big ship (max_members 1) is not covered",
+	"D34": "pull-back: a squadron with a ship aboard, or one already under a Retreat, gets no second squadron_retreating event",
+	"D35": "pull-back: a squadron of 3 under a Move with an order waiting is left as it is",
+	"D36": "pull-back: a fresh one-ship purchase on a human team does not retreat, dock or refit (the peak is 1)",
+	"D37": "pull-back: Launch now at one ship does not send the survivor home again (no second dock)",
+	"D38": "pull-back: a manual Retreat at 2 ships then a loss to 1 and Cancel retreat: the squadron is not sent home again",
+	"D39": "pull-back (known limit): a deputy's Move after the automatic Retreat reads as a cancel: the Move stands and the hold is set",
 }
 ## The most ticks a case waits for a dock, a launch or a refit.
 const BUDGET := 6000
@@ -75,6 +87,10 @@ var RH: Variant = null
 var _skipped: Array = []
 ## The result of the first half of D11 (a ship shot on the way), kept for the second half.
 var _d11a := false
+## How many of the pull-back cases D29, D30, D31 and D39 found the rule's note (auto true) while the Retreat stood.
+var _reached := 0
+## The event cursor a pull-back case took just before it took ships out.
+var _cur := 0
 
 
 ## main.gd calls this once, right after the World is built.
@@ -137,8 +153,22 @@ func _run() -> void:
 		await _case_d25()
 		await _case_d26()
 		await _case_d27()
+		await _case_r1()
+		await _case_r2()
+		await _case_r3()
+		await _case_r4()
+		await _case_r5()
+		await _case_r7()
+		await _case_r8()
+		await _case_r9()
+		await _case_r11()
+		await _case_r12()
+		await _case_r13()
+		await _case_r14()
 		_check("no case is skipped", _skipped.is_empty(), "skipped: %s" % str(_skipped))
 	_reset()
+	# The REACHED counter: how many of the four cases that read the note saw it (auto true) while the Retreat stood.
+	print("dock_check REACHED auto_retreat: %d of 4" % _reached)
 	print("dock_check: %d checks, %d failures" % [checks, fails])
 	if fails == 0:
 		print("dock_check: 0 failures")
@@ -495,7 +525,7 @@ func _case_d08() -> void:
 	var cap := _prod(0).capacity
 	var it := _refit_item(sq)
 	var text := _prod(0).state_text(it) if not it.is_empty() else ""
-	_check("D08", not it.is_empty() and str(it["why"]) == "ore" and cap.reserved == 0 and text.begins_with("waiting: ore") and sq.state == 5 and _aboard(sq) == 2, "why '%s', reserved %d, text '%s', state %d, aboard %d" % [str(it.get("why", "")), cap.reserved, text, sq.state, _aboard(sq)])
+	_check("D08", not it.is_empty() and str(it["why"]) == "ore" and cap.reserved == 0 and text.begins_with("waiting: funds") and sq.state == 5 and _aboard(sq) == 2, "why '%s', reserved %d, text '%s', state %d, aboard %d" % [str(it.get("why", "")), cap.reserved, text, sq.state, _aboard(sq)])
 	_reset()
 
 
@@ -984,6 +1014,255 @@ func _case_d26() -> void:
 	var waited := await _wait_docked(sq, 5)
 	_took("D26", waited)
 	_check("D26", refused and unchanged and s1 == "" and s2 == "" and waited >= 0 and sq.state == 4 and _aboard(sq) == 3, "answers %s, unchanged %s, stance '%s', formation '%s', docked after %d, state %d, aboard %d" % [str(answers), str(unchanged), s1, s2, waited, sq.state, _aboard(sq)])
+	_reset()
+
+
+# --- D28 to D39: the pull-back rule (a human Admiral's squadron leaves the fight at its last ship) -------------------
+
+## Does record `sq` stand under a Retreat?
+func _stands(sq: Squad) -> bool:
+	return str(sq.order.get("kind", "")) == OrderKinds.RETREAT
+
+
+## The pull-back note of record `sq` in its engine (an empty Dictionary when it has none): keys peak, auto and hold.
+func _note(sq: Squad) -> Dictionary:
+	var v: Variant = sq.engine.get("auto_retreat", {})
+	return v as Dictionary if v is Dictionary else {}
+
+
+## Make the team of `sq` a human Admiral's (the fixture sets "ai"; _reset sets it again).
+func _human(sq: Squad) -> void:
+	world.teams[sq.team].admiral = "human"
+
+
+## Kill the last `n` living ships of `sq`, quietly.
+func _lose(sq: Squad, n: int) -> void:
+	var ships := _ships(sq)
+	for i in mini(n, ships.size()):
+		world.combat.kill_silently(ships[ships.size() - 1 - i])
+
+
+## How many "squadron_retreating" events of squad `sq` were filed since `cursor`.
+func _retreats_since(cursor: int, sq: Squad) -> int:
+	return _events_since(cursor, "squadron_retreating").filter(func(e: Dictionary) -> bool: return int((e["data"] as Dictionary).get("squad", -1)) == sq.id).size()
+
+
+## A squadron of 3 (a human Admiral's when `human`) that ran five ticks with all three, then lost two ships; waits up to three thinks for a
+## standing Retreat. The event cursor of the loss is in _cur.
+func _lost_two(human: bool = true) -> Squad:
+	var sq := _fresh()
+	if human:
+		_human(sq)
+	await _ticks(5)
+	_cur = world.events_rts.next_index(0)
+	_lose(sq, 2)
+	await _wait(func() -> bool: return _stands(sq), 1, 3 * SquadronRules.THINK_EVERY)
+	return sq
+
+
+## Count the case as REACHED when the Retreat stands and the note reads auto true.
+func _reach(sq: Squad) -> void:
+	if _stands(sq) and bool(_note(sq).get("auto", false)):
+		_reached += 1
+
+
+## D28 (R1): 3 ships, one lost (2 living): it fights on.
+func _case_r1() -> void:
+	var sq := _fresh()
+	_human(sq)
+	await _ticks(5)
+	var cursor := world.events_rts.next_index(0)
+	_lose(sq, 1)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	_check("D28", _ships(sq).size() == 2 and not _stands(sq) and _retreats_since(cursor, sq) == 0, "living %d, Retreat stands %s, retreating events %d" % [_ships(sq).size(), str(_stands(sq)), _retreats_since(cursor, sq)])
+	_reset()
+
+
+## D29 (R2): down to the last ship (peak 3): a Retreat by itself, the goal kept, the note, one event.
+func _case_r2() -> void:
+	var sq := await _lost_two()
+	var note := _note(sq)
+	_reach(sq)
+	var goal_ok := str(sq.goal.get("kind", "")) == OrderKinds.DEFEND
+	var n := _retreats_since(_cur, sq)
+	_check("D29", _stands(sq) and goal_ok and bool(note.get("auto", false)) and int(note.get("peak", 0)) == 3 and n == 1, "order %s, goal ok %s, note %s, retreating events %d" % [str(sq.order.get("kind", "")), str(goal_ok), str(note), n])
+	_reset()
+
+
+## D30 (R3): R2 carried on: the survivor docks, the refit item is for 2 ships, the squadron launches with 3 and its goal.
+func _case_r3() -> void:
+	var sq := await _lost_two()
+	_reach(sq)
+	var stood := _stands(sq)
+	var price := _price_for("fighter", 2)
+	world.teams[0].treasury = float(price) + 100.0
+	var rich := world.teams[0].treasury > float(price)
+	if not stood:
+		_check("D30", false, "no Retreat stands, order '%s', note %s" % [str(sq.order.get("kind", "")), str(_note(sq))])
+		_reset()
+		return
+	var docked := await _wait_docked(sq, 5)
+	await _ticks(3)
+	var it := _refit_item(sq)
+	var item_ok := not it.is_empty() and int(it.get("count", 0)) == 2
+	var out := await _wait(func() -> bool: return sq.member_uids.size() == 3 and _aboard(sq) == 0, 10)
+	var goal_ok := str(sq.goal.get("kind", "")) == OrderKinds.DEFEND
+	_check("D30", rich and docked >= 0 and item_ok and out >= 0 and goal_ok, "rich %s, docked after %d, item count %s, launched with 3 after %d (members %d), goal ok %s" % [str(rich), docked, str(it.get("count", 0)), out, sq.member_uids.size(), str(goal_ok)])
+	_reset()
+
+
+## D31 (R4): R2, then Cancel retreat: accepted, no Retreat for ten thinks, the hold is set, no new event.
+func _case_r4() -> void:
+	var sq := await _lost_two()
+	_reach(sq)
+	var stood := _stands(sq)
+	var cursor := world.events_rts.next_index(0)
+	var a := await _retreat(sq, {"cancel": 1})
+	var cleared := sq.order.is_empty()
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var again := _stands(sq)
+	var n := _retreats_since(cursor, sq)
+	var hold := bool(_note(sq).get("hold", false))
+	_check("D31", stood and a == "" and cleared and not again and n == 0 and hold, "stood before %s, cancel answer '%s', cleared %s, Retreat again %s, new events %d, hold %s, note %s" % [str(stood), a, str(cleared), str(again), n, str(hold), str(_note(sq))])
+	_reset()
+
+
+## D32 (R5): the R2 scene on a computer Admiral's team: no Retreat from this rule.
+func _case_r5() -> void:
+	var sq := await _lost_two(false)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var n := _retreats_since(_cur, sq)
+	_check("D32", _ships(sq).size() == 1 and not _stands(sq) and n == 0, "living %d, Retreat stands %s, events %d" % [_ships(sq).size(), str(_stands(sq)), n])
+	_reset()
+
+
+## D33 (R7): a squadron of one big ship (a record with max_members 1) is not covered: a flak frigate alone; and a record of 3 made max_members 1.
+func _case_r7() -> void:
+	var sq := _fresh("flak", 1)
+	_human(sq)
+	var mm := sq.max_members
+	await _ticks(5)
+	var cursor := world.events_rts.next_index(0)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var one_ok := mm == 1 and not _stands(sq) and _retreats_since(cursor, sq) == 0
+	var sq2 := _fresh()
+	_human(sq2)
+	await _ticks(5)
+	sq2.max_members = 1
+	var cursor2 := world.events_rts.next_index(0)
+	_lose(sq2, 2)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var two_ok := not _stands(sq2) and _retreats_since(cursor2, sq2) == 0
+	_check("D33", one_ok and two_ok, "flak: max_members %d, Retreat stands %s; 3 ships with max_members 1: Retreat stands %s" % [mm, str(_stands(sq)), str(_stands(sq2))])
+	_reset()
+
+
+## D34 (R8): a squadron with a ship aboard, and one already under a Retreat: no second "squadron_retreating" event.
+func _case_r8() -> void:
+	var sq := _fresh()
+	_human(sq)
+	await _ticks(5)
+	var cursor := world.events_rts.next_index(0)
+	_dock_now(sq, 1)
+	_lose(sq, 1)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var a_ok := _aboard(sq) == 1 and _ships(sq).size() == 1 and not _stands(sq) and _retreats_since(cursor, sq) == 0
+	var a_text := "aboard %d, living %d, Retreat stands %s, events %d" % [_aboard(sq), _ships(sq).size(), str(_stands(sq)), _retreats_since(cursor, sq)]
+	var sq2 := _fresh()
+	_human(sq2)
+	await _ticks(5)
+	await _retreat(sq2)
+	var cursor2 := world.events_rts.next_index(0)
+	_lose(sq2, 2)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var b_ok := _retreats_since(cursor2, sq2) == 0
+	_check("D34", a_ok and b_ok, "ship aboard: %s; under a Retreat: new events %d" % [a_text, _retreats_since(cursor2, sq2)])
+	_reset()
+
+
+## D35 (R9): 3 ships living under a Move far away with an order waiting: nothing changes.
+func _case_r9() -> void:
+	var sq := _fresh()
+	_human(sq)
+	await _ticks(5)
+	await _order(OrderKinds.MOVE, [sq.id], "point", Vector2i(_at() + Vector2(0.0, 5000.0)))
+	sq.order_list = [{"kind": OrderKinds.HOLD, "target_kind": "none", "target": 0, "tick": world.tick_count, "settings": {}}]
+	var cursor := world.events_rts.next_index(0)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var same := str(sq.order.get("kind", "")) == OrderKinds.MOVE and sq.order_list.size() == 1 and _ships(sq).size() == 3 and _retreats_since(cursor, sq) == 0
+	_check("D35", same, "order %s, list %d, living %d, events %d" % [str(sq.order.get("kind", "")), sq.order_list.size(), _ships(sq).size(), _retreats_since(cursor, sq)])
+	_reset()
+
+
+## D36 (R11): a fresh ONE-ship purchase on a human team (max_members 3) does not retreat, dock or refit.
+func _case_r11() -> void:
+	var sq := _fresh("fighter", 1)
+	_human(sq)
+	var cursor := world.events_rts.next_index(0)
+	await _ticks(5 * SquadronRules.THINK_EVERY)
+	var docked := _events_since(cursor, "squadron_docked").size()
+	_check("D36", sq.max_members == 3 and not _stands(sq) and _retreats_since(cursor, sq) == 0 and docked == 0 and _refit_item(sq).is_empty(), "max_members %d, Retreat stands %s, retreating events %d, docked events %d, refit item %s" % [sq.max_members, str(_stands(sq)), _retreats_since(cursor, sq), docked, str(not _refit_item(sq).is_empty())])
+	_reset()
+
+
+## D37 (R12): Launch now at one ship on a human team: the survivor launches alone and is not sent home again.
+func _case_r12() -> void:
+	var sq := _fresh()
+	_human(sq)
+	await _ticks(5)
+	var cursor := world.events_rts.next_index(0)
+	_lose(sq, 2)
+	await _retreat(sq)
+	world.teams[0].treasury = float(_price_for("fighter", 2)) + 100.0
+	var docked_at_wait := await _wait_docked(sq, 5)
+	await _ticks(3)
+	var it := _refit_item(sq)
+	var had_item := not it.is_empty()
+	var r := ""
+	if had_item:
+		r = world.orders.submit(Order.make(OrderKinds.CANCEL, 0, Rules.ADMIRAL_SEAT, true, {}, [], "item", str(it.get("id", ""))))
+	await _ticks(3)
+	var out := await _wait(func() -> bool: return sq.member_uids.size() == 1, 5)
+	await _ticks(_stay() + 120)
+	var docked_events := _events_since(cursor, "squadron_docked").size()
+	_check("D37", docked_at_wait >= 0 and had_item and r == "" and out >= 0 and not _stands(sq) and docked_events == 1 and _ships(sq).size() == 1, "docked after %d, item %s, answer '%s', launched after %d, Retreat stands %s, docked events %d, living %d" % [docked_at_wait, str(had_item), r, out, str(_stands(sq)), docked_events, _ships(sq).size()])
+	_reset()
+
+
+## D38 (R13): a manual Retreat at 2 ships, a loss to 1, Cancel retreat at once: not sent home again.
+func _case_r13() -> void:
+	var sq := _fresh()
+	_human(sq)
+	await _ticks(5)
+	_lose(sq, 1)
+	await _retreat(sq)
+	var cursor := world.events_rts.next_index(0)
+	await _ticks(2)
+	_lose(sq, 1)
+	var stood := _stands(sq)
+	# The Cancel goes in at once after the loss: no tick between them.
+	var a := await _retreat(sq, {"cancel": 1})
+	var cleared := sq.order.is_empty()
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var n := _retreats_since(cursor, sq)
+	_check("D38", stood and a == "" and cleared and not _stands(sq) and n == 0 and _ships(sq).size() == 1, "stood before %s, cancel answer '%s', cleared %s, Retreat again %s, new events %d, living %d" % [str(stood), a, str(cleared), str(_stands(sq)), n, _ships(sq).size()])
+	_reset()
+
+
+## D39 (R14, a pin of the known limit): the automatic Retreat, then a Move from the deputy seat: it reads as a cancel (hold true).
+func _case_r14() -> void:
+	var sq := await _lost_two()
+	_reach(sq)
+	var stood := _stands(sq)
+	var cursor := world.events_rts.next_index(0)
+	var r := world.orders.submit(Order.make(OrderKinds.MOVE, 0, OrderKinds.DEPUTY_SEAT, true, {}, [sq.id], "point", Vector2i(_at() + Vector2(0.0, 5000.0))))
+	print("dock_check: R14 deputy Move answer '%s'" % r)
+	await _ticks(2)
+	await _ticks(10 * SquadronRules.THINK_EVERY)
+	var moving := str(sq.order.get("kind", "")) == OrderKinds.MOVE
+	var n := _retreats_since(cursor, sq)
+	var hold := bool(_note(sq).get("hold", false))
+	_check("D39", stood and r == "" and moving and not _stands(sq) and n == 0 and hold, "Retreat stood before %s, Move answer '%s', Move stands %s, Retreat stands %s, new events %d, hold %s, note %s" % [str(stood), r, str(moving), str(_stands(sq)), n, str(hold), str(_note(sq))])
 	_reset()
 
 

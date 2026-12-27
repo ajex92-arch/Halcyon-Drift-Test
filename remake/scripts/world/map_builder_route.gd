@@ -25,8 +25,17 @@ extends RefCounted
 ## ends with the highest level of the links that touch it. The lanes and bases stay
 ## level 4. Other maps keep the small-only mark exactly as before.
 ##
+## A bent road (one a node's "via" made, see MapPlan) gets its dots leg by leg, so every
+## point of the road is a dot, and a link of such a road that a rock is in the way of (for
+## a ship of ROAD_PAD radius) is left out. Every other road is made as before.
+##
 ## WHO USES IT: only MapBuilder._run(), which makes one, calls run() once
 ## and throws it away. The finished graph is World.map.route.
+
+## How far (world units) a link of a bent road must keep from every rock's edge: the
+## radius of the largest corvette. A test holds it equal to the hull data.
+const ROAD_PAD := 44.0
+
 
 ## The map builder this part works for. We read its map (info) and fill
 ## in info.route.
@@ -122,14 +131,19 @@ func run() -> void:
 ## that two roads both make keeps the higher level.
 func _road_levels(g: RouteGraph, by_pos: Dictionary, info: MapInfo) -> void:
 	var made: Array = []
+	# Which roads are bent (see _is_bent()), in the order of "made".
+	var bent_road: Array = []
 	for pl: PackedVector2Array in info.jungle_paths:
 		var ids := PackedInt32Array()
-		if pl.size() != 2:
+		if _is_bent(pl):
+			ids = _leg_dots(g, by_pos, pl)
+		elif pl.size() != 2:
 			var total := Util.polyline_length(pl)
 			var steps := maxi(1, int(ceil(total / MapBuilder.PATH_NODE_STEP)))
 			for k in steps + 1:
 				ids.append(_node_at_level(g, by_pos, Util.polyline_at(pl, total * float(k) / float(steps)), 1))
 		made.append(ids)
+		bent_road.append(_is_bent(pl))
 	for pass_level: int in [1, 3]:
 		for i in made.size():
 			var lv := int(info.jungle_path_levels[i]) if i < info.jungle_path_levels.size() else 1
@@ -139,6 +153,8 @@ func _road_levels(g: RouteGraph, by_pos: Dictionary, info: MapInfo) -> void:
 			for k in range(1, ids.size()):
 				if pass_level == 3 and _linked_at(g, ids[k - 1], ids[k], 3):
 					continue
+				if bool(bent_road[i]) and _rock_in_the_way(info, g.pos[ids[k - 1]], g.pos[ids[k]]):
+					continue
 				g.connect_nodes_level(ids[k - 1], ids[k], pass_level)
 
 
@@ -146,6 +162,46 @@ func _road_levels(g: RouteGraph, by_pos: Dictionary, info: MapInfo) -> void:
 func _linked_at(g: RouteGraph, a: int, b: int, lv: int) -> bool:
 	for e: Array in g.adj[a]:
 		if int(e[0]) == b and int(e[3]) >= lv:
+			return true
+	return false
+
+
+## Is the road `pl` a bent road, one a node's "via" made? Every other road of the new map
+## is straight: three points with the middle one on the midpoint of the two ends. A bent
+## road has more than three points, or three with the middle one more than 1 world unit
+## off that midpoint.
+func _is_bent(pl: PackedVector2Array) -> bool:
+	if pl.size() > 3:
+		return true
+	return pl.size() == 3 and ((pl[0] + pl[2]) * 0.5).distance_to(pl[1]) > 1.0
+
+
+## The dots of the bent road `pl`, in order, each point of the road once: every leg (one
+## point of the road to the next) is cut into max(1, ceil(length / PATH_NODE_STEP)) equal
+## pieces with a dot at each end, so every point of the road is a dot and no link of the
+## road cuts a corner. A dot that lands in the same 20 by 20 square as an earlier one is
+## that dot (see _node_at_level()).
+func _leg_dots(g: RouteGraph, by_pos: Dictionary, pl: PackedVector2Array) -> PackedInt32Array:
+	var ids := PackedInt32Array()
+	for j in pl.size() - 1:
+		var a: Vector2 = pl[j]
+		var b: Vector2 = pl[j + 1]
+		var steps := maxi(1, int(ceil(a.distance_to(b) / MapBuilder.PATH_NODE_STEP)))
+		for k in steps + 1:
+			# A leg starts on the dot the leg before it ended on.
+			if j > 0 and k == 0:
+				continue
+			var p: Vector2 = b if k == steps else a.lerp(b, float(k) / float(steps))
+			ids.append(_node_at_level(g, by_pos, p, 1))
+	return ids
+
+
+## Is a rock in the way of a ship of ROAD_PAD radius flying the link from `a` to `b`? A
+## rock counts at 0.95 of its radius, as the asteroid field's own test does. By step 7
+## every rock of the map is in info.rock_pos (step 6 filled it).
+func _rock_in_the_way(info: MapInfo, a: Vector2, b: Vector2) -> bool:
+	for i in info.rock_pos.size():
+		if Util.seg_circle_t(a, b, info.rock_pos[i], info.rock_r[i] * 0.95 + ROAD_PAD) >= 0.0:
 			return true
 	return false
 

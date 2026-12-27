@@ -32,6 +32,11 @@ const RELOAD_ALPHA := 0.45
 const CANCEL_HINT := "RIGHT-CLICK: CANCEL"
 
 
+## True while the fan and the bar of a torpedo run are drawn: a run is on and the ship's rack is not knocked out.
+static func fan_on(ship: Ship) -> bool:
+	return ship.run_mount != null and ship.run_mount.run.on and not ship.rack_out()
+
+
 ## Draw the run of `ship` on `ci` (the ship's Visual node, whose _draw() is
 ## running; its origin is the ship's position and it is not turned). `px` is
 ## world units per screen pixel, `bar_y` how far below the ship's middle the
@@ -42,8 +47,8 @@ static func draw(ci: CanvasItem, ship: Ship, px: float, bar_y: float, bar_w: flo
 	if m == null:
 		return
 	var run := m.run
-	# Step 1: a run is on: the fan and the bar.
-	if run.on:
+	# Step 1: a run is on and the rack is whole: the fan and the bar.
+	if fan_on(ship):
 		FanPaint.draw_lines(ci, ship, px, false)
 		var frac := run.wind_frac()
 		var full := Palette.ACE
@@ -56,6 +61,13 @@ static func draw(ci: CanvasItem, ship: Ship, px: float, bar_y: float, bar_w: flo
 			below += 2.0 * px
 		if is_human:
 			_hint(ci, below + 3.0 * px, px)
+		return
+	# A knocked-out torpedo gun: on your own ship an empty, dimmed bar; no reload bar and no sight for anyone.
+	if ship.rack_out():
+		if is_human:
+			var box := Rect2(-bar_w * 0.5, bar_y, bar_w, 3.5 * px)
+			ci.draw_rect(box, Palette.with_alpha(Palette.VOID, 0.75))
+			ci.draw_rect(box, Palette.with_alpha(Palette.ACE, RELOAD_ALPHA), false, px)
 		return
 	# Step 2: after a launch: the bar drains over the reload.
 	if run.reload > 0:

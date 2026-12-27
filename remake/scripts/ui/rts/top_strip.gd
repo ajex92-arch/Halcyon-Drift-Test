@@ -1,17 +1,18 @@
 class_name TopStrip
 extends Control
 ## WHAT THIS IS: the strip along the top of the command view (B1, the ledger line): one 24 px line of words and numbers
-## that answers "what do I have, what does my list need, how full is my fleet": ORE (the treasury and the income a
-## minute), LIST NEEDS (what the items not yet started still cost, as "needs 2,500 in 1:21" at the income, or "1,290 left"
-## when the list is paid), FLEET (places used of the limit, then ships out, places held by builds that have started,
-## ships waiting in the list), and at the right a pause button, the match clock, the difficulty as one word ("Hard", hidden in a
+## that answers "what do I have, what does my queue need, how full is my fleet": Team funds (the treasury and the income a
+## minute), the queue's line (what the orders not yet started still cost, as "Queue short 2,500  about 1:21" at the income, or
+## "Queue covered  1,290 spare" when the queue is paid), FLEET (places used of the limit, then ships out, places held by builds that have started,
+## ships waiting in the queue), and at the right a pause button, the match clock, the difficulty as one word ("Hard", hidden in a
 ## match that names no level; its tooltip is the full sentence), the speed button and the deputy ("off").
 ##
 ## HOW IT WORKS: a Control that draws its box in the shared "row" look and holds flat buttons ("RtsStrip") placed one
 ## after the other by the width of their words. Every count is a button: ore and list open the production panel, fleet
 ## selects every squadron, the clock and the pause button pause, speed steps the match speed, the deputy opens the card's Base
-## page. refresh() runs on the view's 4 Hz beat: it keeps a 60 s history of the treasury's change plus the ore spent
-## (the same sum the computer Admiral keeps, admiral_production.gd) for the income, rewrites each text only when it
+## page. refresh() runs on the view's 4 Hz beat (sample_only() on a beat of its own while the view is hidden): it keeps a
+## 60 s history of the treasury's change plus the ore spent,
+## less what cancelled builds gave back, for the income, rewrites each text only when it
 ## changed, and places the buttons again only when a text changed. Below about 1,100 px of width the words are shortened.
 ## The strip never changes the match: the pause and speed buttons go through the HUD's own routes.
 ##
@@ -40,20 +41,35 @@ var income := 0.0
 var _placed := ""
 ## True while the command pause is on (the clock reads PAUSED).
 var paused := false
+## What cancelled builds gave back since the last sample: ore returned, not income.
+var _refunded := 0.0
+
+
+## Events.rts_event: note the refund of a cancelled build of this team.
+func _on_rts_event(ev: Dictionary) -> void:
+	if view != null and str(ev["kind"]) == "item_cancelled" and int(ev["team"]) == view.team:
+		_refunded += float((ev["data"] as Dictionary).get("refund", 0.0))
 
 
 ## Make the buttons and remember the view.
 func setup(v: CommandView) -> void:
 	view = v
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	_make("ore", "ORE: what the treasury holds and what comes in a minute. A click opens the production panel.", func() -> void: view.prod.set_folded(false))
-	_make("list", "LIST NEEDS: what the items of the build list that have not started still cost, less your ore, and when your income pays it. A click opens the production panel.", func() -> void: view.prod.set_folded(false))
-	_make("fleet", "FLEET: places used of the limit, ships out, places held by builds that have started and ships waiting in the list. A click selects every squadron.", func() -> void: view.overlay.select_all_squadrons())
+	_make("ore", "Team funds: what the shared budget holds and what comes in a minute. A click opens the production panel.", func() -> void: view.prod.set_folded(false))
+	_make("list", "Queue short: what the orders of the queue that have not started still cost, less the team funds, and when the income pays it. A click opens the production panel.", func() -> void: view.prod.set_folded(false))
+	_make("fleet", "FLEET: places used of the limit, ships out, places held by builds that have started and ships waiting in the queue. A click selects every squadron.", func() -> void: view.overlay.select_all_squadrons())
 	_make("pause", "Pause the match to give orders (the card, the panel and the map keep working). A click again resumes.", func() -> void: _pause_pressed())
 	_make("clock", "The match clock. A click pauses.", func() -> void: _pause_pressed())
 	_make("speed", "The match speed. A click goes to the next speed.", func() -> void: _speed_pressed())
 	_make("diff", "The difficulty.", func() -> void: _diff_pressed())
-	_make("deputy", "The deputy: a computer Admiral that builds and researches with you and takes over the fleet when you leave the keys for 30 seconds. A click switches it on or off.", func() -> void: DeputyToggle.toggle(view))
+	_make("deputy", "The deputy: a computer Admiral that builds and researches with you and takes over the fleet after %d seconds without orders or flight input, even with help switched off. A click switches it on or off." % int(Absence.AWAY_TICKS / 60.0), func() -> void: DeputyToggle.toggle(view))
+	Events.rts_event.connect(_on_rts_event)
+
+
+## Leaving the tree: stop listening for cancelled builds.
+func _exit_tree() -> void:
+	if Events.rts_event.is_connected(_on_rts_event):
+		Events.rts_event.disconnect(_on_rts_event)
 
 
 ## One strip button.
@@ -85,7 +101,7 @@ func _speed_pressed() -> void:
 func _diff_pressed() -> void:
 	var mult := Difficulty.tag_mult(view.world)
 	if mult >= 0.0:
-		view.overlay.say(Difficulty.blurb_for(mult), true)
+		view.overlay.say(Difficulty.blurb_for(mult, Difficulty.tag_level(view.world)), true)
 
 
 ## Place the buttons again for the strip's size.
@@ -107,9 +123,9 @@ func refresh() -> void:
 	_sample(ts)
 	var compact := size.x < COMPACT_W
 	var p := ts.production
-	# ORE and the income.
-	_text("ore", "ORE %s  +%s/min" % [Util.money(ts.treasury), Util.money(income)] if not compact else "ORE %s" % Util.money(ts.treasury))
-	# LIST NEEDS: the price of every item not yet started, less the treasury.
+	# The team funds and the income.
+	_text("ore", "Team funds %s  +%s/min" % [Util.money(ts.treasury), Util.money(income)] if not compact else "Funds %s" % Util.money(ts.treasury))
+	# The queue's line: the price of every order not yet started, less the treasury.
 	var total := 0.0
 	var count := 0
 	for it: Dictionary in p.items:
@@ -117,14 +133,14 @@ func refresh() -> void:
 			total += float(it["price"])
 			count += 1
 	var need := total - ts.treasury
-	var list_text := "LIST empty"
+	var list_text := "Queue empty" if p.items.is_empty() else "No unpaid orders"
 	if count > 0:
 		if need <= 0.0:
-			list_text = "LIST paid  %s left" % Util.money(-need)
+			list_text = "Queue covered  %s spare" % Util.money(-need)
 		elif income > 0.5:
-			list_text = "LIST NEEDS %s  in %s" % [Util.money(need), Util.clock(need / income * 60.0)]
+			list_text = "Queue short %s  about %s" % [Util.money(need), Util.clock(need / income * 60.0)]
 		else:
-			list_text = "LIST NEEDS %s" % Util.money(need)
+			list_text = "Queue short %s" % Util.money(need)
 	_text("list", list_text)
 	# FLEET.
 	var cap := p.capacity
@@ -138,33 +154,47 @@ func refresh() -> void:
 		if cap.reserved > 0:
 			fleet += " · %d reserved" % cap.reserved
 		if waiting > 0:
-			fleet += " · %d more in list" % waiting
+			fleet += " · %d more in queue" % waiting
 	_text("fleet", fleet)
 	_text("pause", "Resume" if paused else "Pause")
 	_text("clock", "PAUSED" if paused else Util.clock(world.time))
 	_text("speed", SpeedControl.label_of(SpeedControl.current(world)))
-	# The difficulty as one word (the level the enemy's income names); hidden in a match that names no level. Its tooltip is the full sentence.
+	# The difficulty as one word (the level the match was built with, Difficulty.tag_level()); hidden in a match that names no level. Its tooltip is the full sentence.
 	var mult := Difficulty.tag_mult(world)
 	var diff: Button = _b["diff"]
 	diff.visible = mult >= 0.0
 	if mult >= 0.0:
-		_text("diff", Difficulty.short_tag_for(mult))
-		diff.tooltip_text = Difficulty.blurb_for(mult)
+		_text("diff", Difficulty.short_tag_for(mult, Difficulty.tag_level(world)))
+		diff.tooltip_text = Difficulty.blurb_for(mult, Difficulty.tag_level(world))
 	_text("deputy", DeputyToggle.strip_text(DeputyToggle.deputy_of(view)))
 	_place()
 
 
-## Add one sample to the income history and sum the last 60 s (ore a minute).
+## The sample alone, with no text written: CommandView calls this while the view is hidden, so no one sample holds the whole
+## time behind a panel.
+func sample_only() -> void:
+	_sample(view.world.teams[view.team])
+
+
+## Add one sample to the income history and sum the last 60 s (ore a minute). Nothing while the command pause is on: the baseline
+## stays, so ore earned just before a pause is in the first sample after it.
 func _sample(ts: TeamState) -> void:
+	if paused:
+		return
 	var world := view.world
 	if _last_money < 0.0:
 		_last_money = ts.treasury
 		_last_spent = ts.spent
-	var gained := (ts.treasury - _last_money) + (ts.spent - _last_spent)
+		_refunded = 0.0
+	var gained := (ts.treasury - _last_money) + (ts.spent - _last_spent) - _refunded
+	_refunded = 0.0
 	_last_money = ts.treasury
 	_last_spent = ts.spent
-	if not paused:
-		_earn.append([world.time, gained])
+	# While match time stands still (Look around, a replay stopped, a wait for the other player) no empty row is added to a
+	# time that has one. The baseline above has moved all the same, and a gain that is not zero is stored at any time.
+	if gained == 0.0 and not _earn.is_empty() and float((_earn.back() as Array)[0]) == world.time:
+		return
+	_earn.append([world.time, gained])
 	while not _earn.is_empty() and world.time - float((_earn[0] as Array)[0]) > RtsHulls.INCOME_WINDOW_S:
 		_earn.pop_front()
 	var sum := 0.0

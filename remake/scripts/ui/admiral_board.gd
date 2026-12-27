@@ -88,7 +88,7 @@ var _t := 0.0
 ## kept here; nothing else reads it.)
 var _scoreboard: Scoreboard = null
 
-## The title line: "Admiral board · treasury N".
+## The title line: "Admiral board · team funds N".
 @onready var _title: Label = $Col/Head/Texts/Title
 ## The line under the title: what the build list and the research are
 ## doing, and how many mining drones we have.
@@ -268,17 +268,17 @@ func _process(dt: float) -> void:
 		_refresh()
 
 
-## Rewrite everything that changes: the title (treasury), the status line,
+## Rewrite everything that changes: the title (team funds), the status line,
 ## the "away" warning, and the current tab's cards. (The Pilots tab has
 ## nothing to refresh here.)
 func _refresh() -> void:
 	if world == null:
 		return
 	var ts := _ts()
-	UiKit.set_text(_title, "Admiral board  ·  treasury %s" % Util.money(ts.treasury))
+	UiKit.set_text(_title, "Admiral board  ·  team funds %s" % Util.money(ts.treasury))
 	# Step 1: the status line: the facility building now (first in its
 	# queue), the research running now, with seconds left, and the build
-	# list (ships building, the ore the next waiting item needs).
+	# queue (ships building, the funds the next waiting order needs).
 	var bits: Array = []
 	if not ts.building.is_empty():
 		var b: Dictionary = ts.building[0]
@@ -292,14 +292,15 @@ func _refresh() -> void:
 		bits.append(s)
 	var yard_n := ts.production.ships_building()
 	if yard_n > 0:
-		bits.append("Yard: %d building" % yard_n)
+		bits.append("Ships: %d building" % yard_n)
 	var ore_need := ts.production.ore_short()
 	if ore_need > 0:
-		bits.append("next item needs %d ore" % ore_need)
+		bits.append("next order needs %d more funds" % ore_need)
 	# Step 2: "nothing going on", then the drone count, joined with dots.
 	if bits.is_empty():
 		bits.append("Nothing building or researching")
-	bits.append("%d drones" % world.mining_drone_count(team))
+	var drones := world.mining_drone_count(team)
+	bits.append("%d drone%s" % [drones, "" if drones == 1 else "s"])
 	UiKit.set_text(_status, "  ·  ".join(bits))
 	_away.visible = not ts.admiral_docked
 	# Step 3: the current tab's own cards.

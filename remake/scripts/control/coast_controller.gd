@@ -52,6 +52,12 @@ static func holding(world: World) -> bool:
 	return world != null and world.mode3() and world.human_role == "admiral"
 
 
+## The match's answer for this tick's controls `c` (the Deputy's clock asks it): in a playback what the recorded player
+## had, which the controls line carries, never the watcher's view; else holding().
+static func coasted(world: World, c: ShipControls) -> bool:
+	return c.coasting if world.orders != null and world.orders.playing_back() else holding(world)
+
+
 ## Rewrite the human Admiral's `ship`'s controls for this tick when the coast applies (see the top of the file);
 ## otherwise leave them alone. PlayerController is the only caller, so `ship` is the human's.
 static func coast(world: World, ship: Ship) -> void:

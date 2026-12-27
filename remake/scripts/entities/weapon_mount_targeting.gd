@@ -11,8 +11,8 @@ extends RefCounted
 ##     by the weapon's "prefer" setting ("small", "large" or "torp_small").
 ##     Point defense ("torp_small") can also choose an enemy torpedo. A gun
 ##     that cannot turn all the way round (the Bomber's rear gun) does not
-##     count an enemy outside its swing, so a nearer one it cannot turn to
-##     never hides one it can.
+##     count an enemy or a torpedo outside its swing, so a nearer one it
+##     cannot turn to never hides one it can.
 ##   - target_point() gives the point to aim at this tick: where the target
 ##     will be when our round gets there (the "lead point"), or the target
 ##     itself for beams. It drops targets that died, hid or moved too far.
@@ -49,14 +49,16 @@ static func pick_target(m: WeaponMount, r: float) -> void:
 	# far torpedoes when nothing else is in range. (Playtest: when point
 	# defense always went for torpedoes, it never shot the bombers, and the
 	# bombers then killed the mothership.)
+	# A gun with less than a half turn of swing (its arc is the half) would
+	# only give up again in update() whatever lies outside it, so it never
+	# counts such a torpedo or unit.
+	var partial := m.arc < PI - 0.01
+	var swing: WeaponMount = m if partial else null
 	if prefer == "torp_small":
-		m.target_torp = w.projectiles.nearest_enemy_torp(mp, r * 0.7, m.owner.team)
+		m.target_torp = w.projectiles.nearest_enemy_torp(mp, r * 0.7, m.owner.team, swing)
 		if m.target_torp >= 0:
 			return
-	# Score every enemy unit in range: lower is better. A gun with less than a
-	# half turn of swing (its arc is the half) would only give a unit outside it
-	# up again in update(), so it never counts one.
-	var partial := m.arc < PI - 0.01
+	# Score every enemy unit in range: lower is better.
 	var best: Unit = null
 	var best_score := INF
 	w.unit_hash.query(mp, r, _scratch)
@@ -91,7 +93,7 @@ static func pick_target(m: WeaponMount, r: float) -> void:
 	m.target = best
 	# Point defense with no small ship to shoot: try any torpedo in range.
 	if prefer == "torp_small" and (best == null or best.size_class != Rules.SIZE_SMALL):
-		var far := w.projectiles.nearest_enemy_torp(mp, r, m.owner.team)
+		var far := w.projectiles.nearest_enemy_torp(mp, r, m.owner.team, swing)
 		if far >= 0:
 			m.target = null
 			m.target_torp = far
@@ -103,6 +105,10 @@ static func pick_target(m: WeaponMount, r: float) -> void:
 ## the "lead point" (where the target will be when the round arrives,
 ## Util.lead_point); beams hit instantly, so they aim straight at it.
 static func target_point(m: WeaponMount) -> Vector2:
+	# A quiet gun first (no torpedo marked, no living unit): nothing to work out. (Most guns, at most ticks.)
+	if m.target_torp < 0 and (m.target == null or not is_instance_valid(m.target) or not m.target.alive):
+		m.target = null
+		return Vector2(INF, INF)
 	var w := m.owner.world
 	var mp := m.world_pos()
 	var speed: float = float(m.def.get("speed", 1000.0))

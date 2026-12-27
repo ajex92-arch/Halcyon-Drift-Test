@@ -192,10 +192,10 @@ func pilot_think(brain: PilotAI, ship: Ship) -> bool:
 			battleships.remove_at(i)
 	if battleships.is_empty():
 		return false
-	if brain.state == "jungle" and brain.profile.role == "jungle":
+	if PilotGoals.in_jungle(brain) and brain.profile.role == "jungle":
 		_jungler_pick(brain, ship)
 		return false
-	if brain.state == "lane" and ship.hull_frac() >= 0.5 and brain.fallback_t <= 0.0:
+	if (brain.state == "lane" or (brain.state == "jungle" and brain.goals.helping_lane)) and ship.hull_frac() >= 0.5 and brain.fallback_t <= 0.0:
 		for b: Derelict in battleships:
 			if _helps(brain, ship, b):
 				TfjKit.attack_derelict(brain, ship, b)

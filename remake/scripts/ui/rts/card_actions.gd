@@ -9,7 +9,7 @@ extends RefCounted
 ## Orders cells: Move, Defend, Escort, Push lane, Merge and Goal arm a click tool (the next left click sends the order; Goal picks
 ## its order by what is clicked), Hold, Stop, Retreat (one press sends: the squadrons fly home and dock), Cancel retreat, Stance (the fire stance only) and Formation act at once on the selection
 ## (RtsSquadOrders); Position opens a pick of three (Hold, Manoeuvre, Roam) and the pick sets the chase setting (the move
-## stance) of the selection; every other unbuilt verb says "Comes with a later stage". Build cells send PRODUCE like the old Yard tab
+## stance) of the selection; every other unbuilt verb says "Unavailable". Build cells send PRODUCE like the old Yard tab
 ## did: the hull, the squadron size from the view's yard choices (never more than the hull allows), repeat and the
 ## rally. Shift on a build key queues up to the list's depth ("to the cap"; the queue refuses what does not fit), Alt
 ## turns repeat on for that order. A locked hull is refused by the queue and the click then opens the research board. Base cells arm the map tools
@@ -52,7 +52,13 @@ static func _orders(card: CommandCard, id: String) -> void:
 	if RtsSquadOrders.MASS_OF.has(id):
 		RtsSquadOrders.mass_press(ov, str(RtsSquadOrders.MASS_OF[id]), Time.get_ticks_msec())
 		return
-	if ov.sel_squads.is_empty():
+	# With a build row picked, the cells that say where to go or what to do work; the others need ships that exist.
+	if ov.build_pick != "":
+		if not CardState.FIRST_CELLS.has(id):
+			ov.next_mode = "replace"  # a pending Then does not wait through Hold or Retreat
+			ov.say(RtsSquadOrders.TEXT_NOT_BUILT, false)
+			return
+	elif ov.sel_squads.is_empty():
 		ov.say("Select squadrons first", false)
 		return
 	match id:
@@ -152,7 +158,7 @@ static func buy(card: CommandCard, hull: String, shift: bool, alt: bool) -> void
 			view.hud.panels.open_board_at("Research")
 	else:
 		var name := str(Ships.HULLS[hull]["label"])
-		ov.say("Queued: %s%s" % [name if made == 1 else "%d %s items" % [made, name], "" if why == "" else " (then: %s)" % why], true)
+		ov.say("Queued: %s%s" % [name if made == 1 else "%d %s orders" % [made, name], "" if why == "" else " (then: %s)" % why], true)
 
 
 ## The rally settings of a PRODUCE order from the view's choice: the mothership, the push lane, or the picked spot (the
@@ -193,8 +199,6 @@ static func _base(card: CommandCard, id: String) -> void:
 			if need != "":
 				ov.say(need, false)
 				return
-			if id == "rally":
-				view.yard["rally"] = "point"
 			ov.arm(id)
 			if ov.tool != "":
 				ov.say(ov.tool_text(), true)
@@ -224,13 +228,18 @@ static func _base(card: CommandCard, id: String) -> void:
 				panels.open_board_at("Mothership", "doctrine_btn")
 
 
-## Cancel the newest item of the build list (the last one in it).
+## Cancel the newest order in the queue (the last one in it); a started one is asked about first, as its row does.
 static func _cancel_newest(card: CommandCard) -> void:
 	var view := card.view
 	var items: Array = (view.world.teams[view.team] as TeamState).production.items
 	if items.is_empty():
-		view.overlay.say("The build list is empty", false)
+		view.overlay.say("The queue is empty", false)
 		return
 	var it: Dictionary = items.back()
-	var why: String = view.world.orders.submit(Order.make(OrderKinds.CANCEL, view.team, Rules.ADMIRAL_SEAT, true, {}, [], "item", str(it["id"])))
-	view.overlay.say("Cancelled the newest item" if why == "" else why, why == "")
+	var id := str(it["id"])
+	if bool(it["started"]) and view.prod.ask_started(id):
+		var prod := (view.world.teams[view.team] as TeamState).production
+		view.overlay.say(ProductionPanel.sure_text(prod.percent(it)).replace("|", " "), true)
+		return
+	var why: String = view.world.orders.submit(Order.make(OrderKinds.CANCEL, view.team, Rules.ADMIRAL_SEAT, true, {}, [], "item", id))
+	view.overlay.say("Cancelled the newest order" if why == "" else why, why == "")

@@ -33,6 +33,16 @@ extends RefCounted
 ## why a turret can't be built).
 
 
+## The tooltip of the repair bay's button. With damage_model "on" (`model`) drones repair ships that die by function, not
+## hulls, and no sentence of it says "heal".
+static func bay_words(model: bool) -> String:
+	var heals := "Drones repair ships only while" if model else "Drones heal hull only while"
+	var blurb := str(Structures.REPAIR_BAY["blurb"])
+	if model:
+		blurb = blurb.replace("drones heal nearby", "drones repair nearby")
+	return "Repair bay: %s %s the bay's own hull isn't under fire (with Bay Defenses, it keeps repairing while only its shield is hit). Small enough to anchor in the jungle. Max %d." % [blurb, heals, int(Structures.REPAIR_BAY["max_per_team"])]
+
+
 ## Build the Build tab's cards on board `b` (see HOW IT WORKS).
 static func build(b: AdmiralBoard) -> void:
 	var w := b._inner_w()
@@ -48,11 +58,12 @@ static func build(b: AdmiralBoard) -> void:
 		if b._ok():
 			b.world.orders.submit(Order.make(OrderKinds.DRONE, b.team, Rules.ADMIRAL_SEAT, true, {"node": ""}))
 			b._refresh(), 34)
-	b._hover(db, "Drones fly to the richest safe resource node, mine ore and haul it home. Each delivery pays 60% to the treasury and 40% to your pilots. Enemy pilots hunt them; escorting pilots get a bonus.")
+	var share := float(Rules.tune("ore_treasury_share", Rules.ORE_TREASURY_SHARE))
+	b._hover(db, "Drones fly to a safe resource node and stay there, mine ore and haul it home. Each delivery pays %d%% to team funds and %d%% to your living pilots. Enemy pilots hunt them; escorting pilots get a bonus." % [roundi(share * 100.0), 100 - roundi(share * 100.0)])
 	dr.add_child(db)
 	# Step 1b: the lane defense posts: one row per lane.
 	b._content.add_child(UiKit.heading("Defense posts"))
-	var pnote := UiKit.label("A defense post launches its lane's minion waves. If it is destroyed no new wave leaves that lane until you rebuild it, which you can do 5:00 after it fell (%d credits, %d s to build). It is unarmed; the inhibitor turret beside it guards it." % [int(PostData.POST["cost"]), int(PostData.POST["build"])], 12, Palette.MIST, true)
+	var pnote := UiKit.label("A defense post launches its lane's minion waves. If it is destroyed no new wave leaves that lane until you rebuild it, which you can do 5:00 after it fell (%d team funds, %d s to build). It is unarmed: your ships have to guard it." % [int(PostData.POST["cost"]), int(PostData.POST["build"])], 12, Palette.MIST, true)
 	UiKit.pin_width(pnote, w)
 	b._content.add_child(pnote)
 	for lane: String in MapLayout.LANE_ORDER:
@@ -78,7 +89,7 @@ static func build(b: AdmiralBoard) -> void:
 	br.add_child(bl)
 	b._cards["bays"] = bl
 	var bb := UiKit.button("Deploy a repair bay (%d): pick a spot" % int(Structures.REPAIR_BAY["cost"]), func() -> void: b._arm("bay"), 34)
-	b._hover(bb, "Repair bay: %s Drones heal hull only while the bay's own hull isn't under fire (with Bay Defenses, it keeps repairing while only its shield is hit). Small enough to anchor in the jungle. Max %d." % [Structures.REPAIR_BAY["blurb"], int(Structures.REPAIR_BAY["max_per_team"])])
+	b._hover(bb, bay_words(Game.variant_for(Game.human_team, "damage_model") == "on"))
 	br.add_child(bb)
 	b._cards["bay_btn"] = bb
 	# Step 4: wards: the count line and the "pick a lit spot" button.
@@ -257,7 +268,7 @@ static func _refresh_post_line(b: AdmiralBoard, lane: String, l: Label) -> void:
 static func _refresh_post_button(b: AdmiralBoard, ts: TeamState, lane: String, pb: Button) -> void:
 	var reason := b.world.command.post_blocker(b.team, lane)
 	if reason == "" and not ts.can_afford(float(PostData.POST["cost"])):
-		reason = "Not enough in the treasury"
+		reason = "Not enough team funds"
 	pb.disabled = reason != ""
 	pb.tooltip_text = reason
 
@@ -269,6 +280,6 @@ static func _refresh_turret_button(b: AdmiralBoard, ts: TeamState, key: String, 
 	var parts := key.split(":")
 	var reason := b.world.command.turret_blocker(b.team, parts[1], parts[2])
 	if reason == "" and not ts.can_afford(float(TurretData.TURRETS[parts[2]]["cost"])):
-		reason = "Not enough in the treasury"
+		reason = "Not enough team funds"
 	tb.disabled = reason != ""
 	tb.tooltip_text = reason

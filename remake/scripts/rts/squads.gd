@@ -5,7 +5,10 @@ extends RefCounted
 ## owns the ship. This file makes the test wings at the start of a match, launches the wingmen
 ## with their leader, sends them home when the leader is shot down, and gives the rest of the
 ## game the questions it asks about a wing: which record is the pilot's, which wingmen are
-## alive, where the leader is.
+## alive, where the leader is. It also holds the wing shop's rules (stage 4 part 2): buy_wingman() and
+## sell_wingman(), which HumanCmd calls for the commands buy_wing and sell_wing; a wingman costs its stock build's
+## value and sells back by Ledger.refund() (all of it before its first launch, half after).
+## Both commands refuse (TEXT_SHOP_OFF) while the rule variant wing_shop is off, which is its default (shop_on()).
 ##
 ## HOW IT WORKS: static functions; the wings' state lives in the records (Squad) and in the
 ## `engine` dictionary of the wing's lead record, never here. make_test_wings() runs once at
@@ -19,11 +22,30 @@ extends RefCounted
 ## its own once the leader comes back near the mothership.
 ##
 ## WHO USES IT: WorldSetup (register, make_test_wings), WorldHangar (on_leader_launch), MatchRules
-## (on_leader_lost), SquadOrders (the lookups), WingmanAI (sync, lapse, frame), the HUD
-## (lead_record, wing_alive) and the tests.
+## (on_leader_lost), SquadOrders (the lookups), HumanCmd (the wing shop), WingmanAI (sync, lapse, frame), the HUD
+## (lead_record, wing_alive), RedeployFeature (place_in_slot, after a jump) and the tests.
 
 ## The most wingmen a pilot has.
 const WING_MAX := 3
+## The wing shop (stage 4 part 2): the hulls a pilot may buy as wingmen, each as its stock build (Builds.STOCK) at
+## its value (FG:32: the Scout free; the Fighter, the Lance and the Bomber for credits). The Scout is Ships.FREE_HULL.
+const WING_HULLS := Ships.WING_HULLS
+## How many wingmen a pilot may have: one (the Wing Command research raises it in a later slice; WING_MAX is the most).
+const WING_START := 1
+## The refusal for a pilot who is not docked and not waiting to respawn (HumanCmd returns it; the hangar's Wing tab shows it).
+const TEXT_NOT_AT_DOCK := "Wingmen are bought and sold only at the mothership"
+## The refusal while the pilot's mothership is destroyed or has a systems failure (the hangar's own phrase).
+const TEXT_MS_DOWN := "No shopping while the mothership is out of action"
+## The refusal for a hull that is not one of WING_HULLS.
+const TEXT_NOT_WING_HULL := "That ship cannot fly as a wingman"
+## The refusal of a buy when every place of the wing holds a wingman (wing_slots()).
+const TEXT_WING_FULL := "Your wing is full"
+## The refusal of a sale at a place that holds no wingman.
+const TEXT_NO_WINGMAN := "No wingman in that place"
+## The refusal of a sale of a wingman that is not docked (it is flying).
+const TEXT_WING_OUT := "That wingman is not docked"
+## The refusal of both commands while the wing_shop switch is off (the Wing tab is hidden then, so no screen shows it).
+const TEXT_SHOP_OFF := "The wing shop is closed"
 ## The first crew slot number of the yard's crews (a pilot's seat is below it).
 const CREW_SLOT_YARD := 100
 ## The first crew slot number of a pilot's wing: a wingman's slot is 200 + the pilot's seat x 10
@@ -120,6 +142,7 @@ static func make_wing(w: World, pilot: PilotProfile, hulls: PackedStringArray) -
 		rec.slot_index = i
 		rec.engine = {}
 		w.squads[rec.id] = rec
+		w.squad_changes += 1
 		var crew := Crew.make(w, pilot.team, hulls[i], rec, i, CREW_SLOT_BASE + pilot.slot * 10 + i, "%s W%d" % [pilot.callsign, i + 1])
 		crew.income_mult = pilot.income_mult
 		w.profiles.append(crew)
@@ -282,7 +305,8 @@ static func note_home(w: World, lead: Squad) -> void:
 ## leads a wing, every docked wingman launches and is put into its slot around the leader (with the
 ## leader's heading and velocity) with a new brain; a wingman that is still flying keeps flying and
 ## only learns the new leader. A crew profile's own launch returns at once.
-static func on_leader_launch(w: World, p: PilotProfile, ship: Ship) -> void:
+## `at_point`: the spot a hyperspace jump already begun launches from (RedeployFeature.finish), Vector2.INF for any other launch.
+static func on_leader_launch(w: World, p: PilotProfile, ship: Ship, at_point: Vector2 = Vector2.INF) -> void:
 	if is_crew(p):
 		return
 	var lead := lead_record(w, p.team, p.slot)
@@ -297,13 +321,16 @@ static func on_leader_launch(w: World, p: PilotProfile, ship: Ship) -> void:
 	lead.engine["hs"] = ship.rotation
 	lead.engine["hs_tick"] = w.tick_count
 	lead.engine["home_noted"] = false
+	# A leader in an escape Scout (ShipWreck) calls no wingman out: the flying ones only follow.
+	if ship.escape_craft:
+		return
 	# Step 2: every docked wingman launches into its slot.
 	var launched := 0
 	for rec: Squad in recs:
 		var crew := crew_of(w, rec)
 		if crew == null:
 			continue
-		if crew.state == "docked" and launch_wingman(w, lead, rec, crew, ship):
+		if crew.state == "docked" and launch_wingman(w, lead, rec, crew, ship, true, at_point):
 			launched += 1
 	if launched > 0 and w.events_rts != null:
 		w.events_rts.push({"kind": EVENT_LAUNCHED, "team": lead.team, "uid": ship.uid, "data": {"squad": lead.wing_id, "count": launched}})
@@ -312,27 +339,39 @@ static func on_leader_launch(w: World, p: PilotProfile, ship: Ship) -> void:
 ## Launch docked wingman `crew` (record `rec`) beside the leader's ship `leader`: it appears in its
 ## formation slot with the leader's heading and velocity (`into_slot`; a pick-up keeps the mothership's
 ## launch point), with a fresh brain. Returns true when it launched.
-static func launch_wingman(w: World, lead: Squad, rec: Squad, crew: PilotProfile, leader: Ship, into_slot: bool = true) -> bool:
-	var s := w.launch(crew)
+## `at_point`: a begun jump launches it on this spot (the mothership cannot then); Vector2.INF is a normal launch.
+static func launch_wingman(w: World, lead: Squad, rec: Squad, crew: PilotProfile, leader: Ship, into_slot: bool = true, at_point: Vector2 = Vector2.INF) -> bool:
+	var s: Ship = w.launch(crew) if at_point == Vector2.INF else w.hangar.launch(crew, null, at_point)
 	if s == null:
 		return false
 	if into_slot:
-		var size := SquadEngine.spacing(leader.radius)
-		var h := leader.rotation
-		s.global_position = SquadEngine.slot_target(leader.global_position, leader.velocity, h, lead.formation, rec.slot_index, size)
-		s.rotation = h
-		s.velocity = leader.velocity
+		place_in_slot(rec, s, leader, lead.formation)
+	# A new launch has not strayed (else a marked wingman launched at the mothership would dock again at once, over and over).
+	rec.engine.erase("strayed")
+	rec.engine.erase("strag")
 	var brain := WingmanAI.new(w, crew)
 	s.controller = brain
 	brain.start(s)
 	sync(w, rec, crew)
 	rec.state = STATE_MOVING
+	rec.flown = true
 	return true
 
 
+## Put wingman ship `s` (record `rec`) into its slot of shape `formation` beside the leader's ship `leader`, with the leader's
+## heading and velocity. A launch uses it with the wing's chosen shape, and a hyperspace jump after it has moved the leader
+## (RedeployFeature.finish) with the shape actually flown at the landing place.
+static func place_in_slot(rec: Squad, s: Ship, leader: Ship, formation: int) -> void:
+	var size := SquadEngine.spacing(leader.radius)
+	var h := leader.rotation
+	s.global_position = SquadEngine.slot_target(leader.global_position, leader.velocity, h, formation, rec.slot_index, size)
+	s.rotation = h
+	s.velocity = leader.velocity
+
+
 ## Give place `rec` of a wing a new wingman (its crew was lost) and launch it beside the leader's ship
-## `leader` in its slot. This is what a shop will do later; for now the performance probe uses it to keep
-## the wings full. Returns true when the new wingman launched.
+## `leader` in its slot. The shop does not use it (buy_wingman() fills a place for credits); the performance probe uses it to keep
+## the wings full for nothing: the new wingman is not bought, so its record's paid is set to -1 (a sale gives 0). Returns true when the new wingman launched.
 static func replace_wingman(w: World, rec: Squad, leader: Ship) -> bool:
 	var lead: Squad = w.squads.get(rec.wing_id)
 	if lead == null or crew_of(w, rec) != null:
@@ -344,7 +383,126 @@ static func replace_wingman(w: World, rec: Squad, leader: Ship) -> bool:
 		crew.income_mult = pilot.income_mult
 	w.profiles.append(crew)
 	rec.member_uids.clear()
+	rec.paid = -1
 	return launch_wingman(w, lead, rec, crew, leader)
+
+
+## How many wingmen pilot `pilot` may have now: WING_START (the Wing Command research raises it in a later slice).
+static func wing_slots(_w: World, _pilot: PilotProfile) -> int:
+	return WING_START
+
+
+## The live wingmen of pilot `pilot` (the records of its wing whose crew still exists, docked or flying), in stored
+## order. Empty when the pilot has no wing.
+static func wingmen_of(w: World, pilot: PilotProfile) -> Array[Squad]:
+	var out: Array[Squad] = []
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	if lead == null:
+		return out
+	for rec: Squad in wing_records(w, lead.wing_id):
+		if crew_of(w, rec) != null:
+			out.append(rec)
+	return out
+
+
+## What pilot `pilot` pays for a wingman of hull `hull` (one of WING_HULLS): the value of the hull's stock build
+## (Fit.value of Builds.STOCK), through the pilot's own price (PilotProfile.pay_price: 0 for an unlocked pilot), in
+## whole credits (rounded down). The Scout's is 0.
+static func wing_price(pilot: PilotProfile, hull: String) -> int:
+	return int(floorf(maxf(pilot.pay_price(Fit.value(Builds.STOCK[hull])), 0.0)))
+
+
+## Is the wing shop open for team `team`? The rule variant wing_shop ("off" by default: Rules.VARIANT_DEFAULTS), as that team
+## sees it (Game.variant_for): "on" opens it. The hangar shows its Wing tab only while the shop is open, and shop_blocker()
+## refuses both commands while it is closed.
+static func shop_on(team: int) -> bool:
+	return Game.variant_for(team, "wing_shop") == "on"
+
+
+## Why pilot `pilot` cannot buy or sell a wingman now, or "" when it can: only at a working mothership
+## (Mothership.available(): alive, no systems failure), docked or waiting there to respawn, the hangar's own rule
+## (Hangar.can_shop()), and only while the wing shop switch is on (shop_on()).
+static func shop_blocker(w: World, pilot: PilotProfile) -> String:
+	if not shop_on(pilot.team):
+		return TEXT_SHOP_OFF
+	if pilot.state != "docked" and pilot.state != "dead":
+		return TEXT_NOT_AT_DOCK
+	var ms := w.mothership(pilot.team)
+	if ms == null or not ms.available():
+		return TEXT_MS_DOWN
+	return ""
+
+
+## Buy a wingman of hull `hull` for pilot `pilot` (HumanCmd's command buy_wing). Checked in this order: the place
+## (shop_blocker()), a hull of WING_HULLS, unlocked for the pilot (the hull shop's own test and words), a free place
+## in the wing (wing_slots()), enough credits (the hull shop's words). The wingman is the hull's stock build with a
+## new crew; it waits docked and launches with the pilot. A pilot with no wing gets one (make_wing()); a pilot whose
+## wing has a place without a wingman (sold or shot down) gets the new one there. The record keeps what was paid
+## (`paid`) for the sale. Returns "" or why not.
+static func buy_wingman(w: World, pilot: PilotProfile, hull: String) -> String:
+	# Step 1: where, what and whether there is room.
+	var why := shop_blocker(w, pilot)
+	if why != "":
+		return why
+	if not WING_HULLS.has(hull):
+		return TEXT_NOT_WING_HULL
+	if not pilot.hull_unlocked(hull, w.teams[pilot.team]):
+		return "Locked: needs %s" % Tech.ship_unlock_label(hull)
+	if wingmen_of(w, pilot).size() >= wing_slots(w, pilot):
+		return TEXT_WING_FULL
+	# Step 2: the price.
+	var price := wing_price(pilot, hull)
+	if pilot.credits < float(price):
+		return "Not enough credits (%d short)" % int(ceil(float(price) - pilot.credits))
+	# Step 3: the place: a record of the pilot's wing that has no wingman, else a new wing.
+	var rec: Squad = null
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	if lead == null:
+		rec = make_wing(w, pilot, PackedStringArray([hull]))[0]
+		rec.state = STATE_DOCKED
+	else:
+		for r: Squad in wing_records(w, lead.wing_id):
+			if rec == null and crew_of(w, r) == null:
+				rec = r
+		if rec == null:
+			return TEXT_WING_FULL
+		rec.hull_id = hull
+		var crew := Crew.make(w, rec.team, hull, rec, rec.slot_index, CREW_SLOT_BASE + rec.owner_seat * 10 + rec.slot_index, "%s W%d" % [pilot.callsign, rec.slot_index + 1])
+		crew.income_mult = pilot.income_mult
+		w.profiles.append(crew)
+		rec.member_uids.clear()
+		rec.state = STATE_DOCKED
+	# Step 4: pay, and keep what was paid for the sale.
+	pilot.credits -= float(price)
+	rec.paid = price
+	rec.flown = false
+	return ""
+
+
+## Sell the wingman at place `place` (its formation slot, 0 to WING_MAX - 1) of pilot `pilot`'s wing (HumanCmd's
+## command sell_wing). Only where the pilot may shop (shop_blocker()) and only a docked wingman. The pilot gets back
+## Ledger.refund() of what was paid: all of it before the wingman's first launch, Rules.SELL_BACK of it once it has
+## flown (a test wing, never bought, gives 0). The crew leaves the match; the record stays as a place without a
+## wingman, which the next buy fills. Returns "" or why not.
+static func sell_wingman(w: World, pilot: PilotProfile, place: int) -> String:
+	var why := shop_blocker(w, pilot)
+	if why != "":
+		return why
+	var rec: Squad = null
+	for r: Squad in wingmen_of(w, pilot):
+		if r.slot_index == place:
+			rec = r
+	if rec == null:
+		return TEXT_NO_WINGMAN
+	var crew := crew_of(w, rec)
+	if crew.state != "docked":
+		return TEXT_WING_OUT
+	pilot.credits += float(Ledger.refund(maxi(rec.paid, 0), rec.flown))
+	w.profiles.erase(crew)
+	rec.member_uids.clear()
+	rec.paid = -1
+	rec.flown = false
+	return ""
 
 
 ## Once every TICK_EVERY ticks: a wingman that docked on its own (a straggler) launches again when its
@@ -357,7 +515,7 @@ static func tick(w: World) -> void:
 			continue
 		var leader := leader_ship(w, rec)
 		var ms := w.mothership(rec.team)
-		if leader == null or ms == null or not SquadEngine.pickup_ready(leader.global_position, ms.global_position):
+		if leader == null or leader.escape_craft or ms == null or not SquadEngine.pickup_ready(leader.global_position, ms.global_position):
 			continue
 		for sib: Squad in wing_records(w, rec.wing_id):
 			var crew := crew_of(w, sib)

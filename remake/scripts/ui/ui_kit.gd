@@ -156,7 +156,7 @@ static func make_theme() -> Theme:
 
 ## Make every tooltip in the game wrap to a width that fits the window. Godot shows a tooltip's words on one line
 ## whatever their length (its panel is not cut to the window, so a long text ran off the right edge: the start
-## screen's test toggles at 2560x1440, the user's bug of Thu 2026-11-05). Godot builds a tooltip as a PopupPanel
+## screen's test toggles at 2560x1440). Godot builds a tooltip as a PopupPanel
 ## that holds one Label, added to the tree when the pointer has rested on a control; this watches for that Label and,
 ## when its words are wider than TIP_MAX_W (or than the window allows), turns on its word wrap at that width and
 ## gives it the wrapped height, so Godot places the box (below the pointer, or moved to stay inside the window)

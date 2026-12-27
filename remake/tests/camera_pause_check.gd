@@ -41,7 +41,8 @@ extends Node
 ## Where the camera is parked before the first pause: far from everything.
 const FAR_A := Vector2(30000, 4200)
 ## Where the ship hovers when it is launched.
-static var SPOT_A := Vector2(9000, MapLayout.CY)
+## (On a half-turn map the middle line there is rock: the same x on Aurelian's bottom lane.)
+static var SPOT_A: Vector2 = Vector2(9000, MapLayout.CY) if MapLayout.SYMMETRY != "half_turn" else Vector2(9000, MapLayout.lane_points("bot", Rules.HALCYON)[1].y)
 ## Frames the camera is given to settle in a spot.
 const SETTLE_FRAMES := 90
 ## Frames the input is held while paused.

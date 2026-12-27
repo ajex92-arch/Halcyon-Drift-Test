@@ -48,6 +48,9 @@ var think_t := 0.0
 ## Seconds left before it resets: set to 6 while it has a target, counts
 ## down without one.
 var engaged_t := 0.0
+## Its pay multiplier: 1.0, raised by the "jungle_scale" rule switch as the camp
+## takes a growth step (Economy pays the camp's reward times this).
+var reward_mult := 1.0
 ## Its live snub fighters (SnubFighter).
 var snubs: Array = []
 ## Seconds until it may launch the next snub fighter.
@@ -94,6 +97,10 @@ func setup(w: World, camp: String, type_id: String, at: Vector2) -> void:
 	for i in n:
 		var off := Vector2.from_angle(TAU * float(i) / float(n)) * radius * 0.6
 		mounts.append(WeaponMount.new(self, cdef["weapon"], "turret", off, 180.0))
+	# A camp rebuilt during the match takes its "jungle_scale" growth step here, before anything can fire or be hit.
+	var grow: Object = w.features.get("jungle_scale")
+	if grow != null:
+		grow.call("on_spawn", self)
 
 
 ## True while it has someone to fight.

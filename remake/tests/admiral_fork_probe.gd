@@ -15,7 +15,7 @@ extends Node
 ## It ends with "admiral_fork_probe: N failures" and quits.
 ##
 ## HOW TO RUN IT (from the fork's folder):
-##   godot --headless --path . --fixed-fps 60 -- --all-ai --seed=7 --no-pilots --no-jungle --no-admiral-ai --test=admiral_fork_probe --variant=assets:full,orders:on,fortify:on,ms_move:both,mutiny:on
+##   godot --headless --path . --fixed-fps 60 -- --all-ai --seed=7 --no-pilots --no-jungle --no-admiral-ai --test=admiral_fork_probe --variant=assets:full,orders:on,fortify:on,ms_move:both,mutiny:on,bounties:off
 ## (also with --variant=assets:xray to check the see-through-asteroids
 ## Sweep). Both flags and the list may be changed; a feature that is not in
 ## the list is skipped.

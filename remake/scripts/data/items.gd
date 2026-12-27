@@ -97,7 +97,7 @@ const ITEMS := {
 	# Chairs: endurance and G-loads (the push a pilot feels when the ship
 	# speeds up or turns hard).
 	"chair_racing": {"label": "Racing Seat", "category": "chair", "price": 500.0, "stats": {"accel_pct": 0.08, "strafe_pct": 0.06}, "blurb": "+8% acceleration, +6% lateral thrust."},
-	"chair_crash": {"label": "Crash Couch", "category": "chair", "price": 800.0, "stats": {"collision_resist": 0.5, "hull_pct": 0.06}, "blurb": "Collision damage halved; +6% hull."},
+	# The Crash Couch (chair_crash) is no longer sold; the collision_resist stat stays for a later item.
 	"chair_eject": {"label": "Ejection Seat", "category": "chair", "price": 700.0, "stats": {"respawn_pct": -0.25, "insurance": 0.30}, "blurb": "Respawn 25% faster; get 30% of your ship's value back when it dies."},
 	"chair_command": {"label": "Command Throne", "category": "chair", "price": 1200.0, "stats": {"shield_resist": 0.07, "hull_resist": 0.05}, "blurb": "Shields take 7% less damage; thicker armour (a 5% cut to a small gun's hit at full armour)."},
 	# Implants: high-end.
@@ -114,6 +114,12 @@ const ITEMS := {
 ## Structures.KIT_DRONE).
 const KIT := {"id": "repair_kit", "label": "Repair Kit", "price": 60.0, "stack": 3,
 	"blurb": "R: launches a repair drone that heals your hull for 10s. The drone can be shot down."}
+
+
+## The repair kit's words as a screen shows them: with damage_model "on" (`model`) the drone repairs the ship, not a hull.
+static func kit_blurb(model: bool) -> String:
+	var words: String = KIT["blurb"]
+	return words.replace("heals your hull", "repairs your ship") if model else words
 
 
 ## The ids of every item in category `cat` (such as "suit"), in the order

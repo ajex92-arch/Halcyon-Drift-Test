@@ -502,7 +502,10 @@ func _muted() -> void:
 	for kind: String in AlertList.KINDS:
 		_clear()
 		var placed := not NO_PLACE.has(kind)
-		_raise(kind, _at(0.4, 0.6) if placed else null, world.tick_count, {"reason": "money"} if kind == "order_refused" else {})
+		var data := {"reason": "money"} if kind == "order_refused" else {}
+		if kind == "squadron_blocked":
+			data = {"note": "Way blocked: Fighter"}  # a row only with its words
+		_raise(kind, _at(0.4, 0.6) if placed else null, world.tick_count, data)
 		feed.refresh()
 		var rows := _shown()
 		var ok := rows.size() == 1
@@ -510,12 +513,14 @@ func _muted() -> void:
 		if ok:
 			var r: AlertFeed.AlertRow = rows[0]
 			var glyph := AlertFeed.glyph_of(kind)
-			var text_ok := r._text.text.begins_with(str((AlertList.KINDS[kind] as Dictionary)["text"])) and r.tooltip_text != "" and r._age.text != ""
+			# An order refusal's row says why in words and may leave the place out (AlertFeed.row_text()): the tooltip has it.
+			var refused := kind == "order_refused"
+			var text_ok := r._text.text.begins_with("Refused: " if refused else str((AlertList.KINDS[kind] as Dictionary)["text"])) and r.tooltip_text != "" and r._age.text != ""
 			var sign_ok := r.glyph == glyph and (glyph == "danger" or RtsGlyphs.has(glyph))
 			var chain: Array = feed.chain()
 			# A plain kind (Under Fire!) has a place for the jump but prints none in its row.
 			var plain := AlertFeed.PLAIN_KINDS.has(kind)
-			var mark_ok: bool = chain.size() == 1 and chain[0] == r.alert and (plain or r._text.text.contains(" - ")) if placed else chain.is_empty()
+			var mark_ok: bool = chain.size() == 1 and chain[0] == r.alert and (plain or (r.tooltip_text if refused else r._text.text).contains(" - ")) if placed else chain.is_empty()
 			ok = text_ok and sign_ok and mark_ok and mm.layer_alerts
 			why = "text %s, sign %s, mark %s: %s" % [text_ok, sign_ok, mark_ok, r._text.text]
 		check("muted: %s has its text, its sign and its mark" % kind, ok, why)

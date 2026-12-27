@@ -67,6 +67,7 @@ func _nodes_in_order() -> Array:
 	return view.own_nodes()
 
 
+## Some home turrets come back as torpedo turrets (_wants_torp).
 ## Put a PD turret back at each of our lane turret sites (outer, inner and
 ## inhibitor) that has no turret of ours, while we have 450 credits (the PD
 ## turret's price). The 18 lane turrets stand from the first second, so this
@@ -84,10 +85,34 @@ func rebuy_lost_sites(ts: TeamState) -> void:
 		if MapLayout.is_lane_site_kind(n.node_kind) and n.side == team and n.turret_count(team) == 0:
 			if cmd.turret_blocker(team, n.node_id, "pd") != "":
 				continue
-			if ts.can_afford(450.0):
-				AdmiralLog.of(world).expect(team, "TURRET", "builder.rebuy", "buys a PD turret at %s" % str(n.node_id), "waiting", "its lane turret site stands empty (%s) and the treasury %d pays 450" % [str(n.node_kind), int(ts.treasury)])
-			if ts.can_afford(450.0) and cmd.build_turret(team, n.node_id, "pd") == "":
+			var ttype := "torp" if _wants_torp(ts, n) else "pd"
+			var cost := float(TurretData.TURRETS[ttype]["cost"])
+			if ts.can_afford(cost):
+				AdmiralLog.of(world).expect(team, "TURRET", "builder.torp" if ttype == "torp" else "builder.rebuy", "buys a %s turret at %s" % ["torpedo" if ttype == "torp" else "PD", str(n.node_id)], "waiting", "its lane turret site stands empty (%s) and the treasury %d pays %d" % [str(n.node_kind), int(ts.treasury), int(cost)])
+			if ts.can_afford(cost) and cmd.build_turret(team, n.node_id, ttype) == "":
 				rebought += 1
+				if ttype == "torp":
+					print("BUILD_TORP t=%d team=%d buys a torpedo turret at %s" % [int(world.time), team, str(n.node_id)])
+
+
+## Should the turret bought back at `n` be a torpedo turret? Only at our inner and inhibitor sites, when the command
+## allows one (Platform Missiles), while fewer than one in "torp_every" of those sites has one, and when the ore
+## pays it now (else the PD turret goes up, so no site waits).
+func _wants_torp(ts: TeamState, n: ResourceNode) -> bool:
+	if not prof.on("torp_turrets") or n.node_kind not in TurretData.TORP_SITE_KINDS:
+		return false
+	if world.command.turret_blocker(team, n.node_id, "torp") != "" or not ts.can_afford(float(TurretData.TURRETS["torp"]["cost"])):
+		return false
+	var sites := 0
+	var torps := 0
+	for m: ResourceNode in view.own_nodes():
+		if m.side != team or m.node_kind not in TurretData.TORP_SITE_KINDS:
+			continue
+		sites += 1
+		for t in m.slots:
+			if t != null and is_instance_valid(t) and t.alive and t.team == team and (t as Turret).ttype == "torp":
+				torps += 1
+	return torps < floori(float(sites) / float(prof.i("torp_every")))
 
 
 ## Rebuild each of our defense posts that is ready to be rebuilt (destroyed,

@@ -34,6 +34,8 @@ extends Node2D
 ## The one state a picture has today: the hull as it comes from the yard. Later art
 ## (damage, modules) adds states; a cache is always keyed on the hull id AND a state.
 const STATE_BASE := 0
+## NEW (CD1b): the state of a picture whose hull wears fitted parts. Nothing passes it to want() yet.
+const STATE_FIT := 1
 ## How far (a fraction) the camera zoom may move from the zoom a picture was drawn at
 ## before the picture is drawn again.
 const ZOOM_TOL := 0.02
@@ -94,6 +96,23 @@ static func is_close(z: float) -> bool:
 ## picture is drawn the close way and can be compared with the old pictures pixel by pixel).
 static func set_close_zoom(z: float) -> void:
 	_close_zoom = maxf(0.0001, z)
+
+
+## NEW (CD1b): the name of a fit: "slot=part" for each fitted slot of `parts` (the "parts" dictionary of a build, Fit.build_from_modules),
+## sorted and joined by commas; "" when no part is fitted. The same fit gives the same text whatever order its slots were filled in.
+static func fit_key(parts: Dictionary) -> String:
+	var names := PackedStringArray()
+	for slot: Variant in parts:
+		var pid := String(parts[slot])
+		if pid != "":
+			names.append("%s=%s" % [String(slot), pid])
+	names.sort()
+	return ",".join(names)
+
+
+## NEW (CD1b): the key of the store of fitted hulls (AurelianPaint.fitted_hull): the hull id, the fit key and the state, never the hull alone.
+static func fit_cache_key(hull_id: String, fit: String, st: int) -> String:
+	return "%s|%s|%d" % [hull_id, fit, st]
 
 
 ## The same question for `px`, the world units per screen pixel (1 / the zoom).

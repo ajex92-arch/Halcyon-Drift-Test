@@ -142,7 +142,7 @@ func refresh() -> void:
 		_place_text("seat", "Board", "Admiral board (%s)" % KeyMapText.key_of("admiral_board"), false, looking)
 		_place_text("view", "Camera", "Camera: free or follow your ship (%s)" % KeyMapText.key_of("center_camera"), not w.camera.free, looking)
 	else:
-		_place_text("seat", "Scores", "Score table: hold %s (a click for it comes in a later build)" % KeyMapText.key_of("admiral_board"), false, true)
+		_place_text("seat", "Scores", "Hold %s for scores" % KeyMapText.key_of("admiral_board"), false, true)
 		_place_text("view", "Centre", "Keep the camera on your ship; click again to let go (%s)" % KeyMapText.key_of("center_on_ship"), w.camera.centre_latched, looking)
 	_place_text("assist", "Assist", "Flight assist on or off (%s)" % KeyMapText.key_of("assist_toggle"), false, ship == null or looking)
 	_place_text("help", "Help", "Help (%s)" % KeyMapText.key_of("help"), false, looking)

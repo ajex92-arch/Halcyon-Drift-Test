@@ -1,7 +1,7 @@
 class_name ShipParts
 extends RefCounted
-## WHAT THIS IS: the parts of the four big hulls (the Flak Frigate, the Ion Frigate, the
-## Destroyer and the Battlecruiser): which guns, engine pods and sensor a hull carries, where
+## WHAT THIS IS: the parts of the pilot hulls (the four big ones always, the corvettes and small
+## craft only while the rule variant damage_model is "on"): which guns, engines and other parts a hull carries, where
 ## each sits, how tough it is and which armour section covers it. It is data and a few pure
 ## functions: it keeps no state (ShipSystems keeps a ship's live part health).
 ##
@@ -23,7 +23,10 @@ extends RefCounted
 ##     own unit, ArmourSections.UNITS_PER_POINT), whole numbers only.
 ##   - A part at 0 health is offline: after DELAY_TICKS it climbs back by itself to
 ##     CLIMB_PCT percent of its health, over CLIMB_TICKS_GUN or CLIMB_TICKS_POD ticks.
-## The switch Rules.parts_on() decides whether any ship asks for parts at all.
+##   - With damage_model on, a corvette gets the big hulls' list; a small craft gets its guns, one
+##     "engine", a "booster" (only a hull built with one) and a "cockpit" (_add_small()).
+## The switch Rules.parts_on() decides whether any ship asks for parts at all; damage_model decides
+## whether the corvettes and small craft do too.
 ##
 ## WHO USES IT: Ship.setup() (through ShipSystems), the checks, the time-to-kill table and
 ## the HUD rings read the rows and constants; PilotTargeting asks zone_of() for the shield zone
@@ -31,6 +34,10 @@ extends RefCounted
 
 ## The hulls that carry parts.
 const HULLS_WITH_PARTS := ["flak", "ion", "destroyer", "battlecruiser"]
+## The hulls that carry parts only while the rule variant damage_model is "on": the corvettes get the big
+## hulls' list, the small craft a short one.
+const CORVETTE_HULLS := ["logistics", "support"]
+const SMALL_HULLS := ["scout", "fighter", "lance", "bomber", "bomber_light", "bomber_heavy"]
 ## Part class: a point-defence or flak gun.
 const CLASS_LIGHT := 0
 ## Part class: any other gun (the "main" guns).
@@ -39,8 +46,12 @@ const CLASS_MAIN := 1
 const CLASS_POD := 2
 ## Part class: the sensor.
 const CLASS_SENSOR := 3
+## Part class: a small craft's booster.
+const CLASS_BOOSTER := 4
+## Part class: a small craft's cockpit.
+const CLASS_COCKPIT := 5
 ## The names of the classes, in the order of the CLASS_ numbers.
-const CLASS_NAMES := ["light", "main", "pod", "sensor"]
+const CLASS_NAMES := ["light", "main", "pod", "sensor", "booster", "cockpit"]
 
 ## The radius (world units) of a light part's circle: a round whose true impact point lies inside
 ## it hits the part directly (when the part is exposed).
@@ -81,6 +92,10 @@ const PROPOSED_POD_X := -0.45
 const PROPOSED_POD_Y := 0.10
 ## Where the sensor sits: this share of the length ahead of the middle.
 const SENSOR_X := 0.40
+## Where a small craft's booster sits: this share of the length ahead of the middle (negative = astern).
+const BOOSTER_X := -0.30
+## Where a small craft's cockpit sits: this share of the length ahead of the middle.
+const COCKPIT_X := 0.20
 ## The hull row's design space is this long (aurelian_shapes.gd), scaled to the hull's length.
 const DESIGN_LENGTH := 36.0
 
@@ -88,6 +103,11 @@ const DESIGN_LENGTH := 36.0
 ## True when hull `hid` carries parts.
 static func has_parts(hid: String) -> bool:
 	return HULLS_WITH_PARTS.has(hid)
+
+
+## True when hull `hid` carries parts only under the rule variant damage_model.
+static func has_model_parts(hid: String) -> bool:
+	return CORVETTE_HULLS.has(hid) or SMALL_HULLS.has(hid)
 
 
 ## The distance (world units) from point `off` (ship frame) to the hull's hit surface, going
@@ -167,25 +187,32 @@ static func hp_units(hull_points: int, permille: int) -> int:
 ## Build the part list of hull `hid` (see the top of the file), with each part's host section
 ## found from `armour` (the hull's own sections). Returns [] for a hull that has no parts. Each
 ## part is a Dictionary: id, cls (CLASS_), off (ship frame), sec (host section, -1 = none),
-## mount (the index in the hull row's mounts, -1 for a pod or the sensor), exposed (light parts
+## mount (the index in the hull row's mounts, -1 for a pod or the sensor), fit (a gun's part only: the index in the fitted ship's mounts), exposed (light parts
 ## only), hp_max (units), plate (units, light parts only: 0 else), climb (ticks), depth (the
 ## distance under the hit surface, in world units). `r_light` is the light part's circle radius.
-static func build(hid: String, armour: ArmourSections, r_light: float = PART_R_LIGHT) -> Array:
+## `model` also gives the corvettes' and small craft's lists (the rule variant damage_model). `skip_w`
+## lists the weapon ids of the guns the ship is built without (the rule of Fit.apply): they get no part.
+static func build(hid: String, armour: ArmourSections, r_light: float = PART_R_LIGHT, model: bool = false, skip_w: Array = []) -> Array:
 	var rows: Array = []
-	if not has_parts(hid):
+	if not has_parts(hid) and not (model and has_model_parts(hid)):
 		return rows
 	var def: Dictionary = Ships.get_def(hid)
 	var hull_points := int(def["hull"])
 	var length := float(def["length"])
 	var plate := int(def.get("armour", 0)) * PLATE_UNITS_PER_ARMOUR
 	var mounts: Array = def["mounts"]
+	# A gun's place in the fitted ship (Fit.apply leaves the skipped guns out): the count of guns kept before it.
+	var fit := -1
 	for i in mounts.size():
 		var m: Dictionary = mounts[i]
+		if skip_w.has(String(m["w"])):
+			continue
+		fit += 1
 		var off: Vector2 = m["off"]
 		var wk := Weapons.kind_id(Weapons.get_def(String(m["w"])))
 		var light := wk == Rules.W_PD or wk == Rules.W_FLAK
 		var row := {"id": "m%d" % i, "cls": CLASS_LIGHT if light else CLASS_MAIN, "off": off,
-			"sec": host_section(def, armour, off), "mount": i, "exposed": false,
+			"sec": host_section(def, armour, off), "mount": i, "fit": fit, "exposed": false,
 			"hp_max": 0, "plate": 0, "climb": CLIMB_TICKS_GUN, "depth": depth(def, off)}
 		if light:
 			var exposed := is_exposed(def, off, r_light)
@@ -198,6 +225,9 @@ static func build(hid: String, armour: ArmourSections, r_light: float = PART_R_L
 		else:
 			row["hp_max"] = hp_units(hull_points, PERMILLE_MAIN)
 		rows.append(row)
+	if SMALL_HULLS.has(hid):
+		_add_small(rows, hid, def, armour)
+		return rows
 	var pods := pod_offsets(hid, def)
 	var pod_ids := ["pod_l", "pod_r"]
 	for k in 2:
@@ -208,3 +238,17 @@ static func build(hid: String, armour: ArmourSections, r_light: float = PART_R_L
 	rows.append({"id": "sensor", "cls": CLASS_SENSOR, "off": s_off, "sec": host_section(def, armour, s_off), "mount": -1,
 		"exposed": false, "hp_max": hp_units(hull_points, PERMILLE_SENSOR), "plate": 0, "climb": CLIMB_TICKS_GUN, "depth": depth(def, s_off)})
 	return rows
+
+
+## The parts of a small craft after its guns: one engine, a booster on a hull built with one, the cockpit.
+static func _add_small(rows: Array, hid: String, def: Dictionary, armour: ArmourSections) -> void:
+	var hull_points := int(def["hull"])
+	var length := float(def["length"])
+	var wanted := [["engine", CLASS_POD, PROPOSED_POD_X, PERMILLE_POD, CLIMB_TICKS_POD]]
+	if bool(Handling.row(hid).get("has_boost", false)):
+		wanted.append(["booster", CLASS_BOOSTER, BOOSTER_X, PERMILLE_SENSOR, CLIMB_TICKS_GUN])
+	wanted.append(["cockpit", CLASS_COCKPIT, COCKPIT_X, LifeData.COCKPIT_PERMILLE, CLIMB_TICKS_GUN])
+	for w: Array in wanted:
+		var off := Vector2(float(w[2]) * length, 0.0)
+		rows.append({"id": w[0], "cls": w[1], "off": off, "sec": host_section(def, armour, off), "mount": -1,
+			"exposed": false, "hp_max": hp_units(hull_points, int(w[3])), "plate": 0, "climb": w[4], "depth": depth(def, off)})

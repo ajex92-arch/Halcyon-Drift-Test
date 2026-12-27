@@ -8,10 +8,11 @@ extends Control
 ## the same wheel as a click wheel (the next click gives an order or closes it).
 ##
 ## HOW IT WORKS: a Control that covers the whole HUD while it is open (so no click goes through it to the
-## guns) and is hidden otherwise. open_at() puts the middle of the wheel at the mouse (kept 110 pixels from
-## the window's edges and high enough that the chips fit) and sets World.wheel_hold, which freezes the
+## guns) and is hidden otherwise. open_at() puts the middle of the wheel at the mouse (kept 110 pixels from the
+## top, 145 from the sides, and high enough that the chips fit) and sets World.wheel_hold, which freezes the
 ## pilot's aim. hovered() says which order or chip is under the mouse from the mouse's distance and angle
-## from the middle (the dead zone is 36 pixels). close_and_apply() gives the hovered order through
+## from the middle (the dead zone is 36 pixels); a held wheel says nothing until the mouse has left the point
+## it was opened at. close_and_apply() gives the hovered order through
 ## Hud.wing_command() and closes. Everything is drawn in code in _draw(): the ring slices in the panel
 ## colour, the one under the mouse in the interface colour, text 14 pixels, the wing's current shape and fire
 ## setting outlined in the interface colour. The ring itself is drawn by RadialMenu, which the Admiral's fleet
@@ -24,8 +25,11 @@ extends Control
 const DEAD_R := 36.0
 ## The outer radius (pixels) of the ring of orders.
 const RING_R := 100.0
-## The wheel's middle stays at least this far (pixels) from every window edge.
+## The wheel's middle stays at least this far (pixels) from the top and bottom window edges.
 const EDGE_MARGIN := 110.0
+## The wheel's middle stays at least this far (pixels) from the left and right window edges: half the widest row of
+## chips (274 pixels) and 8 more.
+const EDGE_MARGIN_X := 145.0
 ## Where the shape chips sit: this far (pixels) under the middle.
 const SHAPE_Y := 112.0
 ## Where the fire chips sit: this far (pixels) under the middle.
@@ -57,6 +61,10 @@ var center := Vector2.ZERO
 ## The world point under the reticle when the order key was pressed: "Attack my target" and "Guard that
 ## ship" pick near it.
 var press_aim := Vector2.ZERO
+## Where open_at() was asked to open (pixels, before the wheel is kept inside the window).
+var _opened_at := Vector2.ZERO
+## True once the pointer has been HudInput.TAP_PX from that point: until then the held wheel gives nothing.
+var _left_start := false
 
 
 ## Called by Hud.setup(): remember the HUD; the wheel starts hidden and covers the whole HUD when shown.
@@ -74,7 +82,9 @@ func setup(h: Hud) -> void:
 func open_at(at: Vector2, aim: Vector2, clicks: bool = false) -> void:
 	var vp := hud.get_viewport_rect().size
 	var low := minf(vp.y - EDGE_MARGIN, vp.y - (FIRE_Y + FIRE_CHIP.y + 8.0))
-	center = Vector2(clampf(at.x, EDGE_MARGIN, maxf(EDGE_MARGIN, vp.x - EDGE_MARGIN)), clampf(at.y, EDGE_MARGIN, maxf(EDGE_MARGIN, low)))
+	center = Vector2(clampf(at.x, EDGE_MARGIN_X, maxf(EDGE_MARGIN_X, vp.x - EDGE_MARGIN_X)), clampf(at.y, EDGE_MARGIN, maxf(EDGE_MARGIN, low)))
+	_opened_at = at
+	_left_start = false
 	press_aim = aim
 	click_mode = clicks
 	is_open = true
@@ -109,7 +119,10 @@ func close_and_apply() -> void:
 ## What is under the mouse: {} for nothing, else {name, arg}: an order of the ring ("follow", "cover",
 ## "attack", "guard", "hold", "regroup"), a shape chip ("formation", the shape's value) or a fire chip ("fire", its value).
 func hovered() -> Dictionary:
-	return hit_at(get_local_mouse_position())
+	var p := get_local_mouse_position()
+	if not click_mode and not _left_start and p.distance_to(_opened_at) < HudInput.TAP_PX:
+		return {}
+	return hit_at(p)
 
 
 ## What is at point `p` (pixels, the HUD's space), as hovered() says.
@@ -174,12 +187,16 @@ func click_at(p: Vector2) -> void:
 			close()
 		return
 	close()
+	# The order key may still be held: it is spent, so the wheel does not open again under it.
+	hud.router.end_hold()
 	hud.wing_command(str(hit["name"]), int(hit.get("arg", 0)), press_aim)
 
 
 ## Redraw every frame while open (the hovered order follows the mouse).
 func _process(_dt: float) -> void:
 	if is_open:
+		if get_local_mouse_position().distance_to(_opened_at) >= HudInput.TAP_PX:
+			_left_start = true
 		queue_redraw()
 
 

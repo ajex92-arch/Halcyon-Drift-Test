@@ -1,8 +1,8 @@
 class_name CardCell
 extends Button
 ## WHAT THIS IS: one cell of the command card: a button for one order, ship or base tool. It shows the cell's key
-## (top left), the build digit (top right), its name, a second line (price, "short 100", "fleet full", "later
-## stage"), a count (bottom right) and, by its state, the look of DESIGN 5.4: ready, cannot pay (the cell stays live), locked
+## (top left), the build digit (top right), its name, a second line (price, "short 100", "fleet full", "not in
+## use"), a count (bottom right) and, by its state, the look of DESIGN 5.4: ready, cannot pay (the cell stays live), locked
 ## (dimmed, with a padlock) or full (with the danger triangle).
 ##
 ## HOW IT WORKS: a Button with no text of its own (the words are small Labels inside it, each in its own place, so
@@ -49,7 +49,7 @@ func setup() -> void:
 	_bar.color = Palette.ORE
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_bar)
-	_key = UiKit.label("", 9, Palette.MIST)
+	_key = UiKit.label("", 10, Palette.MIST)
 	_digit = UiKit.label("", 9, Palette.MIST)
 	_digit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_name = UiKit.label("", 10, Palette.ICE)
@@ -82,11 +82,15 @@ func fit(cell_size: Vector2) -> void:
 	_bar_bg.position = Vector2(3.0, h - 4.0)
 	_bar_bg.size = Vector2(w - 6.0, 2.0)
 	_key.position = Vector2(3.0, 0.0)
-	_key.size = Vector2(w * 0.5, 11.0)
+	# Up to the build digit's left edge, so a long key ("Shift+Z") is whole.
+	_key.size = Vector2(w - 18.0, 11.0)
 	_digit.position = Vector2(w - 15.0, 0.0)
 	_digit.size = Vector2(12.0, 11.0)
 	_name.position = Vector2(2.0, 11.0)
 	_name.size = Vector2(w - 4.0, 13.0)
+	if slim:
+		_name.position.x = 0.0
+		_name.size.x = w
 	_mark.position = Vector2(2.0, h - 17.0)
 	_mark.size = Vector2(13.0, 13.0)
 	_lock.position = Vector2(3.0, h - 16.0)
@@ -130,6 +134,10 @@ func show_data(d: Dictionary) -> void:
 		_wash.visible = false
 		_bar_bg.visible = false
 		_bar.visible = false
+		# A refused cell without a build digit (the small Drone cell) keeps the refused sign beside its red edge, top right.
+		if state == "full" and str(d.get("digit", "")) == "":
+			_mark.visible = true
+			_mark.position = Vector2(size.x - 14.0, 0.0)
 		return
 	_sub.visible = true
 	_count.visible = true

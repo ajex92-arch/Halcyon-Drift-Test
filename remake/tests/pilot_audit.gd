@@ -38,7 +38,8 @@ extends Node
 ## folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --all-ai --seed=7 --test=pilot_audit --secs=1500
 ## --late starts at 25:00 fully teched (LateGame.apply) and --secs then
-## counts from there.
+## counts from there. --late takes Cinder's three middle turrets away unless
+## --symmetric is given too.
 ##
 ## WHO USES IT: main.gd loads it for --test=pilot_audit. It only reads the
 ## game (it connects to Events.unit_killed and Events.damage_applied, and
@@ -67,6 +68,11 @@ const ROCK_NEAR_GAP := 60.0
 ## open, 1 = next to a rock, 2 = touching one); they end the counter names
 ## "stuck_class_..." and "stuck_seconds_...".
 const ROCK_CLASSES := ["open", "near", "contact"]
+
+## The phase each Battlecruiser was in at its last look, by ship id (a phase flip counts when it changes).
+var _sgb_last := {}
+## Per ship (its instance id): the direction to its approach goal point at its last approach sample (the TL line reads it).
+var _tl_prev_dir := {}
 
 ## The running match (set by setup()).
 var world: World
@@ -117,7 +123,7 @@ func setup(w: World) -> void:
 	world = w
 	secs = float(Game.opt("secs", 1500.0))
 	if Game.opt("late", false):
-		LateGame.apply(world)
+		LateGame.apply(world, Game.opt("symmetric") != null)
 		secs += LateGame.START
 		_report_t = LateGame.START + 60.0
 	Events.unit_killed.connect(_on_killed)
@@ -384,6 +390,78 @@ func _sample() -> void:
 						_add("sga_dt_%s_%s" % [s.hull_id, bk])
 						if s.controls.fire:
 							_add("sga_dtf_%s_%s" % [s.hull_id, bk])
+				# The C4 look: a Battlecruiser flown by the captain's rules whose target is the enemy mothership.
+				# Its phase, its gap to the shortest gun's reach, its forward thrust and its closing speed, so that
+				# the next run shows where it stops short. Read only.
+				if has_t and b.target is Mothership and s.hull_id == "battlecruiser" and PilotCombat.is_line(s, b.profile) and b.state != "retreat" and b.state != "home" and b.combat.last_gap_tick >= b.world.tick_count - 1:
+					var g: float = b.combat.last_gap
+					var gk: String = "in" if g <= -0.15 * PilotCombat.battery_reach(s) else ("edge" if g <= 0.0 else ("g1" if g <= 500.0 else ("g2" if g <= 1500.0 else "g3")))
+					var pk: String = ["app", "turn", "hold"][clampi(b.combat._phase, 0, 2)]
+					var closing: float = s.velocity.dot((b.target.global_position - s.global_position).normalized())
+					var fwd: float = s.controls.forward
+					var fk: String = "fneg" if fwd < -0.05 else ("fzero" if fwd <= 0.05 else "fpos")
+					var sk: String = "slow" if closing < 60.0 else "fast"
+					_add("sgb_n")
+					_add("sgb_pg_%s_%s" % [pk, gk])
+					_add("sgb_pf_%s_%s" % [pk, fk])
+					_add("sgb_gs_%s_%s" % [gk, sk])
+					var vf: float = s.velocity.dot(Vector2.from_angle(s.rotation))
+					var vl: float = sqrt(maxf(0.0, s.velocity.length_squared() - vf * vf))
+					_add("sgb_dir_%s_%s" % [pk, "side" if vl > absf(vf) else "nose"])
+					var hk: String = "hin" if b.combat.last_hold_gap <= 0.0 else ("h1" if b.combat.last_hold_gap <= 500.0 else "h2")
+					_add("sgb_hg_%s_%s" % [hk, pk])
+					var uid: int = s.get_instance_id()
+					if _sgb_last.has(uid) and _sgb_last[uid] != pk:
+						_add("sgb_flip_%s_to_%s" % [_sgb_last[uid], pk])
+					_sgb_last[uid] = pk
+					if b.combat._expo_hold:
+						_add("sgb_expo_" + gk)
+					if g > 0.0 and g <= 1500.0:
+						_add("sgb_near")
+						if vl > absf(vf):
+							_add("sgb_near_side")
+						if pk == "turn" and fk == "fzero" and sk == "slow":
+							_add("sgb_stall_turn")
+						if b.combat.last_hold_gap > 0.0 and pk != "hold" and sk == "slow":
+							_add("sgb_stall_spot")
+					# C4 look 2: the same samples read again. The flight part's own record of why the thrust was what it
+					# was, the closing speed to the spine point the captain steers by (closing above is the one to the
+					# centre), the nose against the line of sight to that point. Read only.
+					var lk_tp: Vector2 = b.combat.last_tp
+					var lk_close: float = s.velocity.dot((lk_tp - s.global_position).normalized())
+					var lk_sk: String = "slow" if lk_close < 60.0 else "fast"
+					var lk_los: float = absf(Util.ang_diff(s.rotation, (lk_tp - s.global_position).angle()))
+					var lk_lb: String = "a0" if lk_los < 0.3 else ("a1" if lk_los < 0.6 else ("a2" if lk_los < 1.4 else "a3"))
+					var lk_spd: float = s.velocity.length()
+					var lk_cap: bool = lk_spd >= 0.95 * s.f_max
+					var lk_vb: String = "v2" if lk_cap else ("v1" if lk_spd >= 0.5 * s.f_max else "v0")
+					var lk_why: int = b.flight.last_fwd_why if b.flight.last_fwd_tick == b.combat.last_gap_tick else 0
+					var lk_wk: String = ["none", "brake", "small", "offa", "offb", "push", "legbad", "legok"][clampi(lk_why, 0, 7)]
+					_add("sgl_%s_%s" % [pk, lk_lb])
+					_add("sgx_%s_%s_%s_c%s_t%s" % [pk, fk, gk, sk, lk_sk])
+					_add("sgv_%s_%s" % [pk, lk_vb])
+					if fk == "fzero":
+						var lk_cause: String = "cap" if lk_cap else ("nose" if (lk_why == 3 or lk_why == 4) else ("leg" if lk_why == 6 else "other"))
+						_add("sgc_%s_%s" % [pk, lk_cause])
+						_add("sgr_%s_%s_%s" % [pk, lk_wk, "cap" if lk_cap else "sub"])
+					if pk == "turn":
+						var lk_an: String = "under" if lk_los < 1.2 else ("broad" if lk_los <= 1.9 else "over")
+						_add("sgt_%s_%s" % [fk, lk_an])
+						if b.combat._expo_hold:
+							_add("sge_%s_%s" % [fk, lk_an])
+					# C4 look 3: one timeline line per sample counted above (TL, then the world tick, the ship's id, the phase
+					# letter, the gap, the closing speed to the spine point, the nose angle off the line of sight, the thrust
+					# class, the speed, the exposure flag, the approach goal kind and the course step). print() only.
+					var tl_gk: int = 0
+					var tl_step: float = 0.0
+					if pk == "app":
+						tl_gk = b.combat.last_goal_kind if b.combat.last_goal_kind > 0 else 3
+						var tl_dir: Vector2 = (b.combat.last_goal_pos - s.global_position).normalized()
+						if _tl_prev_dir.has(uid):
+							var tl_pd: Vector2 = _tl_prev_dir[uid]
+							tl_step = absf(tl_dir.angle_to(tl_pd))
+						_tl_prev_dir[uid] = tl_dir
+					print("TL %d %d %s %.1f %.1f %.3f %s %.1f %d %d %.3f" % [world.tick_count, uid, ["A", "T", "H"][clampi(b.combat._phase, 0, 2)], g, lk_close, lk_los, fk, lk_spd, 1 if b.combat._expo_hold else 0, tl_gk, tl_step])
 	# Pilots that were retreating and are gone from the sky docked (a death is
 	# counted in _on_killed, which clears the timer).
 	for k in _hist.keys():

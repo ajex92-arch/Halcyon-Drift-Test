@@ -1,9 +1,9 @@
 class_name OrderWheel
 extends Control
 ## WHAT THIS IS: the Admiral's fleet wheel. Hold X while flying (field mode, or mode 3 with the command view open)
-## and it opens under the mouse: eight orders in a ring, clockwise from the top (Attack-move here, Move here, Hold
-## here, Stop, Defend here, Escort me, Retreat, Push this lane). All but Attack-move work; that one is drawn
-## dim with "later stage" under its name and gives no order (Retreat sends the squadrons home to dock). Let go of the key over an order and it is given to the
+## and it opens under the mouse: eight orders in a ring, clockwise from the top (Attack-move here, Move here, Hold,
+## Stop, Defend here, Escort me, Retreat, Push this lane). All but Attack-move work; that one is drawn
+## dim with "unavailable" under its name and gives no order (Retreat sends the squadrons home to dock). Let go of the key over an order and it is given to the
 ## selected squadrons (every squadron when none is selected), aimed where the mouse was when the key went down; let
 ## go in the middle, or press Esc, and nothing is. A left click on an order gives it too. A tap of the key (not a
 ## hold) is the smart order (Hud.field_tap). Under the ring the build strip (BuildStrip) shows the ten hulls: while the
@@ -37,7 +37,7 @@ const STRIP_GAP := 12.0
 const TEXT_SIZE := 14
 ## The orders in the ring, clockwise from the top: [the order's name, its label lines, whether it works now].
 const SLICES := [
-	["attack_move", ["Attack-move", "later stage"], false], ["move", ["Move here"], true], ["hold", ["Hold here"], true],
+	["attack_move", ["Attack-move", "unavailable"], false], ["move", ["Move here"], true], ["hold", ["Hold"], true],
 	["stop", ["Stop"], true], ["defend", ["Defend here"], true], ["escort", ["Escort me"], true],
 	["retreat", ["Retreat"], true], ["push", ["Push lane"], true],
 ]
@@ -52,6 +52,10 @@ var strip: BuildStrip
 var center := Vector2.ZERO
 ## The world point under the mouse when the order key was pressed: Move here goes there.
 var press_aim := Vector2.ZERO
+## Where open_at() was asked to open (pixels, before the wheel is kept inside the window).
+var _opened_at := Vector2.ZERO
+## True once the pointer has been HudInput.TAP_PX from that point: until then the wheel gives nothing.
+var _left_start := false
 
 
 ## Called by Hud.setup(): remember the HUD; the wheel starts hidden and covers the whole HUD when shown.
@@ -96,6 +100,8 @@ func open_at(at: Vector2, aim: Vector2) -> void:
 	var lo_y := RING_R + MARGIN
 	var hi_y := vp.y - MARGIN - room_below()
 	center = Vector2(clampf(at.x, lo_x, maxf(lo_x, vp.x - lo_x)), clampf(at.y, lo_y, maxf(lo_y, hi_y)))
+	_opened_at = at
+	_left_start = false
 	press_aim = aim
 	is_open = true
 	visible = true
@@ -129,9 +135,13 @@ func close_and_apply() -> void:
 	hud.field_command(str(hit["name"]), press_aim)
 
 
-## What is under the mouse: {} for nothing, else {name, index, live} (see hit_at()).
+## What is under the mouse: {} for nothing, else {name, index, live} (see hit_at()). A pointer that has not left the
+## point the wheel was opened at is over nothing, though the wheel may have moved under it to stay in the window.
 func hovered() -> Dictionary:
-	return hit_at(get_local_mouse_position())
+	var p := get_local_mouse_position()
+	if not _left_start and p.distance_to(_opened_at) < HudInput.TAP_PX:
+		return {}
+	return hit_at(p)
 
 
 ## What is at point `p` (pixels, the HUD's space): {} for the dead zone and the outside, else the slice's {name, index,
@@ -219,6 +229,8 @@ func _process(_dt: float) -> void:
 		close()
 		hud.router.end_hold()
 		return
+	if get_local_mouse_position().distance_to(_opened_at) >= HudInput.TAP_PX:
+		_left_start = true
 	queue_redraw()
 
 

@@ -67,12 +67,13 @@ static func team_marks(w: World, t: int) -> Array:
 	if w == null or t < 0 or w.pings.size() <= t:
 		return out
 	var book := w.pings[t] as PingBook
-	if book == null or book.is_empty():
-		return out
-	for p: Ping in book.live(w.tick_count):
-		if p.state == PingData.STATE_REFUSED:
-			continue
-		out.append({"kind": p.what, "point": p.point, "age": w.tick_count - p.born, "state": p.state})
+	if book != null and not book.is_empty():
+		for p: Ping in book.live(w.tick_count):
+			if p.state == PingData.STATE_REFUSED:
+				continue
+			out.append({"kind": p.what, "point": p.point, "age": w.tick_count - p.born, "state": p.state})
+	# The first-loss warning marks (PingWarn) join the list even when the team's ping book is empty.
+	out.append_array(PingWarn.marks(w, t))
 	return out
 
 
@@ -101,7 +102,7 @@ func entries() -> Array:
 		var ship := _ship_of(p.to)
 		if ship == null:
 			continue
-		out.append({"from": ship.global_position, "to": p.point, "dotted": p.state == PingData.STATE_SENT})
+		out.append({"from": CameraRig.pos(ship), "to": p.point, "dotted": p.state == PingData.STATE_SENT})
 	return out
 
 
@@ -136,8 +137,12 @@ func _draw() -> void:
 		else:
 			draw_line(a, b, col, LINE_PX * px)
 	for m: Dictionary in marks():
+		if str(m["kind"]) == PingGlyphs.WARN_KIND:
+			continue
 		var at: Vector2 = m["point"]
 		mark_at(at, str(m["kind"]), int(m["age"]), str(m["state"]), px)
+	# The warning marks are drawn once, with their own birth settle and slow fade (not the held age of the list's entry).
+	PingWarn.draw_marks(self, world, team, px)
 
 
 ## Draw the mark of a ping of kind `kind` that is `age` ticks old and in state `state`, centred on `point`: the symbol at its

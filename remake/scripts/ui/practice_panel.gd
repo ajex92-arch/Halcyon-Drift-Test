@@ -10,7 +10,7 @@ extends PanelContainer
 ##   - A title row (PRACTICE and a collapse arrow) and four sections: WAVES (Freeze waves with its
 ##     state in words, Send one wave, and a line "Next wave 0:21" or "Waves frozen"), CAMPS
 ##     (Respawn all camps, Respawn nearest camp), MONEY (+5,000 credits, and for the Admiral +5,000
-##     treasury, and the line "Practice money so far: N") and COOLDOWNS (Reset cooldowns, No cooldowns
+##     team funds, and the line "Total added N") and COOLDOWNS (Reset cooldowns, No cooldowns
 ##     with its state in words; the Admiral sees this section only while flying or dead).
 ##   - Collapsed, it is the title row alone: a small tab to click to open. It shows as the tab whenever
 ##     the free band of the left edge (under the me panel, or under the Admiral's alert list while the
@@ -110,7 +110,7 @@ func _init(w: World) -> void:
 	_section(_body, "MONEY")
 	_add_button(_body, PracticeSwitches.MONEY, "+%s credits" % _commas(PracticeSwitches.CREDITS_PER_PRESS))
 	if world.human_role == "admiral":
-		_add_button(_body, PracticeSwitches.TREASURY, "+%s treasury" % _commas(PracticeSwitches.TREASURY_PER_PRESS))
+		_add_button(_body, PracticeSwitches.TREASURY, "+%s team funds" % _commas(PracticeSwitches.TREASURY_PER_PRESS))
 	_money_line = UiKit.label("", 12, Palette.MIST, true)
 	UiKit.pin_width(_money_line, LINE_WIDTH)
 	_body.add_child(_money_line)
@@ -384,14 +384,14 @@ func _refresh() -> void:
 	var h := world.human
 	var credits_full := h != null and h.credits >= PracticeSwitches.LIMIT
 	var b_money: Button = _buttons[PracticeSwitches.MONEY]
-	UiKit.set_text(b_money, "Purse full" if credits_full else "+%s credits" % _commas(PracticeSwitches.CREDITS_PER_PRESS))
+	UiKit.set_text(b_money, PracticeSwitches.TEXT_PURSE_FULL if credits_full else "+%s credits" % _commas(PracticeSwitches.CREDITS_PER_PRESS))
 	b_money.disabled = credits_full
 	if _buttons.has(PracticeSwitches.TREASURY):
 		var full := h != null and world.teams[h.team].treasury >= PracticeSwitches.LIMIT
 		var b_t: Button = _buttons[PracticeSwitches.TREASURY]
-		UiKit.set_text(b_t, "Treasury full" if full else "+%s treasury" % _commas(PracticeSwitches.TREASURY_PER_PRESS))
+		UiKit.set_text(b_t, PracticeSwitches.TEXT_TREASURY_FULL if full else "+%s team funds" % _commas(PracticeSwitches.TREASURY_PER_PRESS))
 		b_t.disabled = full
-	UiKit.set_text(_money_line, "Practice money so far: %s" % _commas(pr.money_given))
+	UiKit.set_text(_money_line, "Total added %s" % _commas(pr.money_given))
 	UiKit.set_text(_buttons[PracticeSwitches.CD_AUTO], "No cooldowns: %s" % ("On" if pr.no_cooldowns else "Off"))
 	var flies := world.human_role != "admiral" or (h != null and (h.state == "flying" or h.state == "dead"))
 	if _cd_box.visible != flies:

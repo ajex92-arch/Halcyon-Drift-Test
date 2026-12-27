@@ -57,6 +57,7 @@ const MOVE_ITEM := "MOVE_ITEM"  # move an item up or down the build list
 const HOLD_ITEM := "HOLD_ITEM"  # hold or resume a build item
 const SET_REPEAT := "SET_REPEAT"  # repeat a hull
 const SET_RALLY := "SET_RALLY"  # set a rally point
+const FIRST_ORDER := "FIRST_ORDER"  # the first order of a ship item, carried out when its ships launch
 ## Later kinds: the word exists now, and an order of one of them is refused
 ## "unbuilt" until its stage registers a handler.
 const ATTACK_MOVE := "ATTACK_MOVE"  # later
@@ -83,18 +84,18 @@ const ALL := [
 	PRODUCE, CANCEL, MOVE_ITEM, HOLD_ITEM, SET_REPEAT, SET_RALLY,
 	ATTACK_MOVE, PATROL, STOP, DEFEND, PUSH_LANE, RETREAT, MERGE, PING, REQUEST, ANSWER, DEPUTY, SET_POSTURE,
 	PRACTICE,
-	DRONE_SEND,
+	DRONE_SEND, FIRST_ORDER,
 ]
 ## The squad orders.
 const SQUADRON_KINDS := [ESCORT, ATTACK, HOLD, MOVE, GUARD, SET_FORMATION, SET_STANCE]
 ## The orders a BOUGHT squadron (the Admiral's, made by the yard) takes: Move, Hold and Stop on a point, Attack on an enemy
 ## unit (the smart right-click, the mothership included), the goals Defend (a point, one of our units or a lane), Escort (a
 ## friendly ship) and Push lane, Merge into a host squadron, Retreat (no target: fly home and dock, or the cancel setting),
-## and the stance and formation orders. Every other kind sent to one is refused "Comes with a later stage". The command
+## and the stance and formation orders. Every other kind sent to one is refused "Unavailable". The command
 ## card lights a cell only when its kind is in this list; a later stage widens it.
 const BOUGHT_KINDS := [MOVE, HOLD, STOP, ATTACK, DEFEND, ESCORT, PUSH_LANE, MERGE, RETREAT, SET_STANCE, SET_FORMATION]
 ## The ship yard's orders.
-const PRODUCTION_KINDS := [PRODUCE, CANCEL, MOVE_ITEM, HOLD_ITEM, SET_REPEAT, SET_RALLY]
+const PRODUCTION_KINDS := [PRODUCE, CANCEL, MOVE_ITEM, HOLD_ITEM, SET_REPEAT, SET_RALLY, FIRST_ORDER]
 ## The kinds that AdmiralCommand carries out (the queue calls its functions).
 const BUILT_IN := [DRONE, MODULE, RESEARCH, TURRET, POST, BAY, WARD, WAYPOINT, MOTHERSHIP_MOVE, SIEGE, DRONE_SEND]
 ## The modes an order record may carry: "replace" (today's rule: the order stands now and the waiting list is emptied), "append"
@@ -134,7 +135,7 @@ const TARGETS := {
 	ESCORT: ["unit"], ATTACK: ["unit"], HOLD: ["point"], MOVE: ["point", "unit"], GUARD: ["unit"],
 	SET_FORMATION: ["none"], SET_STANCE: ["none"],
 	PRODUCE: ["none"], CANCEL: ["item"], MOVE_ITEM: ["item"], HOLD_ITEM: ["item"], SET_REPEAT: ["id"],
-	SET_RALLY: ["item", "squadron"],
+	SET_RALLY: ["item", "squadron"], FIRST_ORDER: ["item"],
 	ATTACK_MOVE: ["point"], PATROL: ["point"], STOP: ["none"], DEFEND: ["point", "unit", "lane"], PUSH_LANE: ["lane"],
 	RETREAT: ["none"], MERGE: ["squadron"], PING: ["point"], REQUEST: ["none"], ANSWER: ["none"],
 	DEPUTY: ["none"], SET_POSTURE: ["none"], PRACTICE: ["none", "id"],
@@ -155,7 +156,7 @@ const SETTINGS := {
 	GAME_SPEED: {"hundredths": ["enum", [50, 75, 100, 150, 200], true]},
 	PAUSE: {},
 	ESCORT: {"role": ["enum", ["follow", "defend"], false]},
-	ATTACK: {},
+	ATTACK: {"unpark": ["enum", [1], false]},
 	HOLD: {"heading": ["int", [0, 359], false]},
 	MOVE: {"mass": ["enum", [0, 1], false]}, GUARD: {},
 	SET_FORMATION: {"formation": ["enum", [0, 1, 2, 3], true]},
@@ -169,6 +170,9 @@ const SETTINGS := {
 	SET_REPEAT: {"repeat": ["enum", [0, 1], true]},
 	SET_RALLY: {"rally": ["enum", ["mothership", "lane", "point"], true], "rx": ["int", [-1000000, 1000000], false],
 		"ry": ["int", [-1000000, 1000000], false]},
+	# A first order: what ("order") and at what ("at"); value_check() asks for exactly the fields of that shape.
+	FIRST_ORDER: {"order": ["enum", [MOVE, ATTACK, DEFEND, ESCORT, PUSH_LANE, STOP], true], "at": ["enum", ["none", "point", "unit", "lane"], true],
+		"x": ["int", [-1000000, 1000000], false], "y": ["int", [-1000000, 1000000], false], "uid": ["int", [0, 2000000000], false], "lane": ["str", [], false]},
 	ATTACK_MOVE: {}, PATROL: {}, STOP: {"entry": ["int", [0, ORDER_LIST_CAP], false]}, DEFEND: {},
 	PUSH_LANE: {"mass": ["enum", [0, 1], false]}, RETREAT: {"cancel": ["enum", [0, 1], false], "mass": ["enum", [0, 1], false]}, MERGE: {},
 	PING: {"what": ["enum", PingData.KINDS, false], "to": ["int", [0, 4], false]}, REQUEST: {},
@@ -190,7 +194,7 @@ const APPLIES := {
 	ATTACK_MOVE: "later", PATROL: "later", STOP: "next", DEFEND: "next", PUSH_LANE: "next", RETREAT: "next",
 	MERGE: "next", PING: "next", REQUEST: "later", ANSWER: "next", DEPUTY: "next", SET_POSTURE: "later",
 	PRACTICE: "next",
-	DRONE_SEND: "next",
+	DRONE_SEND: "next", FIRST_ORDER: "next",
 }
 ## The word Events.admiral_result carries for each kind ("none": no toast). The
 ## first nine are the words the HUD, the fun probe and the audits already read.
@@ -205,7 +209,7 @@ const ACTION := {
 	ATTACK_MOVE: "none", PATROL: "none", STOP: "none", DEFEND: "none", PUSH_LANE: "none", RETREAT: "none",
 	MERGE: "none", PING: "none", REQUEST: "none", ANSWER: "none", DEPUTY: "none", SET_POSTURE: "none",
 	PRACTICE: "none",
-	DRONE_SEND: "drone_send",
+	DRONE_SEND: "drone_send", FIRST_ORDER: "yard",
 }
 
 # --- refusal texts and codes ----------------------------------------------------
@@ -215,8 +219,8 @@ const TEXT_ONLINE := "Against the computer only"  # refusal text
 const TEXT_SEAT := "Not yours to order"  # refusal text
 const TEXT_VALUE := "That order is not valid"  # refusal text
 const TEXT_SPEED := "Not a speed we have"  # refusal text
-const TEXT_NO_ITEM := "No such item"  # refusal text
-const TEXT_UNBUILT := "Comes with a later stage"  # refusal text
+const TEXT_NO_ITEM := "No such order"  # refusal text
+const TEXT_UNBUILT := "Unavailable"  # refusal text
 const TEXT_UNKNOWN := "Unknown order"  # refusal text
 const TEXT_REPLAY := "Replaying a recorded match"  # refusal text
 const TEXT_GONE_UNIT := "That unit is gone"  # refusal text
@@ -239,7 +243,7 @@ const TEXT_NONE_JOIN := "No squadron can take that"  # refusal text
 ## Every refusal text by its start, in the order they are tried: [prefix, code].
 ## One table, so no place that refuses an order needs to change its words.
 const REASONS := [
-	["Not enough in the team treasury", "money"],
+	["Not enough team funds", "money"],
 	["Drone limit reached", "room"], ["Drone build queue is full", "room"], ["Build queue is full", "room"],
 	["Research queue is full", "room"], ["You already have", "room"],
 	["Every turret slot here is taken", "room"],
@@ -313,7 +317,7 @@ static func may_send(kind: String, seat: int, squad = null) -> bool:
 			return int(_squad_field(squad, "owner_seat", -99)) == seat
 		return admiral or deputy
 	match kind:
-		MOTHERSHIP_MOVE, DEPUTY:
+		MOTHERSHIP_MOVE, DEPUTY, FIRST_ORDER:
 			return admiral
 		SIEGE, WAYPOINT:
 			return admiral or deputy
@@ -347,7 +351,19 @@ static func value_check(o: Dictionary) -> String:
 			return bad
 	if kind == SET_STANCE and not settings.has("fire") and not settings.has("move"):
 		return TEXT_VALUE
+	if kind == FIRST_ORDER and not _first_shape_ok(settings):
+		return TEXT_VALUE
 	return ""
+
+
+## Does a first order's settings Dictionary hold exactly the fields of its "at", and is that a shape its "order" takes?
+static func _first_shape_ok(s: Dictionary) -> bool:
+	var at := str(s["at"])
+	var fields: Array = {"none": [], "point": ["x", "y"], "unit": ["uid"], "lane": ["lane"]}[at]
+	if s.size() != 2 + fields.size() or not fields.all(func(k: String) -> bool: return s.has(k)):
+		return false
+	var takes: Array = {MOVE: ["point"], ATTACK: ["unit"], DEFEND: ["point", "unit", "lane"], ESCORT: ["unit"], PUSH_LANE: ["lane"], STOP: ["none"]}[str(s["order"])]
+	return takes.has(at)
 
 
 ## Does target `t` have the type that target kind `tk` needs?

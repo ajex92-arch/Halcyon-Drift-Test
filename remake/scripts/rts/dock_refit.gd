@@ -84,19 +84,22 @@ static func retreat_anchor(w: World, rec: Squad, guide: Ship) -> Vector2:
 	return dock if i == route.size() - 1 else route[i] as Vector2
 
 
-## Plan the route of `rec` from its guide to `dock` with the map's route graph (the call the pilots' escape makes), keep the first
+## Plan the route of `rec` from its guide to `dock` with the map's route graph at the guide's size level (PilotAI.level_of), keep the first
 ## ROUTE_MAX - 1 points and the end, and note it in `rec.engine` ("route", "route_i" the next point, "route_t" the tick). An empty
 ## way (blocked) leaves an empty route, sets "route_blocked" and files one "squadron_blocked" event.
 static func plan_route(w: World, rec: Squad, guide: Ship, dock: Vector2) -> void:
 	var e := rec.engine
 	e["route_t"] = w.tick_count
-	var path := w.map.route.path(guide.global_position, dock, JungleBigFeature.route_small(guide), guide.radius)
+	var path := w.map.route.path_level(guide.global_position, dock, PilotAI.level_of(guide), guide.radius)
 	if path.is_empty():
 		e["route"] = []
 		e["route_i"] = 0
 		if not bool(e.get("route_blocked", false)):
 			e["route_blocked"] = true
-			_file(w, rec, "squadron_blocked", RtsEvents.point_of(guide.global_position), {"squad": rec.id})
+			var said := {"squad": rec.id}
+			if SquadronThink.net_rules(w, rec.team):
+				said["note"] = SquadronThink.blocked_note(w, rec)  # the words of its alert row
+			_file(w, rec, "squadron_blocked", RtsEvents.point_of(guide.global_position), said)
 		return
 	e.erase("route_blocked")
 	var pts: Array = []
@@ -214,13 +217,12 @@ static func complete_dock(w: World, rec: Squad) -> void:
 ## launches its own record when it is complete). Called by Production.tick after the squadrons' thinks.
 static func tick(w: World, team: int) -> void:
 	var ids: Array = []
-	for id: Variant in w.squads:
-		var rec: Squad = w.squads[id]
-		if rec.team == team and rec.aboard > 0:
-			ids.append(int(id))
+	for id: int in SquadronThink.team_ids(w, team):
+		var rec: Squad = w.squads.get(id) as Squad
+		if rec != null and rec.aboard > 0:
+			ids.append(id)
 	if ids.is_empty():
 		return
-	ids.sort()
 	var prod: Production = w.teams[team].production
 	for id: int in ids:
 		var rec: Squad = w.squads[id]
@@ -288,6 +290,9 @@ static func relaunch(w: World, rec: Squad, prod: Production) -> bool:
 		if prod != null:
 			prod.fx.append({"kind": "slide", "from": ms.global_position, "to": pos, "t0": w.tick_count, "t1": w.tick_count + RtsHulls.SLIDE_TICKS, "uid": ship.uid, "hull": rec.hull_id, "team": rec.team, "item": ""})
 		Events.cue.emit("launch", pos)
+	# The team's pictures that are over go at this launch; the rest stay in their order.
+	if prod != null:
+		prod.fx = prod.fx.filter(func(e: Dictionary) -> bool: return not _spent_picture(w, e))
 	var was_retreat := str(rec.order.get("kind", "")) == OrderKinds.RETREAT
 	rec.aboard = 0
 	rec.refit_item = ""
@@ -303,6 +308,20 @@ static func relaunch(w: World, rec: Squad, prod: Production) -> bool:
 
 
 # --- small helpers -----------------------------------------------------------------------
+
+## Is the picture row `e` (Production.fx) over, with two ticks of grace as Arrivals allows, and nothing left to draw from it: a
+## dock line, or a slide whose ship is gone or dead (tested as SquadronThink.live_ships() does)? A finished slide of a living
+## ship still sets its last pose, and a warp streak past its time is still drawn (RtsFx).
+static func _spent_picture(w: World, e: Dictionary) -> bool:
+	if int(e["t1"]) > w.tick_count - 2:
+		return false
+	if e["kind"] == "dock":
+		return true
+	if e["kind"] != "slide":
+		return false
+	var u: Variant = w.by_uid.get(int(e["uid"]))
+	return not (u != null and is_instance_valid(u) and (u as Unit).alive and u is Ship)
+
 
 ## File the event `kind` for record `rec` ({squad ...} in `data`), at `pos` (null for none) and about unit `uid`.
 static func _file(w: World, rec: Squad, kind: String, pos: Variant, data: Dictionary, uid: int = 0) -> void:

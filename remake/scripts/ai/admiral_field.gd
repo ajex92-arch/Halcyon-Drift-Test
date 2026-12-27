@@ -116,7 +116,7 @@ const MIN_TRIP := AdmiralProfileData.TABLE["field_min_trip_s"][0] / 1000.0
 ## launch for a new one.
 const COOLDOWN := AdmiralProfileData.TABLE["field_cooldown_s"][0] / 1000.0
 ## A deputy's field (while the human is away) waits this long (seconds) after a trip that ended "destroyed" before it launches again
-## (a feel value, the default: the user sees it after play).
+## (a feel value, the default: the designer sees it after play).
 const RELAUNCH_WAIT_S: float = 60.0
 
 ## The game world (the admiral's seat, the team's pilots and the clock).
@@ -160,6 +160,8 @@ var last_destroyed_at: float = -1e9
 ## flies it only while the human is away, with a brain made at the first launch, never spends the seat's credits, and never
 ## counts the chair as needed (the deputy never moves the mothership).
 var deputy_seat := false
+## What the last jump was aimed at, in the log's words ("" = the last launch did not jump).
+var jump_aim := ""
 
 
 ## Remember the world and our team, and find the admiral's seat and brain
@@ -366,7 +368,8 @@ func _while_flying(reason: String, now: float, chair: bool) -> void:
 			_note("recall")
 			brain.recalled = true
 			brain.home_reason = "recall"
-	elif brain.recalled:
+	# (A captain flying home in an escape Scout, ShipWreck, is never sent back out.)
+	elif brain.recalled and brain.home_reason != "escape":
 		_note("resume")
 		_resume()
 
@@ -407,15 +410,45 @@ func _launch(lane: Variant = null) -> bool:
 	var dep: Deputy = _deputy() if deputy_seat else null
 	if dep != null:
 		dep.flies_seat = true
-	if world.launch(profile) == null:
-		if dep != null:
-			dep.flies_seat = false
-		return false
-	brain._reset_after_launch()
+	# The trip's lane is set first: a jump may aim at the front of it.
 	if lane != null:
 		brain.cover_lane = str(lane)
 	else:
 		brain.cover_lane = cover_lane() if trigger(ts) == "pilots_down" else ""
+	if not _jump(ts):
+		if world.launch(profile) == null:
+			if dep != null:
+				dep.flies_seat = false
+			return false
+	brain._reset_after_launch()
+	return true
+
+
+## The Admiral's own jump, chosen as a computer pilot chooses it (RedeployFeature.pick_site: it saves more than
+## MIN_GAIN and no enemy the team sees is near the site), on a defend trip or while our siege runs. True when the
+## spool started. Never for a deputy's flight of the human's ship. A siege place is worked out on the enemy
+## mothership the team KNOWS (TeamView), for the hulls destination() sends to a siege: larger than a strike craft, or
+## with the "siege" role. The log's words name what was aimed at.
+func _jump(ts: TeamState) -> bool:
+	jump_aim = ""
+	if deputy_seat or not prof.on("field_jump") or not (trigger(ts) == "defend" or ts.siege_lane != ""):
+		return false
+	if not FeatureRegistry.active_for(world, team, "redeploy"):
+		return false
+	var dest := Vector2.INF
+	var aim := "the front of the %s lane" % brain.goals.lane_id()
+	if ts.siege_lane != "" and (Ships.size_of(profile.hull_id) != Rules.SIZE_SMALL or Ships.has_role(profile.hull_id, "siege")):
+		dest = view.stage_point(ts.siege_lane) if ts.siege_phase == "gather" else view.assault_point(ts.siege_lane)
+		aim = "the siege on the %s lane" % ts.siege_lane
+	elif ts.defending(world.time) and ts.defend_point != Vector2.INF:
+		aim = "the base alarm"
+	var site := (world.features["redeploy"] as RedeployFeature).pick_site(brain, dest)
+	if site == null or world.hyperspace_launch(profile, site) != "":
+		return false
+	jump_aim = aim
+	var text := "jumps to %s for %s, saving at least %d units of flight" % [world.place_name(site.global_position), aim, int(RedeployFeature.MIN_GAIN)]
+	print("FIELD_JUMP t=%.1f team=%d %s" % [world.time, team, text])
+	AdmiralLog.of(world).note(team, "field.jump", text)
 	return true
 
 
@@ -437,6 +470,11 @@ func take_over(ts: TeamState, reason: String = "", lane: Variant = null) -> Pilo
 	# home reason left from an earlier recall.
 	brain._reset_after_launch()
 	brain.home_reason = ""
+	# (A seat in an escape Scout, ShipWreck, flies it home to dock.)
+	if profile.ship != null and profile.ship.escape_craft:
+		brain.recalled = true
+		brain.state = "home"
+		brain.home_reason = "escape"
 	var why := reason
 	if lane == null:
 		why = trigger(ts)
@@ -491,5 +529,6 @@ func _end(result: String) -> void:
 	if result == "docked":
 		Events.feed.emit("The %s admiral is back on the bridge." % Rules.TEAM_DISPLAY[team], "team", team)
 	elif result == "destroyed":
-		Events.feed.emit("The %s admiral's ship was shot down." % Rules.TEAM_DISPLAY[team], "team", team)
+		var how := "lost its crew" if profile != null and profile.crew_lost else "was shot down"
+		Events.feed.emit("The %s admiral's ship %s." % [Rules.TEAM_DISPLAY[team], how], "team", team)
 	trip = {}

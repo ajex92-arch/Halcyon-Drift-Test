@@ -97,8 +97,10 @@ static func build(w: World, role: String) -> void:
 	if Game.opt("fast") != null:
 		w.speed.set_from_fast_option(str(Game.opt("fast")))
 	# A fresh match: no tuned numbers and no usage counts from an earlier
-	# match (the feature modules of step 9 fill them again).
+	# match (the feature modules of step 9 fill them again). The launch option --tune puts its numbers in right after, so
+	# they hold from the very start of the match (the nodes' start ore is read in step 4).
 	Game.tunables.clear()
+	Game.tunables.merge(Game.tune_pairs)
 	Game.usage.clear()
 	# Step 2: the map and the asteroid rocks. The launch option --map picks the map
 	# file; every build sets the plan again, so a plan left from an earlier match is
@@ -117,12 +119,16 @@ static func build(w: World, role: String) -> void:
 	w.asteroids.build(w.map)
 	# Close the gaps between rocks that a ship could wedge itself in.
 	w.asteroids.seal_tight_gaps()
+	# Build the clear-space map now, while the match loads (the answer is not used): else the first question in play builds it.
+	w.asteroids.clear_at(Vector2.ZERO, 0.0)
 	# The map's route finder asks this whether a straight hop from a to b
 	# misses every rock (with 16 world units to spare).
 	w.map.route.clear_fn = func(a: Vector2, b: Vector2) -> bool: return w.asteroids.segment_hit(a, b, 16.0).is_empty()
 	# ...and a pilot's ship asks the same with its own room to spare: the way
 	# onto the road map is a dot it can fly to (RouteGraph.entry()).
 	w.map.route.clear_pad_fn = func(a: Vector2, b: Vector2, pad: float) -> bool: return w.asteroids.segment_hit(a, b, pad).is_empty()
+	# ...and remembers what it found until the next tick.
+	w.map.route.tick_fn = func() -> int: return w.tick_count
 
 	# Step 3: the systems. Each spatial hash covers the whole map
 	# (MapLayout.W by MapLayout.H world units).
@@ -170,17 +176,22 @@ static func build(w: World, role: String) -> void:
 		w.teams.append(TeamState.new(t, w))
 	w.teams[w.human_team].admiral = "human" if role == "admiral" else "ai"
 	# The difficulty (Difficulty): with a human seat, the team without the human
-	# earns the chosen level's multiple of its normal income. With no human seat
-	# (a spectator), and for the human's own team, the multiplier is exactly 1.0.
+	# earns the chosen level's multiple of its normal income (and keeps the level's name, for the screens). With no human seat
+	# (a spectator), and for the human's own team, the multiplier is exactly 1.0. --ai-level gives a team a level with no human seat.
 	var seat_team := w.human_team if role == "pilot" or role == "admiral" else -1
 	for t in 2:
 		w.teams[t].income_mult = Difficulty.team_income_mult(seat_team, t)
+		w.teams[t].difficulty_level = Game.difficulty if seat_team >= 0 and t != seat_team else ""
 	if seat_team >= 0:
 		print("difficulty: %s, the enemy team earns x%.2f" % [Game.difficulty, w.teams[Rules.enemy_of(seat_team)].income_mult])
 		if seat_team != Rules.HALCYON:
 			print("team: the human plays for %s" % Rules.TEAM_DISPLAY[seat_team])
-	else:
+		if not Game.ai_levels.is_empty():
+			print("ai-level: ignored, this match has a human seat")
+	elif Game.ai_levels.is_empty():
 		print("difficulty: none (no human seat), both teams earn x1.00")
+	else:
+		print("difficulty: none (no human seat); --ai-level %s: team 0 earns x%.2f, team 1 x%.2f" % [Game.ai_levels, w.teams[0].income_mult, w.teams[1].income_mult])
 	# The motherships, made the usual way (see WorldRegistry), but also
 	# kept in their own list: index = team.
 	for t in 2:

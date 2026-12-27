@@ -72,6 +72,7 @@ static func reach(w: World, rows: Array, nums: Dictionary) -> void:
 ## dots; the walk must meet no other edge opening and nothing of the jungle (no
 ## jungle entrance, camp or node). Strike craft from both motherships must reach
 ## the farthest dot of every cluster.
+## A plan whose generate list makes no edge fields (the new map) has none of these: one INFO line stands for the last two rows.
 static func edges(w: World, rows: Array, nums: Dictionary) -> void:
 	var info := w.map
 	var route := info.route
@@ -104,6 +105,11 @@ static func edges(w: World, rows: Array, nums: Dictionary) -> void:
 			plan_problems.append("%d openings between the same two turrets" % int(per_gap[g]))
 	Layout.check(rows, "edge openings lie between the lane turrets", plan_problems.is_empty(),
 		"%d openings per side lane, %d turrets per lane (the plan's fractions)%s" % [openings.size(), turrets.size(), "" if plan_problems.is_empty() else "; " + "; ".join(plan_problems.slice(0, 4))])
+	# A plan that makes no edge fields has nothing for parts 2 and 3: one INFO line stands for both.
+	if not bool(MapLayout.GENERATE["edge"]):
+		Layout.add(rows, "info", "edge fields: none on this map (no route check)", "the plan makes no edge fields")
+		nums["edge_fields"] = {"openings": 0, "dots": [], "leaks": 0, "unreached": 0}
+		return
 	# Part 2: the route graph. The dot at each opening's inside point, and the
 	# dots that belong to the jungle (its entrances, camps and nodes).
 	var edge_dots: Array = []

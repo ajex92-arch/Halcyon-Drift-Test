@@ -9,7 +9,10 @@ extends Control
 ##
 ## HOW IT WORKS: it belongs to the HUD, covers the whole screen and lets the mouse through (the shape of HudAlarm). It shows only for
 ## the ship the human flies (TargetKeys.my_ship(): never another ship, a dead or docked pilot, a spectator, or the flight under the
-## command view) and only the parts ShipRingParts.shown() says are on (the presets and the single switches of the pause menu). R is
+## command view) and only the parts ShipRingParts.shown() says are on (the presets and the single switches of the pause menu). The
+## torpedo warning is always worked out, also with its parts switched off; while the Admiral has the command view or the board open
+## over their own flying ship the ring stays hidden and draws nothing, but the beep goes on and the ship readout's edge warns
+## (away_warning). R is
 ## the ring's radius in pixels, TurnCues.ring_px() (at least 24, else the world shield ring on screen plus 8); every line width is in
 ## screen pixels, so the ring looks the same on a Scout and a Battlecruiser. Every frame _process() keeps its small memory and
 ## draws again:
@@ -24,8 +27,8 @@ extends Control
 ##     path will cross the ship's hit circle (the lane test HudAlarm uses, run on the live torpedo) and that will be armed when it
 ##     arrives, on the bearing to the torpedo and pointing at the ship, its tip at R + 4 + 18 x (seconds to impact / 3) pixels. In the
 ##     last second the arrowheads turn DANGER and one danger sign stands at the ring's top left; the nearest one pulses at 2 Hz (steady
-##     under reduced motion). A beep (the "torp_warn" cue) sounds while any arrowhead is shown, faster as the nearest one gets closer;
-##   - impact_number: the seconds to impact ("1.4") beside the nearest arrowhead;
+##     under reduced motion). A beep (the "torp_warn" cue) sounds while a torpedo is coming, faster as the nearest one gets closer;
+##   - impact_number: the seconds to impact ("1.4") beside the nearest arrowhead, none while it is more than WARN_SECS out;
 ##   - hit_notch: a 10 degree notch on the ring toward a shooter that hit the ship from off the screen, fading over one second of match
 ##     time. It shows a direction only, never who or where the shooter is;
 ##   - energy_empty: when the battery turns from able to unable to pay the cheapest gun of the ship (energy_empty(); not while an
@@ -33,7 +36,7 @@ extends Control
 ##     at R in DANGER with the danger sign straight below the ship, ENERGY_SIGN_OUT pixels outside the ring, and the "energy_empty"
 ##     cue sounds once. At most one pulse every ENERGY_GAP seconds of match time; steady for its whole length, never blinking. It has no
 ##     switch of its own in the pause menu.
-## Colours: SHIELD, the team colour, ICE; DANGER only together with its sign. Nothing here moves by itself except the one pulse above,
+## Colours: SHIELD, the team colour, ICE, and grey (REGROW_COL) for a broken zone's refill arc; DANGER only together with its sign. Nothing here moves by itself except the one pulse above,
 ## the empty-energy pulse (real time) and the notch's fade, all read from the clocks. A room for a later lock bar is left on the
 ## chin's track.
 ##
@@ -123,10 +126,16 @@ const ENERGY_GAP := 1.0
 const ENERGY_SIGN_DEG := 90.0
 ## How many pixels outside the ring the empty-energy sign stands.
 const ENERGY_SIGN_OUT := 24.0
+## Where the sign of a ship in danger of its crew or cockpit stands (the damage model on): top right.
+const LIFE_SIGN_DEG := 315.0
+## How far outside the ring that sign stands: past the furthest an arrowhead reaches, and its own half.
+const LIFE_SIGN_OUT := ARROW_BASE + ARROW_TRAVEL + ARROW_LEN + 7.0
 ## The width (pixels) of the empty-energy pulse's circle.
 const ENERGY_ARC_W := 3.0
 ## How strong the empty-energy pulse's circle is (0 to 1).
 const ENERGY_ARC_ALPHA := 0.9
+## The colour of a broken zone's refill arc: grey, so it never reads as strength that is back.
+const REGROW_COL := Palette.MIST
 
 ## The game world (set by setup()).
 var world: World
@@ -136,8 +145,14 @@ var drawn := 0
 ## compares it with the transform of the frame, to see that the ring is not a frame behind the camera.
 var last_c := Vector2.ZERO
 ## The arrowheads now: one Dictionary for each, {"bearing" (the direction from the ship to the torpedo, radians), "t" (seconds to
-## impact, 0 to 3), "d" (world units to the hit circle), "slot" (the shot's number)}, nearest first.
+## impact, 0 to 3), "over" (more than WARN_SECS out), "d" (world units to the hit circle), "slot" (the shot's number)}, nearest first.
 var marks: Array = []
+## True while a torpedo is coming at the Admiral's ship and they are away from its controls (the readout's edge reads it).
+var away_warning := false
+## The danger sign of the crew or cockpit in the last _draw(): {"at", "r" (the ring's radius), "text"}, {} when none was drawn.
+var life_sign := {}
+## The instance id of the ship the next beep's time belongs to (0 for none).
+var _warned_id := 0
 ## How many beeps this ring has sent (the check reads it).
 var beeps := 0
 ## Per zone: the match time the zone was seen to break (the caps stay one second).
@@ -158,6 +173,8 @@ var _beep_at := 0.0
 var energy_pulses := 0
 ## Could the battery not pay a gun on the last frame? A pulse starts only on the frame it turns true.
 var _energy_was_empty := false
+## Was your Lance's bolt gun ready on the last frame? "lance_ready" plays only on the frame it turns true. False for a ship with no Lance.
+var _lance_was_ready := false
 ## The match time of the last empty-energy pulse, or -99 for none.
 var _energy_pulse_at := -99.0
 ## The real time (milliseconds, Time.get_ticks_msec()) the last empty-energy pulse started, a long time ago for none.
@@ -182,7 +199,13 @@ func _process(_dt: float) -> void:
 		if visible:
 			visible = false
 		drawn = 0
-		marks.clear()
+		away_warning = false
+		var away := _away_ship()
+		if away != null:
+			_warn(away)
+			away_warning = not marks.is_empty()
+		else:
+			marks.clear()
 		_ship_id = 0
 		return
 	if s.get_instance_id() != _ship_id:
@@ -203,8 +226,8 @@ func _adopt(s: Ship) -> void:
 			_flash_was[k] = s.shields.flash[k] > 0.0
 	_hit_seen = float(_newest_hit(s)[1])
 	_notch_at = -99.0
-	_beep_at = 0.0
 	_energy_was_empty = energy_empty(s)
+	_lance_was_ready = _lance_ready_now(s)
 	_energy_pulse_ms = -1000000
 	_energy_pulse_at = -99.0
 	marks.clear()
@@ -226,9 +249,9 @@ func _track(s: Ship) -> void:
 		var shooter: Variant = world.by_uid.get(int(newest[0]))
 		if shooter != null and is_instance_valid(shooter):
 			var xf := get_viewport().get_canvas_transform()
-			if not Rect2(Vector2.ZERO, size).has_point(xf * (shooter as Unit).global_position):
+			if not Rect2(Vector2.ZERO, size).has_point(xf * CameraRig.pos(shooter as Unit)):
 				_notch_at = world.time
-				_notch_dir = ((shooter as Unit).global_position - s.global_position).angle()
+				_notch_dir = (CameraRig.pos(shooter as Unit) - CameraRig.pos(s)).angle()
 	# The empty-energy warning: one pulse and one beep on the frame the battery turns unable to pay a gun, at most ENERGY_GAP apart.
 	var empty := energy_empty(s)
 	if empty and not _energy_was_empty and world.time - _energy_pulse_at >= ENERGY_GAP:
@@ -237,8 +260,32 @@ func _track(s: Ship) -> void:
 		energy_pulses += 1
 		Events.cue.emit("energy_empty", Vector2.ZERO)
 	_energy_was_empty = empty
+	# The Lance's "ready" sound: once, on the frame its bolt gun turns from recharging to ready (also after a press that never fired).
+	var lance_now := _lance_ready_now(s)
+	if ready_edge(_lance_was_ready, lance_now):
+		Events.cue.emit("lance_ready", Vector2.ZERO)
+	_lance_was_ready = lance_now
 	# The arrowheads and the beep.
-	marks = marks_of(s) if ShipRingParts.shown("warning_marks") else []
+	_warn(s)
+	away_warning = false
+
+
+## The Admiral's own ship while they have the command view or the board open over its flight, or null.
+func _away_ship() -> Ship:
+	var me := world.human
+	if not world.mode3() or world.human_role != "admiral" or me == null or me.state != "flying":
+		return null
+	if me.ship == null or not is_instance_valid(me.ship) or not me.ship.alive:
+		return null
+	return me.ship
+
+
+## The arrowheads and the beep for ship `s`. The next beep's time is kept while the ship is the same one.
+func _warn(s: Ship) -> void:
+	if s.get_instance_id() != _warned_id:
+		_warned_id = s.get_instance_id()
+		_beep_at = 0.0
+	marks = marks_of(s)
 	if marks.is_empty():
 		_beep_at = 0.0
 		return
@@ -246,6 +293,17 @@ func _track(s: Ship) -> void:
 		Events.cue.emit("torp_warn", Vector2.ZERO)
 		beeps += 1
 		_beep_at = world.time + pace(float(marks[0]["t"]))
+
+
+## Is `s`'s Lance bolt gun ready now? False for a ship with no Lance.
+static func _lance_ready_now(s: Ship) -> bool:
+	var m := ShipVisual.bolt_mount(s)
+	return m != null and not s.gun_is_out(m) and m.ready()
+
+
+## Did a gun turn from not ready (`was` false) to ready (`now` true) on this frame? A static function so a check can call it.
+static func ready_edge(was: bool, now: bool) -> bool:
+	return now and not was
 
 
 ## The seconds between two beeps when the nearest torpedo is `t` seconds from the ship: PACE_MAX at WARN_SECS out, PACE_MIN at half a
@@ -273,7 +331,7 @@ func _newest_hit(s: Ship) -> Array:
 func marks_of(s: Ship) -> Array:
 	var out: Array = []
 	var proj := world.projectiles
-	var at := s.global_position
+	var at := CameraRig.pos(s)
 	for n in proj.active.size():
 		var i := proj.active[n]
 		if proj.live[i] != 1 or proj.kind[i] != Rules.W_TORP or proj.team[i] == s.team:
@@ -301,7 +359,7 @@ func marks_of(s: Ship) -> Array:
 		var d := maxf(0.0, dist - s.hit_radius())
 		if proj.arm_left[i] > d:
 			continue
-		out.append({"bearing": (from - at).angle(), "t": clampf(d / closing, 0.0, WARN_SECS), "d": d, "slot": i})
+		out.append({"bearing": (from - at).angle(), "t": clampf(d / closing, 0.0, WARN_SECS), "over": d / closing > WARN_SECS, "d": d, "slot": i})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
 	return out
 
@@ -323,7 +381,7 @@ func _draw() -> void:
 		return
 	var xf := get_viewport().get_canvas_transform()
 	var z := xf.get_scale().x
-	var c := xf * s.global_position
+	var c := xf * CameraRig.pos(s)
 	last_c = c
 	var r := TurnCues.ring_px(ring_world(s, z), z)
 	if ShipRingParts.shown("shield_arcs"):
@@ -332,15 +390,52 @@ func _draw() -> void:
 		_draw_chin(s, c, r)
 	if ShipRingParts.shown("route_triangle"):
 		_draw_route(s, c, r)
-	if ShipRingParts.shown("warning_marks"):
-		_draw_marks(c, r)
+	_draw_marks(c, r)
 	if ShipRingParts.shown("hit_notch"):
 		_draw_notch(c, r)
 	if energy_pulse_on(_energy_pulse_ms, Time.get_ticks_msec()):
 		_draw_energy(c, r)
+	_draw_life(s, c, r)
 
 
-## The four shield brackets, and for a zone that broke its track, regrowth and caps.
+## The danger sign of a crew or cockpit at a quarter, or a crew that drains, with the seconds left beside it while it does. It
+## shows in every preset: no switch hides what is about to kill.
+func _draw_life(s: Ship, c: Vector2, r: float) -> void:
+	if not s.by_function:
+		# The damage model off: one flag, and nothing made.
+		life_sign.clear()
+		return
+	life_sign = {}
+	var life := LifePanel.read(s)
+	if life.is_empty() or not life["danger"]:
+		return
+	var at := c + Vector2.from_angle(deg_to_rad(LIFE_SIGN_DEG)) * (r + LIFE_SIGN_OUT)
+	var text: String = "%d s" % life["crew_s"] if life["crew_s"] >= 0 else ""
+	Glyphs.danger(self, at, SIGN_SIDE)
+	drawn += 4
+	if text != "":
+		draw_string(ThemeDB.fallback_font, at + Vector2(8.0, 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.ICE)
+		drawn += 1
+	life_sign = {"at": at, "r": r, "text": text}
+
+
+## What the bracket of a zone holding `value` points shows: "dark" (the shields are dark: the thin track only), "broken" (the track
+## and its regrowth) or "lit" (the bracket).
+static func zone_look(value: float, dark: bool) -> String:
+	if dark:
+		return "dark"
+	return "broken" if value <= 0.0 else "lit"
+
+
+## How far (0 to 1) the refill wait of ship `s`'s shields has run; 0 with no shields or with a refill rate of 0 or less.
+static func refill_share(s: Ship) -> float:
+	if s.shields == null or s.shields.regen <= 0.0:
+		return 0.0
+	return clampf(s.shields.since_hit / maxf(0.5, s.shields.delay + s.shield_delay_bonus), 0.0, 1.0)
+
+
+## The four shield brackets, and for a zone that broke its track, regrowth and caps. While the shields are dark (the systems are off
+## and a hit goes past them) every zone draws only the thin track, with no regrowth arc and no lit bracket.
 func _draw_shields(s: Ship, c: Vector2, r: float) -> void:
 	var sh := s.shields
 	if sh == null or sh.single or sh.max_total <= 0.0:
@@ -351,15 +446,16 @@ func _draw_shields(s: Ship, c: Vector2, r: float) -> void:
 		var cap := sh.cap(k)
 		if cap <= 0.0:
 			continue
-		var mid: float = s.rotation + float(ShieldArcs.CENTERS[k])
+		var mid: float = CameraRig.rot(s) + float(ShieldArcs.CENTERS[k])
 		var fill := clampf(sh.values[k] / cap, 0.0, 1.0)
-		if sh.values[k] <= 0.0:
-			# Broken: a thin track, the arc growing back from the middle while the refill wait runs out.
+		var look := zone_look(sh.values[k], sh.dark)
+		if look != "lit":
+			# Broken or dark: a thin track; a broken zone's arc grows back from the middle while the refill wait runs out.
 			draw_arc(c, radius, mid - half, mid + half, 8, Palette.with_alpha(Palette.SHIELD, TRACK_ALPHA), TRACK_W, true)
 			drawn += 1
-			var grow := clampf(sh.since_hit / maxf(0.1, sh.delay), 0.0, 1.0)
-			if grow > 0.02:
-				draw_arc(c, radius, mid - half * grow, mid + half * grow, 8, Palette.with_alpha(Palette.SHIELD, 0.5), BRACKET_W * 0.6, true)
+			var grow := refill_share(s)
+			if look == "broken" and grow > 0.02:
+				draw_arc(c, radius, mid - half * grow, mid + half * grow, 8, Palette.with_alpha(REGROW_COL, 0.5), BRACKET_W * 0.6, true)
 				drawn += 1
 		else:
 			var w := BRACKET_W_FOCUS if sh.focus == k + 1 else BRACKET_W
@@ -412,12 +508,12 @@ static func _route_place(mode: int) -> float:
 	return -999.0
 
 
-## The arrowheads, the danger sign in the last second and the number beside the nearest one.
+## The arrowheads, the danger sign in the last second and the number beside the nearest one, each as its pause menu switch says.
 func _draw_marks(c: Vector2, r: float) -> void:
 	if marks.is_empty():
 		return
 	var danger := false
-	for n in marks.size():
+	for n in (marks.size() if ShipRingParts.shown("warning_marks") else 0):
 		var m: Dictionary = marks[n]
 		var t := float(m["t"])
 		var dir := Vector2.from_angle(float(m["bearing"]))
@@ -434,7 +530,7 @@ func _draw_marks(c: Vector2, r: float) -> void:
 	if danger:
 		Glyphs.danger(self, c + Vector2.from_angle(deg_to_rad(SIGN_DEG)) * r, SIGN_SIDE)
 		drawn += 4
-	if ShipRingParts.shown("impact_number"):
+	if ShipRingParts.shown("impact_number") and not bool(marks[0].get("over", false)):
 		var near: Dictionary = marks[0]
 		var dir := Vector2.from_angle(float(near["bearing"]))
 		var at := c + dir * (arrow_tip_px(r, float(near["t"])) + ARROW_LEN + 3.0)

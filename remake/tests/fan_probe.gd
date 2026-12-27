@@ -44,7 +44,7 @@ extends Node
 ##
 ## HOW TO READ THE OUTPUT: the tables as text, then one "PROBE_JSON {...}" line.
 ## A cell is {runs, any (share of runs where at least one lane landed), all
-## (share where all three landed), lanes (mean torpedoes that landed), shot (mean
+## (share where every lane of the run gun landed: all three for the Bomber), lanes (mean torpedoes that landed), shot (mean
 ## torpedoes shot down), duds}.
 ##
 ## WHO USES IT: main.gd loads it for --test=fan_probe. It reads the game and
@@ -83,6 +83,8 @@ var _put_away := 0
 var _out := {}
 ## The what-if numbers for the Bomber's torpedo (--set): key -> value.
 var _what_if := {}
+## How many lanes the Bomber's run gun sends (read from its own entry in _bomber(), so --set=lanes:N counts): a duel counts for "all" when every one of them landed.
+var _run_lanes := 3
 
 
 ## main.gd calls this once, right after the World is built. Freeze the match
@@ -147,6 +149,7 @@ func _bomber(at: Vector2) -> Ship:
 		for k: String in _what_if:
 			d[k] = _what_if[k]
 		b.run_mount.def = d
+	_run_lanes = int(b.run_mount.def.get("lanes", 3))
 	return b
 
 
@@ -169,9 +172,12 @@ func _count(key: String) -> int:
 	return int(Game.usage.get(key, 0))
 
 
-## The torpedoes that landed so far, over all three lanes.
+## The torpedoes that landed so far, over every lane word of RunFan.LANE_WORDS (a three-lane run counts under left, centre and right, a five-lane run under lane3 and lane4 as well).
 func _landed() -> int:
-	return _count("torpedo_lane_hit_left") + _count("torpedo_lane_hit_centre") + _count("torpedo_lane_hit_right")
+	var n := 0
+	for word: String in RunFan.LANE_WORDS:
+		n += _count("torpedo_lane_hit_" + word)
+	return n
 
 
 ## The variation of duel `k`: {speed, dist, err}.
@@ -205,7 +211,7 @@ func _cell(list: Array) -> Dictionary:
 	for r: Dictionary in list:
 		if int(r["lanes"]) >= 1:
 			any += 1
-		if int(r["lanes"]) >= 3:
+		if int(r["lanes"]) >= _run_lanes:
 			all += 1
 		lanes += int(r["lanes"])
 		shot += int(r["shot"])

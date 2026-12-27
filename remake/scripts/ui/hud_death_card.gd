@@ -17,9 +17,10 @@ extends Control
 ##     focus; how much the shields and armour stopped (an ion hit is named on its own, it only drains shields); and, when a rule
 ##     mattered in the death (a shield pierce, the ion rule, the turret aggro window or respawn strain), one more line naming it
 ##     (DeathRecap.rule_note()), in the same colour, shrunk before it is cut like the other lines and hidden when no rule applies.
-##   - Attackers page: up to four lines, largest first: the team mark (a dot and the name in the team's colour), the damage, a share
+##   - Attackers page: up to four lines, largest first: the team mark (TeamMarks: the dot, or Vhorr's triangle that points down;
+##     a neutral line has the dot, neutrals have no mark of their own) and the name in the team's colour, the damage, a share
 ##     bar and the family letters; the killing blow's line has a thick border and says "killing blow"; a pilot Economy paid an assist
-##     says "assist paid". All minions of a team are one line, all turrets of a team one, the Scum and derelicts one.
+##     says "assist paid". All minions of a team are one line, all turrets of a team one, the Scum one.
 ##   - The teammate row at the bottom (a pilot only): one button for each living or fallen teammate in seat order (callsign and, when
 ##     not flying, how long until they are back or whether they are docked), the one being watched lit, and [My view] which ends the
 ##     watch. A click on a flying teammate calls CameraRig.watch_ship(); the C key calls watch_next() (HudInput).
@@ -67,9 +68,17 @@ const BAR_H := 12.0
 ## The height of one line of the Attackers page, and how many lines it holds.
 const ROW_H := 24.0
 ## The most lines the Attackers page shows.
-const ROWS := 4
+const ROWS := DeathRecap.PAGE_ROWS
+## The height of one line where a count of further paid pilots stands under the lines.
+const ROW_H_MORE := 21.0
+## The size of the team mark before an attacker's line (pixels, the dot's width).
+const MARK_SIZE := 9.0
 ## The most teammate buttons (a team has four other pilots and its Admiral's ship; a few more fit, narrower).
 const MATES := 8
+## The Shop button's tooltip at a working mothership.
+const SHOP_TIP := "Open the hangar and shop while you wait."
+## The Shop button's tooltip while a systems failure shuts the hangar.
+const SHOP_SHUT_TIP := "The hangar is shut while our mothership's systems fail."
 
 ## The HUD this card belongs to (Hud.setup() sets it).
 var hud: Hud
@@ -118,6 +127,12 @@ var _row_labels: Array = []
 var _segs: Array = []
 ## What the Attackers page draws: one Dictionary (the group) for each line.
 var _rows: Array = []
+## The Attackers page's team marks, one for each line.
+var _row_marks: Array[Polygon2D] = []
+## The height of those lines: ROW_H, or ROW_H_MORE with the count under them.
+var _pitch := ROW_H
+## The count of paid pilots that found no line ("+1 more paid").
+var _more: Label
 
 
 ## Make the card's children and remember the HUD. Hud.setup() calls this once. Not made visible until a death.
@@ -133,7 +148,7 @@ func setup(h: Hud) -> void:
 	_back = UiKit.box(Palette.with_alpha(Palette.PANEL, 0.94), Palette.LINE, 4)
 	_cause = _text("", 12, Palette.ICE, 8.0, ROW_A_Y, W - 16.0)
 	_shop = _button("Shop · B", func() -> void: hud._open_hangar(), 8.0, ROW_B_Y, 104.0)
-	_shop.tooltip_text = "Open the hangar and shop while you wait."
+	_shop.tooltip_text = SHOP_TIP
 	_sum_btn = _button("Summary", func() -> void: _set_page(0), 116.0, ROW_B_Y, 62.0)
 	_att_btn = _button("Attackers", func() -> void: _set_page(1), 180.0, ROW_B_Y, 68.0)
 	for b: Button in [_sum_btn, _att_btn]:
@@ -147,6 +162,13 @@ func setup(h: Hud) -> void:
 		_row_labels.append([_text("", 12, Palette.ICE, 20.0, y + 3.0, 170.0), _text("", 10, Palette.MIST, 194.0, y + 5.0, 74.0),
 				_text("", 12, Palette.ICE, 270.0, y + 3.0, 56.0), _text("", 11, Palette.MIST, 388.0, y + 4.0, 44.0)])
 		(_row_labels[i][2] as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var mark := Polygon2D.new()
+		mark.antialiased = true
+		mark.visible = false
+		add_child(mark)
+		_row_marks.append(mark)
+	_more = _text("", 10, Palette.MIST, 20.0, BODY_Y + float(ROWS) * ROW_H_MORE - 1.0, 170.0)
+	_more.visible = false
 	for i in MATES:
 		var b := _button("", func() -> void: _on_mate(i), 8.0, 0.0, 60.0)
 		b.toggle_mode = true
@@ -206,7 +228,7 @@ func _process(_dt: float) -> void:
 ## the card, since the feed clears it at the respawn and the card stays until the launch.
 func on_killed(unit: Node, _info: RefCounted) -> void:
 	var s := unit as Ship
-	if s != null and world != null and s.kind == Unit.K_SHIP and s.profile == world.human:
+	if s != null and world != null and s.kind == Unit.K_SHIP and s.profile == world.human and s.wreck == null:
 		cause = hud.feed.last_cause
 
 
@@ -254,18 +276,26 @@ func refresh(force: bool = false) -> void:
 func _update() -> void:
 	var h := world.human
 	var s := recap.summary()
-	has_data = int(s["count"]) > 0 and float(s["total"]) > 0.0
+	# A slow death (the crew drained away) has its own pages, with or without a hit in the window: no hit killed the ship.
+	var slow := recap.frozen and bool(recap.death.get("slow", false))
+	has_data = slow or (int(s["count"]) > 0 and float(s["total"]) > 0.0)
 	var open := has_data and not collapsed and not _hangar_blocks()
 	var height := H_FULL if open else H_SMALL
 	if absf(size.y - height) > 0.5:
 		size = Vector2(W, height)
 	# Row A: the cause and the weapon of the killing blow.
 	var line := cause if cause != "" else "Your ship was destroyed"
-	if recap.frozen:
+	if recap.frozen and not slow:
 		line += " · " + DeathRecap.weapon_words(int(recap.death.get("wkind", Rules.W_BOLT)))
 	_fit_text(_cause, line, W - 16.0)
 	# Row B.
 	UiKit.set_text(_shop, "Shop · B  %s" % num(int(h.credits)) if h != null else "Shop · B")
+	# A systems failure shuts the hangar: the button takes no click and says why. Set only when it changes.
+	var ms: Mothership = world.mothership(h.team) if h != null else null
+	var shut: bool = ms != null and not ms.available()
+	if _shop.disabled != shut:
+		_shop.disabled = shut
+		_shop.tooltip_text = SHOP_SHUT_TIP if shut else SHOP_TIP
 	_sum_btn.visible = has_data
 	_att_btn.visible = has_data
 	_min_btn.visible = has_data
@@ -278,9 +308,14 @@ func _update() -> void:
 	for r: Array in _row_labels:
 		for l: Label in r:
 			l.visible = false
+	for mark in _row_marks:
+		mark.visible = false
+	_more.visible = false
 	_segs = []
 	_rows = []
-	if open and page == 0:
+	if open and page == 0 and slow:
+		_breach_page()
+	elif open and page == 0:
 		_summary_page(s)
 	elif open:
 		_attackers_page(s)
@@ -362,7 +397,9 @@ func _summary_page(s: Dictionary) -> void:
 	var shield := ""
 	var stopped := float(s["stopped"])
 	if stopped >= 0.0:
-		shield = "Shields and armour stopped %d%% · %d%% reached the hull" % [roundi(stopped * 100.0), 100 - roundi(stopped * 100.0)]
+		# A ship that dies by function has no hull of its own to reach.
+		var through := "got through" if bool(recap.death.get("model", false)) else "reached the hull"
+		shield = "Shields and armour stopped %d%% · %d%% %s" % [roundi(stopped * 100.0), 100 - roundi(stopped * 100.0), through]
 	if float(s["ion"]) > 0.0:
 		var ion := "ion drained %s from your shields" % num(roundi(float(s["ion"])))
 		# Only the first letter is a capital ("Ion drained 120 from your shields").
@@ -384,18 +421,70 @@ func _place_line(l: Label, y: float, text: String) -> void:
 	l.visible = text != ""
 
 
-## Fill the Attackers page from summary `s`: up to four lines, largest first.
+## The Summary page of a breach death: no hit killed the ship, so no bar and no damage. When it was breached and how long it had
+## no air (LifeWatch wrote the times down), and the rule.
+func _breach_page() -> void:
+	var died := float(recap.death.get("t", 0.0))
+	var times := hud.life_watch.times_of(int(recap.death.get("uid", -1)))
+	var words := ""
+	if times.has("breach"):
+		words = "Breached %d s before the end." % roundi(died - float(times["breach"]))
+	if times.has("air"):
+		words += " No air for the last %d s." % roundi(died - float(times["air"]))
+	_place_line(_sum_labels[0], BODY_Y, words.strip_edges())
+	var note := String(DeathRecap.rule_note({}, recap.death)["text"])
+	_place_line(_sum_labels[4], BODY_Y + 20.0, note)
+	_fit_text(_sum_labels[4], note, W - 16.0, NOTE_MIN_PX)
+
+
+## Put the cell `l` of a line at (`x`, `y`), `w` wide.
+func _place_cell(l: Label, x: float, y: float, w: float) -> void:
+	l.position = Vector2(x, y)
+	l.custom_minimum_size = Vector2(w, 16.0)
+	l.size = Vector2(w, 16.0)
+
+
+## Fill the Attackers page from summary `s`: the lines of DeathRecap.page_rows(), at most four. A breach death says so in the
+## badge; a line with no hit of its own shows the share of the crew in place of damage; when more pilots were paid than there
+## are lines, they are counted under them.
 func _attackers_page(s: Dictionary) -> void:
-	var groups: Array = s["groups"]
-	for i in mini(groups.size(), ROWS):
-		var g: Dictionary = groups[i]
+	var slow := bool(recap.death.get("slow", false))
+	var got := DeathRecap.page_rows(s, recap.death)
+	var lines: Array = got["rows"]
+	var more := int(got["more"])
+	_pitch = ROW_H if more == 0 else ROW_H_MORE
+	if slow and lines.is_empty():
+		_place_line(_sum_labels[1], BODY_Y + 4.0, "No enemy pilot was paid.")
+	if more > 0:
+		UiKit.set_text(_more, "+%d more paid" % more)
+		_more.visible = true
+	for i in mini(lines.size(), ROWS):
+		var g: Dictionary = lines[i]
 		var r: Array = _row_labels[i]
+		var y := BODY_Y + float(i) * _pitch
+		var by_crew := g.has("crew")
+		# The name of such a line makes room for the longer badge.
+		_place_cell(r[0], 20.0, y + 3.0, 150.0 if by_crew else 170.0)
+		_place_cell(r[1], 172.0 if by_crew else 194.0, y + 5.0, 96.0 if by_crew else 74.0)
+		_place_cell(r[2], 270.0, y + 3.0, 56.0)
+		_place_cell(r[3], 388.0, y + 4.0, 44.0)
 		var col := Palette.team(int(g["team"]))
+		var mark := _row_marks[i]
+		mark.polygon = _mark_corners(int(g["team"]), Vector2(12.0, y + 11.0))
+		mark.color = col
+		mark.visible = true
 		(r[0] as Label).add_theme_color_override("font_color", col)
 		UiKit.set_text(r[0], String(g["label"]))
-		var badge := "killing blow" if bool(g["killer"]) else ("assist paid" if bool(g["paid"]) else "")
+		var badge := ""
+		if bool(g["killer"]):
+			badge = "opened the breach" if slow else "killing blow"
+		elif bool(g["paid"]):
+			badge = "assist paid"
 		UiKit.set_text(r[1], badge)
-		UiKit.set_text(r[2], num(roundi(float(g["amount"]))))
+		var amount := num(roundi(float(g["amount"])))
+		if by_crew:
+			amount = "%d%% crew" % roundi(float(g["crew"]) * 100.0) if float(g["crew"]) >= 0.0 else ""
+		_fit_text(r[2], amount, 56.0)
 		var tags := ""
 		for f in DeathRecap.FAMILIES:
 			if (int(g["mask"]) & (1 << f)) != 0:
@@ -428,16 +517,19 @@ func _teammate_row() -> void:
 			continue
 		var p: PilotProfile = _mates[i]
 		var flying := p.ship != null and is_instance_valid(p.ship) and p.ship.alive
+		# A teammate the mothership's systems failure holds back counts down the failure, not the 1 s check.
+		var back := maxf(p.respawn_t, HudBanner.launch_wait(world, p))
 		var word := ""
 		if not flying:
-			word = " %ds" % int(ceil(p.respawn_t)) if p.state == "dead" else ""
+			word = " %ds" % int(ceil(back)) if p.state == "dead" else ""
 		UiKit.set_text(b, p.callsign + word)
 		b.disabled = not flying
 		b.position = Vector2(8.0 + float(i) * (bw + 3.0), y)
 		b.custom_minimum_size = Vector2(bw, BTN_H)
 		b.size = Vector2(bw, BTN_H)
 		b.set_pressed_no_signal(flying and rig.watched_ship() == p.ship)
-		b.tooltip_text = ("Watch %s's %s" % [p.callsign, Formations.short_hull(p.ship.hull_id)]) if flying else ("%s: %s" % [p.callsign, "shot down, back in %d s" % int(ceil(p.respawn_t)) if p.state == "dead" else p.state])
+		var gone := "%s, back in %d s" % ["crew lost" if p.crew_lost else "shot down", int(ceil(back))]
+		b.tooltip_text = ("Watch %s's %s" % [p.callsign, Formations.short_hull(p.ship.hull_id)]) if flying else ("%s: %s" % [p.callsign, gone if p.state == "dead" else p.state])
 	_mine_btn.visible = pilot
 	_mine_btn.position = Vector2(W - 72.0, y)
 	_mine_btn.disabled = rig.watch_info.is_empty()
@@ -455,7 +547,8 @@ func _watch_words() -> void:
 		text = "Watching %s · %s · %s next · %s your view" % [who, String(rig.watch_info["hull"]), KeyMapText.key_of("center_camera"), KeyMapText.key_of("center_on_ship")]
 	else:
 		var p := rig.watch_info["profile"] as PilotProfile
-		text = "%s was shot down" % who if p != null and p.state == "dead" else "%s is out of the fight" % who
+		var how := "lost the crew" if p != null and p.crew_lost else "was shot down"
+		text = "%s %s" % [who, how] if p != null and p.state == "dead" else "%s is out of the fight" % who
 	UiKit.set_text(_watch_label, text)
 	_watch_label.visible = true
 
@@ -501,6 +594,17 @@ func _on_my_view() -> void:
 	_update()
 
 
+## The corners of the mark at `at` before an attacker line of team `team`: Vhorr's triangle that points down, as on the
+## map and in the feed; else the round dot.
+func _mark_corners(team: int, at: Vector2) -> PackedVector2Array:
+	if TeamMarks.is_wedge(team):
+		return TeamMarks.wedge(at, MARK_SIZE)
+	var dot := PackedVector2Array()
+	for i in 16:
+		dot.append(at + Vector2.from_angle(TAU * float(i) / 16.0) * MARK_SIZE * 0.5)
+	return dot
+
+
 ## Draw the card's back, the family bar or the Attackers lines' marks, and the ring round the watched ship.
 func _draw() -> void:
 	draw_style_box(_back, Rect2(Vector2.ZERO, size))
@@ -512,21 +616,20 @@ func _draw() -> void:
 			draw_string(font, r.position + Vector2(3.0, BAR_H - 2.0), String(sg[3]), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, Palette.VOID)
 	for i in _rows.size():
 		var g: Dictionary = _rows[i]
-		var y := BODY_Y + float(i) * ROW_H
+		var y := BODY_Y + float(i) * _pitch
 		var col := Palette.team(int(g["team"]))
-		var box := Rect2(4.0, y, W - 8.0, ROW_H - 2.0)
+		var box := Rect2(4.0, y, W - 8.0, _pitch - 2.0)
 		if bool(g["killer"]):
 			draw_rect(box, Palette.ICE, false, 3.0)
 		else:
 			draw_rect(box, Palette.LINE, false, 1.0)
-		draw_circle(Vector2(12.0, y + 11.0), 4.0, col)
 		draw_rect(Rect2(330.0, y + 8.0, 54.0, 6.0), Palette.INK)
 		draw_rect(Rect2(330.0, y + 8.0, 54.0 * clampf(float(g["share"]), 0.0, 1.0), 6.0), col)
 	# The ring round the watched ship: 1.25 x its radius, 2 pixels, steady, in the human's team colour.
 	var ship := world.camera.watched_ship() if world != null and world.camera != null else null
 	if ship != null and visible:
 		var xf := get_viewport().get_canvas_transform()
-		var c := xf * ship.global_position - global_position
+		var c := xf * CameraRig.pos(ship) - global_position
 		var rad := maxf(ship.radius * 1.25 * xf.get_scale().x, 10.0)
 		draw_arc(c, rad, 0.0, TAU, 48, Palette.team(world.human_team), 2.0, true)
 

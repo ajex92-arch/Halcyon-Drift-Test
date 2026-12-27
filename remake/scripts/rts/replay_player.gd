@@ -14,13 +14,16 @@ extends RefCounted
 ## by the tick they were carried out on. OrderQueue asks due(tick) at the top of each
 ## tick, asks check_header() once at the first tick (a log made with another seed,
 ## preset, rule variants, map or starting state refuses to replay, before any order),
-## and calls compare() at every fingerprint tick. GAME_SPEED lines are skipped: a replay
-## may run at any pace and the speed is never part of the fingerprint.
+## and calls compare() at every fingerprint tick. A GAME_SPEED line is played as a
+## happening only: the person's speed change counted as input to the Deputy's clock, so
+## the replay files it on the same tick and leaves the pace to whoever watches. So is an
+## `i` line (replay 1), an order of the person that was refused as it was given.
 ## Replay 1 also plays the human's two other kinds of lines. controls_at(tick, seat) gives the
 ## flight controls the pilot's ship used on that tick (the last `c` line at or before it), which
 ## PlayerController puts into the ship in place of the keys and the mouse. commands_due(tick)
 ## gives the hangar commands given when that many ticks had been taken, which OrderQueue runs
-## between two ticks through HumanCmd. A log made by another build still plays, with a warning
+## between two ticks through HumanCmd; a surrender vote answered by a key (commands_inside(tick))
+## is played inside its tick, where the keys are read in play. A log made by another build still plays, with a warning
 ## that names both builds. `until` (--replay-until) is the match time at which the replay stops;
 ## so does the end of the recording (stop_tick).
 ##
@@ -31,6 +34,8 @@ extends RefCounted
 const IGNORED_KEYS := ["build", "screen"]
 ## Header keys a version 1 log does not have.
 const NEW_KEYS := ["play", "opts"]
+## What the player is told when another version of the game recorded another opening.
+const OTHER_VERSION := "This recording was made with another version of the game and cannot be played."
 
 ## The log's contents (OrderLog.read), or empty.
 var data := {}
@@ -42,8 +47,14 @@ var _by_tick := {}
 var compared := 0
 ## How many of them differed.
 var mismatches := 0
+## The verdict of the closing line (finish()): true for "replay: ok".
+var verdict_ok := false
 ## True if the log's header and the live match agree.
 var header_ok := true
+## The words for the screen when the last header check refused the recording ("" when it did not).
+var refusal := ""
+## The rule switches the recording does not name (they did not exist when it was made), from the last header check.
+var unnamed := PackedStringArray()
 ## The match time (seconds) at which the replay stops, or -1.0 for "at the end of the recording".
 var until := -1.0
 ## The last tick the recording knows (its end line, else the highest tick of any line).
@@ -82,9 +93,12 @@ func start(file_path: String, computer: bool) -> bool:
 		if i == orders.size():
 			break
 		var o: Dictionary = orders[i]
-		if Order.marker(o) != want or str(o["kind"]) == OrderKinds.GAME_SPEED:
+		if Order.marker(o) != want:
 			continue
 		_file(o)
+	if not computer:
+		for r: Dictionary in data["refusals"]:
+			_file(r)
 	stop_tick = int(data["last_tick"])
 	return true
 
@@ -101,16 +115,31 @@ func _file(o: Dictionary) -> void:
 ## Do the log's header and the live match agree (seed, preset, rule variants, seat, map
 ## counts, wing switches, play switches and the starting fingerprint; the build and the screen
 ## switches are not compared)? Prints "replay: header mismatch" and what differs when they do
-## not; a log from another build prints a warning and still plays.
+## not, says so (OTHER_VERSION) when the one difference is the opening and another build
+## recorded it, and keeps the words for the screen in `refusal`; a log from another build whose
+## header agrees prints a warning and still plays. A
+## rule switch the log does not name is played as absent (see _variants_agree) and said in one
+## line.
 func check_header(w: World) -> bool:
 	var live := OrderLog.make_header(w)
 	var logged: String = data["header"]
 	var live_head := _head_of(live)
 	var log_head: Dictionary = data["head"]
 	var old_log := int(data.get("version", 1)) < 2
+	# A log that names no parts switch was made before it, or with none typed: a typed --parts is not held against it.
+	if not ("," + str(log_head.get("opts", ""))).contains(",parts:"):
+		var kept := PackedStringArray()
+		for item in str(live_head.get("opts", "")).split(",", false):
+			if not item.begins_with("parts:"):
+				kept.append(item)
+		live_head["opts"] = ",".join(kept) if not kept.is_empty() else "none"
 	var diffs := PackedStringArray()
 	for key in live_head:
 		if IGNORED_KEYS.has(key) or (old_log and NEW_KEYS.has(key)):
+			continue
+		if key == "variants":
+			if not _variants_agree(str(log_head.get(key, "")), str(live_head[key])):
+				diffs.append(str(key))
 			continue
 		if str(log_head.get(key, "")) != str(live_head[key]):
 			diffs.append(str(key))
@@ -118,12 +147,48 @@ func check_header(w: World) -> bool:
 		if not IGNORED_KEYS.has(key) and not live_head.has(key):
 			diffs.append(str(key))
 	header_ok = diffs.is_empty() and logged != ""
+	refusal = ""
 	if not header_ok:
 		print("replay: header mismatch (%s)" % ", ".join(diffs))
 		for key in diffs:
 			print("replay: header %s: log %s / run %s" % [key, str(log_head.get(key, "-")).left(80), str(live_head.get(key, "-")).left(80)])
-	_warn_build(str(log_head.get("build", "")), str(live_head.get("build", BuildId.UNKNOWN)))
+		refusal = "This recording cannot be played (header mismatch: %s)." % ", ".join(diffs)
+		# The opening alone differs, with as many units, and another build recorded it: something
+		# the fingerprint holds has changed between the versions, as the turrets' hull once did.
+		if diffs.size() == 1 and diffs[0] == "fp0" and str(log_head.get("fp0", "")).get_slice(",", 0) == str(live_head.get("fp0", "")).get_slice(",", 0) and str(log_head.get("build", "")) != str(live_head.get("build", BuildId.UNKNOWN)):
+			refusal = OTHER_VERSION
+			print("replay: %s" % OTHER_VERSION)
+	if header_ok:
+		if not unnamed.is_empty():
+			print("replay: the recording does not name %s: played without them" % ", ".join(unnamed))
+		_warn_build(str(log_head.get("build", "")), str(live_head.get("build", BuildId.UNKNOWN)))
 	return header_ok
+
+
+## Do the rule variants of the log (`logged`, the header's variants= word) and of this run
+## (`live`) agree? A switch the log does not name goes into `unnamed`: the run must not have it,
+## or have it "off". Words that are not both a table are compared as text.
+func _variants_agree(logged: String, live: String) -> bool:
+	unnamed.clear()
+	var from_log: Variant = JSON.parse_string(logged) if logged != "" else null
+	var from_run: Variant = JSON.parse_string(live) if live != "" else null
+	if not (from_log is Dictionary and from_run is Dictionary):
+		return logged == live
+	var was: Dictionary = from_log
+	var now: Dictionary = from_run
+	for key: String in Rules.VARIANT_DEFAULTS:
+		if not was.has(key):
+			unnamed.append(key)
+	var agree := true
+	for key: Variant in was:
+		if not now.has(key) or str(was[key]) != str(now[key]):
+			agree = false
+	for key: Variant in now:
+		var value := str(now[key])
+		if not was.has(key) and value != "" and value != "off":
+			print("replay: the recording does not name %s and this run has it as %s: type --variant=%s:off" % [key, value, key])
+			agree = false
+	return agree
 
 
 ## Say so when the log was made by another build than this one (the replay still runs).
@@ -161,14 +226,38 @@ func controls_at(tick: int, seat: int) -> Dictionary:
 
 
 ## The hangar commands to run now: every `b` command given when `tick` ticks or fewer had been
-## taken and not run yet, in the file's order (each is returned once).
+## taken and not run yet, in the file's order (each is returned once). A vote answer given
+## inside a tick whose tick has passed without playing it (commands_inside) is not run late:
+## it is left out, counted in command_diffs and named in one line.
 func commands_due(tick: int) -> Array:
 	var out: Array = []
 	var cmds: Array = data["commands"]
 	while _b_next < cmds.size() and int((cmds[_b_next] as Dictionary)["tick"]) <= tick:
+		var cmd: Dictionary = cmds[_b_next]
+		_b_next += 1
+		if _given_inside(cmd):
+			command_diffs += 1
+			print("replay: the vote answer of tick %d was not played on its tick and is left out" % int(cmd["tick"]))
+			continue
+		out.append(cmd)
+	return out
+
+
+## The vote answers given by a key inside tick `tick`: while the next command not yet run is such
+## a "vote" of exactly this tick, it is returned (each once).
+func commands_inside(tick: int) -> Array:
+	var out: Array = []
+	var cmds: Array = data["commands"]
+	while _b_next < cmds.size() and _given_inside(cmds[_b_next]) and int((cmds[_b_next] as Dictionary)["tick"]) == tick:
 		out.append(cmds[_b_next])
 		_b_next += 1
 	return out
+
+
+## Is `cmd` a vote answer given inside a tick (a "vote" whose second argument is 1)?
+static func _given_inside(cmd: Dictionary) -> bool:
+	var args: Array = cmd["args"]
+	return str(cmd["kind"]) == "vote" and args.size() > 1 and int(args[1]) == 1
 
 
 ## How many of the orders to play have not been played yet (0 when the run reached the
@@ -215,8 +304,9 @@ func note_command(cmd: Dictionary, got: String) -> void:
 		print("replay: a command gave another result than the recording: t=%d %s was %s, now %s" % [int(cmd["tick"]), str(cmd["kind"]), str(cmd["result"]), now])
 
 
-## The end of the run: print the closing lines. `fp` is the live "<units>,<hash8>".
-func finish(tick: int, fp: String) -> void:
+## The end of the run: print the closing lines. `fp` is the live "<units>,<hash8>"; `decided` is true
+## when the match is over (won, or surrendered).
+func finish(tick: int, fp: String, decided: bool) -> void:
 	var live_end := "%d %s" % [tick, fp.replace(",", " ")]
 	print("replay: end %s" % live_end)
 	var logged_end := str(data.get("end", ""))
@@ -224,8 +314,21 @@ func finish(tick: int, fp: String) -> void:
 		print("replay: the log's end line is %s" % logged_end)
 	if not as_computer:
 		print("replay: %d control lines and %d hangar commands played (%d commands gave another result)" % [controls_played, commands_played, command_diffs])
-	var ok := header_ok and mismatches == 0 and compared > 0 and command_diffs == 0
-	print("replay: %s (%d fingerprint lines compared, %d differ)" % ["ok" if ok else "MISMATCH", compared, mismatches])
+	# A playback of a human that plays the whole recording ends on the recording's last tick. One stopped
+	# earlier, with the match still in play, has only not played all of it. One whose match is decided on
+	# another tick, with or without --replay-until, did not play the same match (the fingerprint knows no
+	# votes), and neither did one without --replay-until that goes on past that tick. The tick alone, not
+	# the end line's hash: the two runs may close their logs at different moments of the last tick.
+	var ends_well := true
+	if not as_computer and logged_end != "":
+		var last := int(logged_end.get_slice(" ", 0))
+		if tick < last and not decided:
+			print("replay: stopped before the recording's end (tick %d of %d)" % [tick, last])
+		elif tick != last and (decided or until < 0.0):
+			ends_well = false
+			print("replay: the recording ends at tick %d, this run at tick %d" % [last, tick])
+	verdict_ok = header_ok and mismatches == 0 and compared > 0 and command_diffs == 0 and ends_well
+	print("replay: %s (%d fingerprint lines compared, %d differ)" % ["ok" if verdict_ok else "MISMATCH", compared, mismatches])
 
 
 ## The key=value words of a header line as a Dictionary.

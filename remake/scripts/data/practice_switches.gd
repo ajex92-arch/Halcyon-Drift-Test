@@ -78,9 +78,9 @@ const PULSE_LIFE := 0.6
 ## Any practice order in a match that is not a practice range.
 const TEXT_ONLY_RANGE := "Only in the practice range"
 ## The purse already holds the limit.
-const TEXT_PURSE_FULL := "Purse full"
+const TEXT_PURSE_FULL := "Personal limit reached"
 ## The treasury already holds the limit.
-const TEXT_TREASURY_FULL := "Treasury full"
+const TEXT_TREASURY_FULL := "Team limit reached"
 ## A team already has too many free-wave minions alive.
 const TEXT_WAVES_FULL := "Too many minions on the lanes"
 ## The press came inside the gap after the last one.

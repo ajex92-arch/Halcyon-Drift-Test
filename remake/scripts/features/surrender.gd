@@ -25,8 +25,9 @@ extends RefCounted
 ##            keyboard or the match is paused the two keys are only held, so a
 ##            key already down when that ends casts nothing until it is let go
 ##            and pressed again) and counts as one seat;
-##            the AI seats alone reach the needed number, so a single human
-##            cannot stop a vote that passes.
+##            a lone human on the team who answers No fails the vote, even
+##            when the AI seats alone reach the needed number (with two or more
+##            humans, or no answer, the 80% rule decides).
 ##            A passed vote ends the match as a loss for that team through
 ##            the same end path a mothership kill uses (the winner is set,
 ##            MatchRules' phase becomes "end", Events.match_over is sent) but
@@ -110,11 +111,11 @@ func install(w: World) -> void:
 	Events.unit_killed.connect(_on_unit_killed)
 	Events.match_over.connect(_on_match_over)
 	w.tick_hooks.append(_tick)
-	# The buttons need a screen; headless runs have none. This module is not a
-	# node, so the layer is added under the world.
-	if DisplayServer.get_name() != "headless":
+	# The buttons need a screen; a headless run has one only when a test forces the HUD
+	# (--force-hud). This module is not a node, so the layer is added under the world.
+	if DisplayServer.get_name() != "headless" or Game.opt("force-hud", false):
 		var layer := CanvasLayer.new()
-		layer.layer = 4
+		layer.layer = SurrenderPrompt.LAYER
 		var prompt := SurrenderPrompt.new()
 		prompt.setup(self)
 		layer.add_child(prompt)
@@ -123,13 +124,17 @@ func install(w: World) -> void:
 
 ## A unit died (Events.unit_killed): remember pilot kills (a pilot ship of
 ## the other team made the last hit on a pilot ship), for the vote rule.
+## The crew of a bought ship is not a pilot: it counts neither as killer nor as victim.
 func _on_unit_killed(u: Node, info: RefCounted) -> void:
 	var unit := u as Unit
 	var d := info as DamageInfo
 	if unit == null or d == null or unit.kind != Unit.K_SHIP or d.source_profile == null:
 		return
 	var killer := d.source_profile as PilotProfile
-	if killer != null and killer.team != unit.team and killer.team <= 1:
+	var ship := unit as Ship
+	var victim: PilotProfile = ship.profile if ship != null else null
+	var crews := (victim != null and victim.is_crew) or (killer != null and killer.is_crew)
+	if not crews and killer != null and killer.team != unit.team and killer.team <= 1:
 		_kills.append([world.time, killer.team])
 
 
@@ -152,6 +157,15 @@ func seats_of(team: int) -> int:
 	return maxi(1, n)
 
 
+## How many human seats team `team` has: the player at this computer if on it, plus every other human pilot or admiral seat.
+func human_seats(team: int) -> int:
+	var n := 1 if world.human != null and world.human.team == team else 0
+	for p: PilotProfile in world.profiles:
+		if p != world.human and p.team == team and not p.is_crew and p.is_human:
+			n += 1
+	return n
+
+
 ## How many yes votes team `team`'s vote needs: PASS_SHARE of its seats,
 ## rounded up.
 func needed(team: int) -> int:
@@ -165,14 +179,27 @@ func human_vote_open() -> bool:
 
 
 ## The human seat answers team `team`'s open vote: yes or no. Does nothing
-## unless that vote is open and the human sits on that team. The keys and the
-## prompt's buttons both come here.
-func cast_vote(team: int, yes: bool) -> void:
-	if world == null or world.human == null or world.human.team != team:
+## unless that vote is open and the human sits on that team, or while a replay
+## plays the human (its answers come from the recording; once it has stopped the
+## person's own answer counts again). The keys and the
+## prompt's buttons both come here, and an answer that is taken is written to
+## the match log (a `b` line "vote": the answer, 1 yes or 0 no, and `inside`,
+## 1 when it was given inside a tick, by a key, 0 when between two ticks).
+func cast_vote(team: int, yes: bool, inside := false) -> void:
+	if world == null or world.orders.playing_back():
 		return
-	if float(vote_end[team]) <= 0.0:
-		return
+	if set_vote(team, yes) == "":
+		world.orders.record_command("vote", [1 if yes else 0, 1 if inside else 0], "")
+
+
+## Put the human's answer on team `team`'s open vote. Returns "" or "No vote is
+## open" (no human on that team, or no open vote). cast_vote() and a replay's
+## "vote" command (HumanCmd) both come here.
+func set_vote(team: int, yes: bool) -> String:
+	if world == null or world.human == null or world.human.team != team or float(vote_end[team]) <= 0.0:
+		return "No vote is open"
 	human_vote[team] = 1 if yes else -1
+	return ""
 
 
 ## The keys' step of a tick, with the keys that are down now given as `down`
@@ -194,9 +221,9 @@ func key_step(down: Dictionary) -> void:
 	if not human_vote_open():
 		return
 	if yes_edge:
-		cast_vote(world.human.team, true)
+		cast_vote(world.human.team, true, true)
 	if no_edge:
-		cast_vote(world.human.team, false)
+		cast_vote(world.human.team, false, true)
 
 
 ## Hold the two vote keys: remember each as down or not down right now (asking the
@@ -237,9 +264,12 @@ func _read_keys() -> Dictionary:
 
 
 ## One tick (World.tick_hooks): read the human's keys (or hold them while a text
-## box has the keyboard), and once a second open or count votes.
+## box has the keyboard; a replay of the human reads no key and plays the recorded
+## answers of this tick here instead), and once a second open or count votes.
 func _tick(dt: float) -> void:
-	if _typing():
+	if world.orders.playing_back():
+		world.orders.run_commands_inside()
+	elif _typing():
 		hold_keys()
 	else:
 		key_step(_read_keys())
@@ -307,9 +337,12 @@ func _count(t: int) -> void:
 	# Step 2: the human seat votes for itself.
 	if human and int(human_vote[t]) > 0:
 		yes += 1
+	if human and int(human_vote[t]) < 0 and human_seats(t) == 1:
+		Events.feed.emit("The %s surrender vote failed: your No stops it (%d of %d voted yes)." % [Rules.TEAM_NAMES[t], yes, seats_of(t)], "info", -1)
+		return
 	if yes < needed(t):
 		var n := _numbers(t)
-		Events.feed.emit("The %s surrender vote failed (%d of %d seats; turrets %d-%d, pilot kills %d-%d)." % [Rules.TEAM_NAMES[t], yes, seats_of(t), n[0], n[1], n[2], n[3]], "info", -1)
+		Events.feed.emit("The %s surrender vote failed (%d of %d voted yes; turrets %d-%d, pilot kills %d-%d)." % [Rules.TEAM_NAMES[t], yes, seats_of(t), n[0], n[1], n[2], n[3]], "info", -1)
 		return
 	# Step 3: it passed: the match ends as a loss for team t (the same steps
 	# as MatchRules.on_mothership_destroyed, with a surrender message).
@@ -326,10 +359,14 @@ func _count(t: int) -> void:
 
 
 ## The HUD banner for the human on `team`: [] for none, else [title, sub,
-## tone].
+## tone]. A replay of the human invites no answer: its line ends after the
+## seconds left.
 func banner(_w: World, team: int) -> Array:
 	if float(vote_end[team]) > 0.0:
-		return ["Surrender vote", "Our fleet is voting to surrender (%d s left). Click Yes or No, or press F10 = yes, Delete = no." %int(ceil(float(vote_end[team]) - world.time)), "cinder"]
+		var line := "Our fleet is voting to surrender (%d s left)." % int(ceil(float(vote_end[team]) - world.time))
+		if not world.orders.playing_back():
+			line += " Click Yes or No, or press F10 = yes, Delete = no."
+		return ["Surrender vote", line, "cinder"]
 	if float(vote_end[1 - team]) > 0.0:
 		return ["Enemy surrender vote", "The %s fleet is voting to give up (%d s left)." % [Rules.TEAM_NAMES[1 - team], int(ceil(float(vote_end[1 - team]) - world.time))], "amber"]
 	return []

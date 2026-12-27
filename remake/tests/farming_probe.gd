@@ -56,6 +56,14 @@ extends Node
 ##                  stn_near_turret_s  the same within 150 of that turret's centre
 ##                  stuck_episodes, stuck_s  stuck ships, all AI pilots, and
 ##                                stuck_lane_episodes, stuck_lane_s for lane pilots
+##                  crew_stuck_...  the same counts for bought ships and wingmen
+##                                (crews), which are in none of the numbers above:
+##                                crew_stuck_episodes, crew_stuck_lane_episodes (a
+##                                crew not in the jungle role), and so on
+##                                Lane pilots are pilots not in the jungle: not the
+##                                Admiral, not a crew. The first line printed says
+##                                "counting=2"; a log without it counted crews as
+##                                pilots here
 ##                  deaths, deaths_lane  AI pilot ships destroyed; deaths_by_<x>
 ##                                the killer (minion, pilot, turret, rock, other)
 ##                  lh_all, lh_lane  last hits on enemy minions by AI pilots, and
@@ -216,6 +224,7 @@ func setup(w: World) -> void:
 	# probe reads it and changes nothing.
 	world.combat.emit_damage_events = true
 	Events.damage_applied.connect(_on_damage)
+	print("farming_probe: counting=2 (the stuck and lane numbers leave out crews, lane numbers the Admiral too; crews are in crew_stuck_*)")
 
 
 ## A fresh histogram: BUCKETS + 1 zeros.
@@ -246,9 +255,9 @@ func _add_own(pkey: String, key: String, n: float) -> void:
 	d[key] = float(d.get(key, 0.0)) + n
 
 
-## Is `p` one of the lane pilots (top, mid, bot or flex, not a jungler)?
+## Is `p` one of the lane pilots (top, mid, bot or flex: not a jungler, not the Admiral, not a crew)?
 func _is_lane(p: PilotProfile) -> bool:
-	return p.role != "jungle"
+	return p.role != "jungle" and p.role != "admiral" and not p.is_crew
 
 
 ## Does the brain have a live target? (A target can be freed, so test it
@@ -545,25 +554,28 @@ func _positions() -> void:
 		var fighting := _has_target(ai) and ai.state != "home" and ai.state != "retreat" and not ai.combat.target_far(s)
 		var far := s.global_position.distance_to(ai.goal) > 800.0
 		var stuck := moved < 150.0 and far and not fighting
-		var lane := _is_lane(ai.profile)
+		# A crew (a bought ship or a wingman) is not a pilot: its counts go under crew_ names of their own.
+		var crew := ai.profile.is_crew
+		var pre := "crew_" if crew else ""
+		var lane := ai.profile.role != "jungle" if crew else _is_lane(ai.profile)
 		var trap := _trap_of(s)
 		if stuck and not bool(_stuck.get(key, false)):
-			_add(ai.profile.team, "stuck_episodes")
-			_add(ai.profile.team, "stuck_hull_" + s.hull_id)
+			_add(ai.profile.team, pre + "stuck_episodes")
+			_add(ai.profile.team, pre + "stuck_hull_" + s.hull_id)
 			if lane:
-				_add(ai.profile.team, "stuck_lane_episodes")
+				_add(ai.profile.team, pre + "stuck_lane_episodes")
 			if trap != "":
-				_add(ai.profile.team, "trap_%s_episodes" % trap)
-			if _stuck_notes.size() < STUCK_NOTES:
+				_add(ai.profile.team, pre + "trap_%s_episodes" % trap)
+			if not crew and _stuck_notes.size() < STUCK_NOTES:
 				_stuck_notes.append([snappedf(world.time, 0.1), ai.profile.team, ai.profile.slot, s.hull_id, ai.state,
 						roundi(s.global_position.x), roundi(s.global_position.y), roundi(ai.goal.x), roundi(ai.goal.y)])
 		if stuck:
-			_add(ai.profile.team, "stuck_s", POSITION_EVERY)
-			_add(ai.profile.team, "stuck_s_" + s.hull_id, POSITION_EVERY)
+			_add(ai.profile.team, pre + "stuck_s", POSITION_EVERY)
+			_add(ai.profile.team, pre + "stuck_s_" + s.hull_id, POSITION_EVERY)
 			if lane:
-				_add(ai.profile.team, "stuck_lane_s", POSITION_EVERY)
+				_add(ai.profile.team, pre + "stuck_lane_s", POSITION_EVERY)
 			if trap != "":
-				_add(ai.profile.team, "trap_%s_s" % trap, POSITION_EVERY)
+				_add(ai.profile.team, pre + "trap_%s_s" % trap, POSITION_EVERY)
 		_stuck[key] = stuck
 
 

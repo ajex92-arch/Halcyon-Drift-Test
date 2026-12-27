@@ -49,7 +49,7 @@ const MODULES := {
 	"shield_booster": {"label": "Shield Booster", "price": 140.0, "blurb": "+25% shields, +15% shield regeneration.", "stats": {"shield_pct": 0.25, "shield_regen_pct": 0.15}},
 	"capacitor": {"label": "Capacitor", "price": 110.0, "blurb": "+40% energy pool, +20% energy recharge.", "stats": {"energy_pct": 0.40, "energy_regen_pct": 0.20}},
 	"boost_cell": {"label": "Boost Cell", "price": 110.0, "blurb": "Adds boost (Shift) to ships without it; ships that have it boost harder and longer.", "stats": {"boost_pct": 0.25}, "grants_boost": true},
-	"pd_module": {"label": "PD Module", "price": 200.0, "blurb": "Adds an automatic point-defense gun. Corvettes and larger only.", "stats": {}, "adds_mount": "pd_gun", "min_size": 1},
+	"pd_module": {"label": "Point defense", "price": 200.0, "blurb": "Adds an automatic point-defense gun. Corvettes and larger only.", "stats": {}, "adds_mount": "pd_gun", "min_size": 1},
 	"sensor_suite": {"label": "Sensor Suite", "price": 100.0, "blurb": "+25% vision range.", "stats": {"vision_pct": 0.25}},
 }
 

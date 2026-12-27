@@ -14,8 +14,9 @@ extends RefCounted
 ##     dashed line but a hollow strip (an outline): a torpedo that touches
 ##     something there is a dud, so a launch that close is wasted.
 ##   - Before a run, the pilot's own sight (draw_lines() with `sight` set) draws
-##     only the two faint edges, and only while an enemy lies inside the fan
-##     within the reach (enemy_in_fan()), so it is a sight and not clutter.
+##     the faint edges only (a one-lane gun its one line), and only while an enemy
+##     lies within the reach inside the outer lines (enemy_in_fan(); a one-lane
+##     gun: inside its spread), so it is a sight and not clutter.
 ##
 ## WHO USES IT: only RunPaint.draw().
 
@@ -29,9 +30,24 @@ const SIGHT_ALPHA := 0.18
 const DASH_PX := 14.0
 
 
+## True when lane `k` of a fan of `count` lanes is drawn: every lane while a run is on; for the pilot's own sight
+## (`sight`) all but the middle one, and the one lane of a gun that has one.
+static func draws_lane(count: int, k: int, sight: bool) -> bool:
+	return not sight or count == 1 or k != count / 2
+
+
+## The numbers of the drawn lanes, as a list (the check reads it; draw_lines asks lane by lane and makes no list).
+static func drawn_lanes(count: int, sight: bool) -> Array[int]:
+	var out: Array[int] = []
+	for k in count:
+		if draws_lane(count, k, sight):
+			out.append(k)
+	return out
+
+
 ## Draw the lanes of `ship`'s fan on `ci` (the ship's Visual node, whose _draw() is
 ## running; its origin is the ship's position and it is not turned). `px` is world
-## units per screen pixel. With `sight` set only the two faint edges are drawn.
+## units per screen pixel. With `sight` set only the faint lines of drawn_lanes() are drawn.
 static func draw_lines(ci: CanvasItem, ship: Ship, px: float, sight: bool) -> void:
 	var m := ship.run_mount
 	var life := float(m.def["life"]) * ship.range_mult
@@ -41,9 +57,10 @@ static func draw_lines(ci: CanvasItem, ship: Ship, px: float, sight: bool) -> vo
 	var lane_list := RunFan.lanes(m, ship.fan_points)
 	var middle := lane_list.size() / 2
 	for k in lane_list.size():
-		var is_middle := k == middle
-		if sight and is_middle:
+		if not draws_lane(lane_list.size(), k, sight):
 			continue
+		# The pilot's sight has only faint edge lines, also the one line of a one-lane gun.
+		var is_middle := k == middle and not sight
 		# Step 1: the line's length: the reach, or up to the first rock.
 		var l: Array = lane_list[k]
 		var from: Vector2 = l[0]
@@ -73,39 +90,93 @@ static func draw_lines(ci: CanvasItem, ship: Ship, px: float, sight: bool) -> vo
 
 ## True when an enemy of `ship` that its team can see (an enemy ship, minion,
 ## turret or derelict, or an enemy mothership) lies inside the fan a launch now
-## would make, within the torpedoes' reach: the cone of the two edges touches the
-## enemy's hit circle. The pilot's sight shows only then. Reads the game and
-## changes nothing.
+## would make. Each lane runs from its own muzzle to its own end (its own
+## velocity, the ship's motion in it, times the flight time): a unit's hit circle
+## must touch a lane or lie between two neighbouring ones (a one-lane gun: the
+## cone of its spread), a mothership's keel must cross a lane. The pilot's sight
+## shows only then. Reads the game and changes nothing.
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 static func enemy_in_fan(ship: Ship) -> bool:
 	var m := ship.run_mount
+	if ship.gun_is_out(m):
+		return false
 	var w := ship.world
 	var lane_list := RunFan.lanes(m, ship.fan_points)
-	var mid: Array = lane_list[lane_list.size() / 2]
-	var from: Vector2 = mid[0]
-	var vel: Vector2 = mid[1]
-	var dir := vel.normalized()
-	var reach := vel.length() * float(m.def["life"]) * ship.range_mult
+	var life := float(m.def["life"]) * ship.range_mult
 	var half := RunFan.half_angle(m.def, ship.fan_points)
-	var heading := dir.angle()
-	# Step 1: the units near the fan (the same two searches the rounds use).
-	var centre := from + dir * reach * 0.5
+	# Step 1: a circle around the fan itself: its middle is the middle of the box that holds every lane's two ends (a
+	# one-lane gun: its cone's two far corners), and it is wide enough for all of them.
+	var spread := half if lane_list.size() == 1 else 0.0
+	var first: Array = lane_list[0]
+	var box := Rect2(_lane_end(first, 0.0, 0.0), Vector2.ZERO)
+	for k in lane_list.size():
+		var l: Array = lane_list[k]
+		box = box.expand(_lane_end(l, 0.0, 0.0)).expand(_lane_end(l, life, -spread)).expand(_lane_end(l, life, spread))
+	var centre := box.get_center()
+	var span := 0.0
+	for k in lane_list.size():
+		var l: Array = lane_list[k]
+		span = maxf(span, centre.distance_to(_lane_end(l, 0.0, 0.0)))
+		span = maxf(span, centre.distance_to(_lane_end(l, life, -spread)))
+		span = maxf(span, centre.distance_to(_lane_end(l, life, spread)))
 	var near: Array = []
-	w.unit_hash.query(centre, reach * 0.5 + Projectiles.HASH_PAD, near)
+	w.unit_hash.query(centre, span + Projectiles.HASH_PAD, near)
 	if w.big_count > 0:
-		near.append_array(w.big_hash.query(centre, reach * 0.5 + Projectiles.BODY_UNIT_RADIUS, []))
-	for u: Unit in near:
+		near.append_array(w.big_hash.query(centre, span + Projectiles.BODY_UNIT_RADIUS, []))
+	for fan_v: Variant in near:
+		if fan_v == null or not is_instance_valid(fan_v):
+			continue
+		var u := fan_v as Unit
 		if not u.alive or u.team == ship.team or not (FogOff.is_on() or w.vision.is_visible(ship.team, u.global_position)):
 			continue
-		if _cone_touches(from, heading, half, reach, u.global_position, u.hit_radius()):
+		if _fan_touches(lane_list, life, half, u.global_position, u.hit_radius()):
 			return true
-	# Step 2: the enemy mothership: its hull is long, so its nearest spine point
-	# stands for it.
+	# Step 2: the enemy mothership: its hull is long, so its whole keel (a capsule) is tried against each lane, and
+	# the keel point beside the place where the lane enters it must be seen.
 	for ms: Mothership in w.motherships:
 		if ms == null or not ms.alive or ms.team == ship.team:
 			continue
-		var spine := Vector2.from_angle(ms.rotation) * ms.half_len
-		var nearest := Util.closest_on_segment(from, ms.position + spine, ms.position - spine)
-		if (FogOff.is_on() or w.vision.is_visible(ship.team, nearest)) and _cone_touches(from, heading, half, reach, nearest, ms.beam * 0.5):
+		var along := Vector2.from_angle(ms.rotation)
+		for k in lane_list.size():
+			var l: Array = lane_list[k]
+			var from := _lane_end(l, 0.0, 0.0)
+			var to := _lane_end(l, life, 0.0)
+			var t := Util.seg_capsule_t(from, to, ms.position, along, ms.half_len, ms.beam * 0.5)
+			if t < 0.0:
+				continue
+			var keel := Util.closest_on_segment(from.lerp(to, t), ms.position + along * ms.half_len, ms.position - along * ms.half_len)
+			if FogOff.is_on() or w.vision.is_visible(ship.team, keel):
+				return true
+	return false
+
+
+## Where the lane `l` ([start, velocity]) stands after `secs` seconds of flight, swung by `turn` radians about its start.
+static func _lane_end(l: Array, secs: float, turn: float) -> Vector2:
+	var from: Vector2 = l[0]
+	var vel: Vector2 = l[1]
+	return from + (vel * secs).rotated(turn)
+
+
+## Does the fan of `lane_list` (flight time `life`) touch the circle at `c` of radius `r`? A one-lane gun: the cone of
+## `half` radians each way about its lane. More lanes: a lane, the line between two neighbouring far ends, or the
+## ground between two neighbouring lanes (two triangles of their four ends).
+static func _fan_touches(lane_list: Array, life: float, half: float, c: Vector2, r: float) -> bool:
+	for k in lane_list.size():
+		var l: Array = lane_list[k]
+		var from := _lane_end(l, 0.0, 0.0)
+		var to := _lane_end(l, life, 0.0)
+		if lane_list.size() == 1:
+			return _cone_touches(from, (to - from).angle(), half, from.distance_to(to), c, r)
+		if Util.closest_on_segment(c, from, to).distance_to(c) <= r:
+			return true
+		if k == 0:
+			continue
+		var before: Array = lane_list[k - 1]
+		var from0 := _lane_end(before, 0.0, 0.0)
+		var to0 := _lane_end(before, life, 0.0)
+		if Geometry2D.point_is_inside_triangle(c, from0, to0, to) or Geometry2D.point_is_inside_triangle(c, from0, to, from):
+			return true
+		if Util.closest_on_segment(c, to0, to).distance_to(c) <= r:
 			return true
 	return false
 

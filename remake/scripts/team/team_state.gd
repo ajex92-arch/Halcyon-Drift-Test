@@ -65,6 +65,9 @@ var spent := 0.0
 ## WorldSetup gives the enemy team of a single human the multiplier of the chosen
 ## difficulty (Difficulty.team_income_mult()).
 var income_mult := 1.0
+## The difficulty level the enemy team's multiplier came from ("" for the human's team and in a
+## match with no human seat). Easy, Medium and Hard share 1.0, so the screens read the level here.
+var difficulty_level := ""
 ## Feature hook (fork economy_comebacks): when set, spend() calls it with
 ## the amount after every successful spend. Not set (the default) = no call.
 var spend_hook := Callable()
@@ -238,6 +241,13 @@ var drone_t := 0.0
 var free_drone_t := 0.0
 ## How many of our mining drones have been destroyed this match.
 var drones_lost := 0
+## How many mining drones our Admiral has paid for this match (Production; a
+## cancelled one is taken off again). Only the test match's DRONES line reads this
+## and `drones_free` (tests/fun_probe.gd); no fingerprint and no recording holds them.
+var drones_paid := 0
+## How many mining drones the mothership has given free (TeamDrones). The
+## starting drones are in neither count.
+var drones_free := 0
 ## Where our drones died: ore node id -> [the match time (seconds) of each
 ## loss there]. Mining drones avoid nodes where drones keep dying
 ## (World.best_node_for_drone asks drone_danger()).
@@ -282,6 +292,29 @@ var drone_line: TeamDrones
 ## ore, pay when they start and build on their own lines.
 var production: Production
 
+# --- what we know of the enemy mothership (see note_enemy_ms) -------------------
+
+## True while our computer players know the enemy mothership only from what the team saw (--no-ms-memory turns it
+## off: they then read it live).
+var ms_memory := true
+## Where we saw the enemy mothership last (read it through known_ems()).
+var ems_at := Vector2.ZERO
+## Its rotation then.
+var ems_rot := 0.0
+## Its hull then, as a fraction.
+var ems_hp := 1.0
+## The match time of that sight; -1 while we have never seen it.
+var ems_t := -1.0
+## True when we have looked at that place since and it was not there, until we see it again.
+var ems_lost := false
+## How old (match seconds) a sight of the enemy mothership must be before an empty place means "lost" (DRAFT). A
+## mothership moves at 80 a second and sight is kept in cells: one that steps out of sight leaves the place of the
+## last sight lit for a moment, and would else count as gone before anyone has flown there.
+const LOST_AFTER_S := 8.0
+## True while a computer Admiral's bought big ships take part in its assault on the enemy mothership
+## (--no-siege-fleet turns it off; AdmiralFleet and AdmiralSiege read it).
+var siege_fleet := true
+
 
 ## Set up team `t` in world `w`. We start owning Tech.START_FACILITIES (the
 ## Fighter Facility), and the free-drone clock starts at
@@ -289,6 +322,10 @@ var production: Production
 func _init(t: int, w: World) -> void:
 	team = t
 	world = w
+	var v: Variant = Game.opt("no-ms-memory")
+	ms_memory = v == null or str(v) == "false" or str(v) == "0"
+	var f_opt: Variant = Game.opt("no-siege-fleet")
+	siege_fleet = f_opt == null or str(f_opt) == "false" or str(f_opt) == "0"
 	# The facilities every team starts with.
 	for f: String in Tech.START_FACILITIES:
 		facilities[f] = true
@@ -413,12 +450,64 @@ func apply_effect(effect: Dictionary) -> void:
 
 # --- siege and defend (forwarding to TeamSiege and TeamDefense) -----------------
 
-## Where the enemy mothership is now, measured along our copy of `lane`:
+## Where the enemy mothership is, as far as we know (known_ems()), measured along our copy of `lane`:
 ## {"s" (how far along the lane, in world units), "point" (the nearest
 ## point on the lane), "dist" (how far it is off the lane)}. The real code
 ## is TeamSiege.enemy_ms_on_lane().
 func enemy_ms_on_lane(lane: String) -> Dictionary:
 	return siege.enemy_ms_on_lane(lane)
+
+
+# --- the enemy mothership, as far as we know it ---------------------------------
+
+## Note what our team sees of the enemy mothership. While anything of ours sees it, we keep its place, turn and
+## hull. While none does, the place we know is in our sight and the last sight is LOST_AFTER_S old, it has gone from
+## there: ems_lost. Never seen in this match, the starting place in sight is enough at once.
+## WorldVisibility.refresh() calls this as its last line, the one place the game does.
+func note_enemy_ms() -> void:
+	var ms := world.mothership(Rules.enemy_of(team))
+	if ms == null or not ms.alive:
+		return
+	if ms.visible_to(team):
+		ems_at = ms.global_position
+		ems_rot = ms.rotation
+		ems_hp = ms.hull_frac()
+		ems_t = world.time
+		ems_lost = false
+	elif (ems_t < 0.0 or world.time - ems_t >= LOST_AFTER_S) and world.vision.is_visible(team, known_ems()["pos"] as Vector2):
+		ems_lost = true
+
+
+## The enemy mothership as our computer players know it: {"pos", "rot", "hp" (hull as a fraction), "lost"
+## (we have looked where it was and it was gone)}. Before the first sight it is at its starting place with a full
+## hull. With the memory off it is the live one, never lost.
+func known_ems() -> Dictionary:
+	var enemy := Rules.enemy_of(team)
+	if not ms_memory:
+		var ms := world.mothership(enemy)
+		return {"pos": ms.global_position, "rot": ms.rotation, "hp": ms.hull_frac(), "lost": false}
+	if ems_t < 0.0:
+		return {"pos": world.map.mothership_pos[enemy], "rot": float(world.map.mothership_facing[enemy]), "hp": 1.0, "lost": ems_lost}
+	return {"pos": ems_at, "rot": ems_rot, "hp": ems_hp, "lost": ems_lost}
+
+
+## How far point `p` is from the hull of the enemy mothership where we know it (negative inside): the hull's own
+## maths, its length and width read from the ship, on the place and turn of known_ems().
+func known_ems_hull_dist(p: Vector2) -> float:
+	var enemy := Rules.enemy_of(team)
+	var ms := world.mothership(enemy)
+	if not ms_memory:
+		return ms.hull_dist(p)
+	# (The fields are read straight, not through known_ems(): a pilot asks this for every minion it might farm.)
+	var seen := ems_t >= 0.0
+	var c: Vector2 = ems_at if seen else world.map.mothership_pos[enemy]
+	var f := Vector2.from_angle(ems_rot if seen else float(world.map.mothership_facing[enemy])) * ms.half_len
+	return p.distance_to(Util.closest_on_segment(p, c + f, c - f)) - ms.beam * 0.5
+
+
+## May a computer player of ours aim at mothership `u`: it is in our sight now (or the memory is off).
+func ms_in_sight(u: Unit) -> bool:
+	return not ms_memory or u.visible_to(team)
 
 
 ## The siege staging point on `lane` (where big ships gather first). The

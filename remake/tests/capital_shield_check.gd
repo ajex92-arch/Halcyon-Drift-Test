@@ -298,7 +298,7 @@ func _case_hit() -> void:
 	var a := _ship("battlecruiser")
 	a.take_hit(_note(Vector2(300.0, 0.0)), a.shields.values[Rules.ZONE_FRONT] / _keep(a) * 1.6)
 	var ga: float = a.shields.gate_left[Rules.ZONE_FRONT]
-	_check("e break gate no swing", absf(ga - a.shields.gate_seconds()) < 1.0e-4 and absf(ga - 2.25) < 1.0e-4, "gate %.4f, gate_seconds() %.4f (the Battlecruiser's longest gate is 2.25)" % [ga, a.shields.gate_seconds()])
+	_check("e break gate no swing", absf(ga - a.shields.gate_seconds()) < 1.0e-4 and absf(ga - 0.75) < 1.0e-4, "gate %.4f, gate_seconds() %.4f (the Battlecruiser's longest gate is 0.75)" % [ga, a.shields.gate_seconds()])
 	var b := _ship("battlecruiser")
 	b.shields.set_focus(Rules.FOCUS_LEFT)
 	for _i in 30:
@@ -467,6 +467,7 @@ func _case_computer() -> void:
 	world.profiles.append(ep)
 	var e := world.launch(ep)
 	e.controller = null
+	e.visible_mask = 0xFF
 	var asked: Array = []
 	for offset: Vector2 in [Vector2(0.0, -500.0), Vector2(700.0, 0.0)]:
 		s.global_position = home

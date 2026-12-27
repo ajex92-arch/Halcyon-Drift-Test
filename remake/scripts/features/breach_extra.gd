@@ -3,8 +3,8 @@ extends RefCounted
 ## WHAT THIS IS: the feature module for the "breach_extra" rule variant: an
 ## extra "super minion" for every free wave on a breached lane (docs/
 ## FUN_PLAN.md section 5, endgame_closure fork, idea B7). REQ-CHANGE: the
-## user's original requirement of 2026-10-13, "wave of 10, with 5 fighters, 4
-## bombers, and 1 escort corvette" (a breached lane's wave has one unit more;
+## original requirement of 2026-10-13, a wave of 10, with 5 fighters, 4
+## bombers, and 1 escort corvette (a breached lane's wave has one unit more;
 ## the wave-composition gate is expected to fail under this key). The user
 ## test fork has smaller waves of its own (Minions.WAVES).
 ##

@@ -57,6 +57,9 @@ var modules: Array[String] = []
 ## What the pilot is doing: "docked" (in the hangar), "spooling" (waiting
 ## for a hyperspace launch), "flying" or "dead".
 var state := "docked"
+## True when their last ship was lost because its crew drained away (damage_model), not to a shot. Ship.on_killed() sets
+## it at every death; only words on screen read it.
+var crew_lost := false
 ## The ship they are flying now (null when they have none).
 var ship: Ship = null
 ## Seconds left: the respawn countdown while dead, or the hyperspace spool
@@ -70,6 +73,8 @@ var spool_bay: RepairBay = null
 ## when the spool ends; a site destroyed meanwhile is a freed object by then
 ## (it compares equal to null), which finish() counts as a lost site.
 var spool_site: Unit = null
+## True when the pilot docked holding fire with a gun that waited for a new press (damage_model): the next ship's guns wait too.
+var dock_latch := false
 ## An AI pilot's job: "top", "mid" or "bot" (a lane), "jungle" or "flex".
 ## The admiral's own record (human or computer) says "admiral".
 var role := "mid"
@@ -109,6 +114,10 @@ var earned := 0.0
 var income_mult := 1.0
 ## All the damage they dealt this match (Combat adds to it).
 var damage_done := 0.0
+## Match time (seconds) of the last damage they dealt (Combat sets it); -999 = never. It outlives a dock.
+var dealt_at := -999.0
+## Match time of the last hit their ship took (Unit.take_hit); -999 = never. It outlives a dock, not a death.
+var taken_at := -999.0
 
 # --- inner workings ---------------------------------------------------------------
 
@@ -119,6 +128,10 @@ var _gear_stats := StatBlock.new()
 var _gear_dirty := true
 ## The shop part (pilot_profile_shop.gd): buying and selling.
 var shop: PilotProfileShop
+
+## The ledger (Ledger): what this pilot bought at the mothership since the last launch and may still take back at the full price. Made
+## empty with the record; World launch empties it (everything bought before a launch has flown).
+var ledger: Ledger
 
 
 ## Make a pilot record: name `name_value`, team `t`, seat `slot_index`, and
@@ -134,6 +147,8 @@ func _init(name_value: String, t: int, slot_index: int, human: bool) -> void:
 		inventory[i] = {}
 	# Make the shop part (it keeps a link back to this record).
 	shop = PilotProfileShop.new(self)
+	# Make the ledger (empty: nothing bought yet).
+	ledger = Ledger.new()
 
 
 ## Is this one of the computer's field pilots: not the human, and not an

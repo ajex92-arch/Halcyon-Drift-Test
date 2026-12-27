@@ -3,7 +3,8 @@ extends Node
 ## fires nothing and a hurt one fires at half rate, the two engine pods set the ship's push, top speed and
 ## turning by the stepped table, unequal pods pull the ship toward the weaker one, the sensor slows the
 ## turrets, and a computer captain whose ship has a pod out starts no retreat, shopping trip or camp
-## retreat for a while. It prints one line per case ("PASS name" or "FAIL name: what") and then
+## retreat for a while (with damage_model on, HurtRule.minds, the retreat is not held: the crew must get
+## home). It prints one line per case ("PASS name" or "FAIL name: what") and then
 ## "part_effects_check: N checks, K failures" (and, only when K is 0, "part_effects_check: 0 failures").
 ##
 ## HOW IT WORKS: it builds the normal match, freezes it and launches real Battlecruisers with empty
@@ -269,7 +270,7 @@ func _case_pull() -> void:
 		s.controls.face_point = _home + Vector2(1000000.0, 0.0)
 		ShipFlight.fly(s, DT)
 		rots.append(s.rotation)
-	_expect(absf(float(rots[0])) < 0.000001 and float(rots[1]) < 0.0 and float(rots[2]) > 0.0, "in flight the nose swings toward the weaker pod (equal %g, left out %g, right out %g)" % [rots[0], rots[1], rots[2]], "equal %g, left out %g, right out %g" % [rots[0], rots[1], rots[2]])
+	_expect(absf(float(rots[0])) < 0.000001 and float(rots[1]) < 0.0 and float(rots[2]) > 0.0, "in flight the nose swings toward the weaker pod (equal %.9f, left out %.9f, right out %.9f)" % [rots[0], rots[1], rots[2]], "equal %.9f, left out %.9f, right out %.9f" % [rots[0], rots[1], rots[2]])
 	_retire(s)
 
 
@@ -359,7 +360,11 @@ func _case_hold() -> void:
 	brain.opening_done = true
 	brain.state = "lane"
 	brain._think(s)
-	_expect(brain.state != "retreat", "a pod out holds the retreat decision", "state %s" % brain.state)
+	# (A pilot that minds damage is not held: one pod out must not keep a ship whose crew dies.)
+	if HurtRule.minds(s):
+		_expect(brain.state == "retreat", "with the damage model on a pod out does not hold the retreat decision", "state %s" % brain.state)
+	else:
+		_expect(brain.state != "retreat", "a pod out holds the retreat decision", "state %s" % brain.state)
 	# A retreat already running is not touched.
 	brain.state = "retreat"
 	brain._think(s)
@@ -413,6 +418,17 @@ func _case_hold() -> void:
 	var f := _ship("fighter", "off")
 	f.global_position = _home
 	f.hull = f.hull_max * 0.5
+	# With no camp up anywhere a jungler helps a lane instead; the retreat rule below applies while one is up.
+	brain = PilotAI.new(world, f.profile)
+	brain.opening_done = true
+	brain.camp = null
+	brain.state = "jungle"
+	brain.goals.think_jungle(f)
+	_expect(brain.state == "jungle", "with no live camp the hurt jungler stays a jungler", "state %s" % brain.state)
+	var camp: Dictionary = world.map.camps[0]
+	var camp_id := str(camp["id"])
+	world.jungle_director.camps[camp_id] = {"info": camp, "unit": null, "respawn_at": 0.0}
+	world.jungle_director.respawn_camp(camp_id)
 	brain = PilotAI.new(world, f.profile)
 	brain.opening_done = true
 	brain.camp = null
@@ -437,5 +453,7 @@ func _case_hold() -> void:
 	_expect(brain.state == "retreat", "the camp hold is released after 3600 ticks", "state %s" % brain.state)
 	_put_state(donor, _idx(donor, "pod_r"), 0)
 	f.set("parts", null)
+	world.combat.kill_silently(world.jungle_director.camps[camp_id]["unit"] as Unit)
+	world.jungle_director.camps.erase(camp_id)
 	_retire(donor)
 	_retire(f)

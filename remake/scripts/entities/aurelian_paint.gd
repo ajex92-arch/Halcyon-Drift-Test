@@ -79,6 +79,8 @@ const VHORR_TINY_TINT := 0.6
 
 ## The prepared hulls: hull id -> prepared hull (see prepare()).
 static var _hulls := {}
+## NEW (CD1b): the prepared hulls that wear fitted parts: "<hull id>|<fit key>|<state>" (DrawCache.fit_cache_key) -> prepared hull (see fitted_hull()). Nothing is stored for a hull that wears nothing.
+static var _fitted := {}
 ## The prepared structures: "<id>|aurelian" or "<id>|vhorr" -> prepared structure.
 static var _structs := {}
 ## A unit hexagon (corners one unit from the middle): the shape of an engine
@@ -161,6 +163,36 @@ static func nozzles(id: String) -> Array:
 ## {"id", "weapon", "at": Vector2, "r": float} in its design space.
 static func mount_sockets(id: String) -> Array:
 	return hull(id)["sockets"]
+
+
+## NEW (CD1b): the prepared record of hull table `raw` with the pieces `extras` added to its own (each a piece in the shape of the pieces
+## of AurelianShapes: id, kind, shade, attach, mirror, pts). The extra pieces come after the hull's own, and prepare() merges them all
+## into one outline. With no extra piece it is prepare(raw, dress) itself, so a hull that wears nothing is drawn as it always was.
+static func compose(raw: Dictionary, extras: Array, dress: int = DRESS_AUREL) -> Dictionary:
+	if extras.is_empty():
+		return prepare(raw, dress)
+	var joined := raw.duplicate()
+	joined["pieces"] = (raw["pieces"] as Array) + extras
+	return prepare(joined, dress)
+
+
+## NEW (CD1b): the prepared hull `id` wearing the fit named `fit` (DrawCache.fit_key) in state `st` (DrawCache.STATE_FIT by default).
+## It is composed once and kept: `make` is a Callable that returns the extra pieces (an Array) and is called only when the store has
+## no record for hull id, fit key and state. An empty `fit` is the plain hull: hull(id) itself, nothing stored, `make` not called.
+static func fitted_hull(id: String, fit: String, make: Callable, st: int = DrawCache.STATE_FIT) -> Dictionary:
+	if fit == "":
+		return hull(id)
+	var key := DrawCache.fit_cache_key(id, fit, st)
+	var rec = _fitted.get(key)
+	if rec == null:
+		rec = compose(AurelianShapes.HULLS.get(id, AurelianShapes.HULLS[Ships.DEFAULT_HULL]), make.call())
+		_fitted[key] = rec
+	return rec
+
+
+## NEW (CD1b): how many fitted hulls the store holds (a test reads it).
+static func fit_cache_size() -> int:
+	return _fitted.size()
 
 
 ## Do all the slow work for one hull table of AurelianShapes or one structure

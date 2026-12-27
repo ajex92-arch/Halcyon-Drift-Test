@@ -59,6 +59,12 @@ func room_for(units: int) -> bool:
 	return used() + units <= limit()
 
 
+## room_for() with the living ships already counted (`living` is what alive() said): for a caller that asks about
+## many items in a row while no ship is born, lost, docked or launched. `reserved` is read fresh.
+func room_beside(living: int, units: int) -> bool:
+	return living + reserved + units <= limit()
+
+
 ## Take `units` places for a build that has started.
 func reserve(units: int) -> void:
 	reserved += units

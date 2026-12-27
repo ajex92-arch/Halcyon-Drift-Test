@@ -23,6 +23,9 @@ extends Node
 ##      straight legs) that is clear for the road and its partner copy, found
 ##      on a grid inside a time budget
 ##   G  the RESULT line and one ROUTE_JSON line
+##   H  (only with --via2) the two-via bends of node h_j1: the shortest roads of two via points
+##      that clear every rock, pebble, lane and keep-clear circle (VIA2 lines), the road the
+##      map has checked the same way (VIA2 BUILT lines), and with --via2-ore the ore rocks in the way
 ## (D and E run before C so that C's time budget cannot starve them.) A self-test
 ## mode (--self-test) replaces B to E with six checks against one pretend rock.
 ## Pads: strike = the biggest strike craft radius plus the route graph's entry
@@ -34,7 +37,8 @@ extends Node
 ## must use), "physical" is the field in the running match (the asteroid
 ## segment test).
 ## Options: --bend-grid=<units> (default 100), --bend-budget-s=<seconds>
-## (default 240), --self-test.
+## (default 240), --self-test, and --via2 (part H) with --via2-grid=<units> (default 100),
+## --via2-margin=<units> (default 10), --via2-budget-s=<seconds> (default 300) and --via2-ore.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
@@ -69,6 +73,17 @@ const BOX_GROW := 1500.0
 const LINKS_BUDGET_S := 120.0
 ## At most this many blocked links are printed per rock set.
 const LINK_LINES_MAX := 60
+## The most points a road may have on the new map: the gate's inside point, one to three via
+## points (a node's "via", see MapPlan) and the node's centre.
+const ROAD_POINTS_MAX := 5
+## Part H: the node whose road it bends.
+const VIA2_NODE := "h_j1"
+## Part H: the gap (world units) from a road to a pebble's edge that pebble_check's rule R5 demands.
+const VIA2_PEBBLE_GAP := 280.0
+## Part H: how many of the shortest bends it prints.
+const VIA2_KEEP := 8
+## Part H: the road lengths it tries in turn, as multiples of the straight road's length.
+const VIA2_CAPS := [1.15, 1.3, 1.45, 1.6, 1.8, 2.2, 3.0]
 
 
 ## A list of round rocks (centre and radius) with a coarse square grid, so that
@@ -195,6 +210,10 @@ var _links_total := 0
 var _links_timeout := false
 var _links_secs := 0.0
 var _part_c_secs := 0.0
+## Part H's pebbles: the centres and radii of the pebbles near the search box (and near its
+## partner's box).
+var _peb_pos := PackedVector2Array()
+var _peb_r := PackedFloat32Array()
 
 
 ## main.gd calls this once, right after the World is built.
@@ -217,6 +236,8 @@ func _run() -> void:
 	var ok := _part_a()
 	if selftest:
 		_part_f(ok)
+	elif ok and bool(Game.opt("via2", false)):
+		_part_h()
 	elif ok:
 		_part_b()
 		_part_d()
@@ -306,7 +327,7 @@ func _part_a() -> bool:
 	if not bad:
 		for p in _paths:
 			var pl: PackedVector2Array = p
-			if pl.size() != 3 or ((pl[0] + pl[2]) * 0.5).distance_to(pl[1]) > 1.0:
+			if pl.size() < 3 or pl.size() > ROAD_POINTS_MAX:
 				bad = true
 	if bad:
 		print("FAIL setup not the new map's roads: %d paths, want %d" % [_paths.size(), 2 * labels_n])
@@ -325,7 +346,7 @@ func _part_a() -> bool:
 			cap_r = maxf(cap_r, float(d["radius"]))
 		elif int(d["size"]) == Rules.SIZE_MEDIUM:
 			corvette_max = maxf(corvette_max, float(d["radius"]))
-	_pads = {"strike": strike + margin, "corvette": corvette + margin, "capital": cap_r + margin}
+	_pads = {"strike": strike + margin, "corvette": corvette + margin, "capital": cap_r + margin, "corvette_max": corvette_max}
 	print("INFO pads strike %s corvette %s capital %s corvette_max %s" % [_n(_pads["strike"]), _n(_pads["corvette"]), _n(_pads["capital"]), _n(corvette_max)])
 	var ids: Array = _plan.entrance_ids
 	print("INFO entrances e_13 %d e_14 %d e_11 %d" % [ids.find("e_13"), ids.find("e_14"), ids.find("e_11")])
@@ -771,6 +792,370 @@ func _part_c() -> void:
 		left -= 1
 	_part_c_secs = float(Time.get_ticks_msec() - c0) / 1000.0
 	print("INFO bends seconds %.1f of a budget of %.1f" % [_part_c_secs, float(budget_ms) / 1000.0])
+
+
+# ---------------------------------------------------------------------------
+# Part H: the two-via bends of node h_j1 (only with --via2)
+# ---------------------------------------------------------------------------
+
+## Part H asks one question of the built map: which roads of two via points (three straight
+## legs) lead from the inside point of the gate of node VIA2_NODE to the node's centre and are
+## clear, for the road and for its half-turn partner copy, of every rock at the largest
+## corvette's pad plus a margin (the nominal rock list and the physical field; with --via2-ore
+## the node's own ore rocks are left out of both), of every pebble by rule R5's gap plus the
+## margin, and of every lane corridor and keep-clear circle (the node's own circle aside). It
+## prints the shortest ones as "VIA2 <rank> via (x,y) then (x,y) length ..." lines, the road
+## the map has as "VIA2 BUILT ..." lines, and ends with "VIA2 DONE ...". When it finds none it
+## prints the best single-via bends with the pebbles they break ("VIA1 ..." lines). The grid,
+## the margin and the time are options: --via2-grid=<units> (default 100), --via2-margin=<units>
+## (default 10), --via2-budget-s=<seconds> (default 300).
+
+
+## The rocks of the nominal set that can touch the search box `box` or its partner's `pbox` at
+## `pad`, as a RockSet. With `ore_free` the ore rocks of the node (and of its partner copy)
+## are left out.
+func _via2_local(box: Rect2, pbox: Rect2, pad: float, ore_free: bool, node: Vector2) -> RockSet:
+	var idx := _nom.in_box(box.position.x, box.position.y, box.end.x, box.end.y, pad)
+	var seen := {}
+	for k in idx:
+		seen[k] = true
+	for m in _nom.in_box(pbox.position.x, pbox.position.y, pbox.end.x, pbox.end.y, pad):
+		if not seen.has(m):
+			idx.append(m)
+	if ore_free:
+		var kept := PackedInt32Array()
+		var pnode := MapLayout.partner(node)
+		for k in idx:
+			var near_node: bool = _nom.pos[k].distance_to(node) <= MapLayout.NODE_RADIUS or _nom.pos[k].distance_to(pnode) <= MapLayout.NODE_RADIUS
+			if world.map.rock_node[k] == 1 and near_node:
+				continue
+			kept.append(k)
+		idx = kept
+	return _subset(_nom, idx)
+
+
+## Fill the pebble list: every pebble of the field (the rocks from pebble_from on) that lies in
+## `box` or in `pbox`.
+func _via2_pebbles(box: Rect2, pbox: Rect2) -> void:
+	_peb_pos = PackedVector2Array()
+	_peb_r = PackedFloat32Array()
+	if world.asteroids.pebble_from < 0:
+		return
+	for i in range(world.asteroids.pebble_from, world.asteroids.pos.size()):
+		var p: Vector2 = world.asteroids.pos[i]
+		if box.has_point(p) or pbox.has_point(p):
+			_peb_pos.append(p)
+			_peb_r.append(world.asteroids.rad[i])
+
+
+## True when the straight leg a to b, and the same leg of the partner copy, has no rock in the
+## way of a ship of radius `pad`: in the nominal set `local` and, unless `ore_free`, in the
+## physical field.
+func _via2_rocks_ok(a: Vector2, b: Vector2, pad: float, local: RockSet, ore_free: bool) -> bool:
+	var pa := MapLayout.partner(a)
+	var pb := MapLayout.partner(b)
+	if not local.hit(a, b, pad).is_empty() or not local.hit(pa, pb, pad).is_empty():
+		return false
+	if ore_free:
+		return true
+	var fn: Callable = _phys["fn"]
+	return _phys_clear(fn, a, b, pad) and _phys_clear(fn, pa, pb, pad)
+
+
+## The indices (in the pebble list) of the pebbles that the leg a to b, or the same leg of the
+## partner copy, comes closer to than rule R5 allows (VIA2_PEBBLE_GAP and the pebble's radius)
+## with `margin` added.
+func _via2_broken(a: Vector2, b: Vector2, margin: float) -> Array:
+	var out: Array = []
+	var pa := MapLayout.partner(a)
+	var pb := MapLayout.partner(b)
+	for i in _peb_pos.size():
+		var need := VIA2_PEBBLE_GAP + float(_peb_r[i]) + margin
+		var c := _peb_pos[i]
+		if Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) < need or Geometry2D.get_closest_point_to_segment(c, pa, pb).distance_to(c) < need:
+			out.append(i)
+	return out
+
+
+## The smallest gap (world units) between the road `pts` (and its partner copy) and the lane
+## corridors and the keep-clear circles other than the node's own, sampled every 100 units; a
+## negative number means the road runs inside one.
+func _via2_zone_gap(pts: PackedVector2Array) -> float:
+	var best := INF
+	var node := pts[pts.size() - 1]
+	var pnode := MapLayout.partner(node)
+	for k in pts.size() - 1:
+		var a := pts[k]
+		var b := pts[k + 1]
+		var steps := maxi(1, int(ceil(a.distance_to(b) / 100.0)))
+		for s in steps + 1:
+			var p := a.lerp(b, float(s) / float(steps))
+			var both: Array = [p, MapLayout.partner(p)]
+			for q: Vector2 in both:
+				for id: String in MapLayout.LANE_ORDER:
+					var l: Dictionary = MapLayout.LANES[id]
+					best = minf(best, Util.dist_to_polyline(q, PackedVector2Array(l["points"])) - float(l["half"]))
+				for kc: Dictionary in MapLayout.KEEP_CLEAR:
+					var kp: Vector2 = kc["pos"]
+					for c: Vector2 in [kp, MapLayout.partner(kp)]:
+						if c.distance_to(node) < 1.0 or c.distance_to(pnode) < 1.0:
+							continue
+						best = minf(best, q.distance_to(c) - float(kc["r"]))
+	return best
+
+
+## The smallest clearances of the road `pts` and its partner copy: "rock" is the least
+## distance from a rock of `local` (at 0.95 of its radius) to a leg minus `pad`, "pebble" the
+## least distance from a pebble's edge to a leg minus VIA2_PEBBLE_GAP.
+func _via2_gaps(pts: PackedVector2Array, pad: float, local: RockSet) -> Dictionary:
+	var rock := INF
+	var peb := INF
+	for q in 2:
+		for k in pts.size() - 1:
+			var a := pts[k] if q == 0 else MapLayout.partner(pts[k])
+			var b := pts[k + 1] if q == 0 else MapLayout.partner(pts[k + 1])
+			for i in local.pos.size():
+				var c := local.pos[i]
+				rock = minf(rock, Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) - float(local.rad[i]) * 0.95 - pad)
+			for i in _peb_pos.size():
+				var c2 := _peb_pos[i]
+				peb = minf(peb, Geometry2D.get_closest_point_to_segment(c2, a, b).distance_to(c2) - float(_peb_r[i]) - VIA2_PEBBLE_GAP)
+	return {"rock": rock, "pebble": peb}
+
+
+## Sort order of the bends: the shorter first.
+func _via2_total_less(a: Array, b: Array) -> bool:
+	return float(a[0]) < float(b[0])
+
+
+## Sort order of the single-via bends: the fewer broken pebbles first, then the shorter.
+func _via2_near_less(a: Array, b: Array) -> bool:
+	var ca: int = (a[2] as Array).size()
+	var cb: int = (b[2] as Array).size()
+	if ca != cb:
+		return ca < cb
+	return float(a[0]) < float(b[0])
+
+
+## May an ore rock of radius `r` (the node's ore rock number `self_i`) stand at `q`? It must
+## keep clear of the road's legs (0.95 of its radius, `pad` and `margin`), of the other ore
+## rocks (1.6 times the two radii, as the node placer keeps them; `pos_now` holds their
+## places, moved ones included), of the other rocks of `local` (20 units to spare) and of the
+## pebbles (rule R7's 250, and `margin`).
+func _via2_ore_spot_ok(q: Vector2, r: float, self_i: int, pos_now: Dictionary, road: PackedVector2Array, pad: float, margin: float, local: RockSet) -> bool:
+	for k in road.size() - 1:
+		if Geometry2D.get_closest_point_to_segment(q, road[k], road[k + 1]).distance_to(q) < r * 0.95 + pad + margin:
+			return false
+	for j in pos_now.keys():
+		if int(j) == self_i:
+			continue
+		var pj: Vector2 = pos_now[j]
+		if pj.distance_to(q) < (r + float(world.map.rock_r[int(j)])) * 1.6:
+			return false
+	if local.inside(q, r * 0.95 + 20.0) >= 0:
+		return false
+	for i in _peb_pos.size():
+		if q.distance_to(_peb_pos[i]) - r - float(_peb_r[i]) < 250.0 + margin:
+			return false
+	return true
+
+
+## The ore rocks of the node that stand within `margin` of the road `road` (the distance from
+## a leg to the rock's edge at 0.95 of its radius, minus `pad`): a VIA2 ORE line for each leg
+## it touches (a rock within `margin` of two legs prints two lines), then one VIA2 ORE_MOVE
+## line for the rock, with the ore_moves entry [old x, old y, new
+## x, new y] for a new place inside the node's area (the new point's distance from the centre
+## plus the radius at most NODE_RADIUS) that keeps clear of the road, the other ore rocks, the
+## other rocks and the pebbles (`_via2_ore_spot_ok`). `local` is the nominal set without the
+## node's ore rocks.
+func _via2_ore(road: PackedVector2Array, node: Vector2, pad: float, margin: float, local: RockSet) -> void:
+	var mi := world.map
+	var ores: Array = []
+	for i in mi.rock_pos.size():
+		if mi.rock_node[i] == 1 and mi.rock_pos[i].distance_to(node) <= MapLayout.NODE_RADIUS:
+			ores.append(i)
+	var pos_now := {}
+	for i in ores:
+		pos_now[i] = mi.rock_pos[i]
+	print("INFO via2 ore rocks of %s: %d" % [VIA2_NODE, ores.size()])
+	for i in ores:
+		var c: Vector2 = mi.rock_pos[i]
+		var r: float = mi.rock_r[i]
+		var gaps: Array = []
+		for k in road.size() - 1:
+			var d := Geometry2D.get_closest_point_to_segment(c, road[k], road[k + 1]).distance_to(c) - r * 0.95 - pad
+			gaps.append(d)
+		var touched := false
+		for k in gaps.size():
+			if float(gaps[k]) < margin:
+				touched = true
+				print("VIA2 ORE rock %d at %s r %d gap %d leg %d" % [i, _pt(c), roundi(r), roundi(float(gaps[k])), k + 1])
+		if not touched:
+			continue
+		var best := Vector2.ZERO
+		var best_d := INF
+		for ia in 72:
+			for dd in range(140, int(MapLayout.NODE_RADIUS - r) - 4, 20):
+				var q := node + Vector2.from_angle(float(ia) * TAU / 72.0) * float(dd)
+				if q.distance_to(c) >= best_d:
+					continue
+				if _via2_ore_spot_ok(q, r, i, pos_now, road, pad, margin, local):
+					best_d = q.distance_to(c)
+					best = q
+		if best_d < INF:
+			var q2 := best.round()
+			pos_now[i] = q2
+			print("VIA2 ORE_MOVE %d %d %d %d" % [roundi(c.x), roundi(c.y), roundi(q2.x), roundi(q2.y)])
+		else:
+			print("VIA2 ORE_MOVE none found for rock %d" % i)
+
+
+## Part H (see its heading).
+func _part_h() -> void:
+	var grid := maxi(int(Game.opt("via2-grid", 100)), 1)
+	var margin := float(Game.opt("via2-margin", 10))
+	var ore_free := bool(Game.opt("via2-ore", false))
+	var t0 := Time.get_ticks_msec()
+	var deadline := t0 + int(float(Game.opt("via2-budget-s", 300)) * 1000.0)
+	var node := Vector2.ZERO
+	var first := Vector2.ZERO
+	var have_node := false
+	for nd: Dictionary in MapLayout.NODES:
+		if str(nd["id"]) == VIA2_NODE and nd.has("gate"):
+			node = nd["pos"]
+			first = MapLayout.ENTRANCES[int(nd["gate"])]["inside"]
+			have_node = true
+	if not have_node:
+		print("FAIL via2 node %s or its gate not found in the plan" % VIA2_NODE)
+		_fails += 1
+		return
+	var pad_plain: float = float(_pads["corvette_max"])
+	var pad := pad_plain + margin
+	var straight := first.distance_to(node)
+	# The search box: the road's bounding box grown by BOX_GROW, clipped to the map, and the partner's.
+	var x0 := maxf(minf(first.x, node.x) - BOX_GROW, 0.0)
+	var x1 := minf(maxf(first.x, node.x) + BOX_GROW, MapLayout.W)
+	var y0 := maxf(minf(first.y, node.y) - BOX_GROW, 0.0)
+	var y1 := minf(maxf(first.y, node.y) + BOX_GROW, MapLayout.H)
+	var box := Rect2(x0, y0, x1 - x0, y1 - y0)
+	var pf := MapLayout.partner(first)
+	var pn := MapLayout.partner(node)
+	var pbox := Rect2(minf(pf.x, pn.x) - BOX_GROW, minf(pf.y, pn.y) - BOX_GROW, absf(pf.x - pn.x) + 2.0 * BOX_GROW, absf(pf.y - pn.y) + 2.0 * BOX_GROW)
+	_via2_pebbles(box.grow(400.0), pbox.grow(400.0))
+	var local := _via2_local(box, pbox, pad, ore_free, node)
+	print("INFO via2 node %s from %s to %s straight %d grid %d margin %d pad %d rocks %d pebbles %d set %s" % [VIA2_NODE, _pt(first), _pt(node), roundi(straight), grid, roundi(margin), roundi(pad), local.pos.size(), _peb_pos.size(), "nominal without the node's ore" if ore_free else "nominal and physical"])
+	# Every grid point that is not inside a rock or a lane or a keep-clear circle: its leg from the
+	# gate (first leg) and its leg to the node (last leg), and the single-via roads.
+	var nx := int((x1 - x0) / float(grid)) + 1
+	var ny := int((y1 - y0) / float(grid)) + 1
+	var from_first: Array = []
+	var to_node: Array = []
+	var one: Array = []
+	var points := 0
+	var rock_first := 0
+	var rock_last := 0
+	var timed := false
+	for iy in ny:
+		for ix in nx:
+			if Time.get_ticks_msec() > deadline:
+				timed = true
+				break
+			var v := Vector2(x0 + float(ix * grid), y0 + float(iy * grid))
+			if local.inside(v, pad) >= 0 or local.inside(MapLayout.partner(v), pad) >= 0:
+				continue
+			if str(_jungle(v)["verdict"]) != "ok":
+				continue
+			points += 1
+			var r1 := _via2_rocks_ok(first, v, pad, local, ore_free)
+			var r2 := _via2_rocks_ok(v, node, pad, local, ore_free)
+			var b1: Array = _via2_broken(first, v, margin) if r1 else []
+			var b2: Array = _via2_broken(v, node, margin) if r2 else []
+			if r1:
+				rock_first += 1
+				if b1.is_empty():
+					from_first.append([v, first.distance_to(v)])
+			if r2:
+				rock_last += 1
+				if b2.is_empty():
+					to_node.append([v, v.distance_to(node)])
+			if r1 and r2:
+				var both := b1.duplicate()
+				for q in b2:
+					if not both.has(q):
+						both.append(q)
+				one.append([first.distance_to(v) + v.distance_to(node), v, both])
+		if timed:
+			break
+	# The two-via roads, by the length limits in turn (a limit's pass tests only the roads between
+	# the last limit and this one), until a pass finds one.
+	var sols: Array = []
+	var lo := 0.0
+	var tested := 0
+	for cap: float in VIA2_CAPS:
+		var limit := straight * cap
+		for ea: Array in from_first:
+			var v1: Vector2 = ea[0]
+			var d1: float = ea[1]
+			if d1 >= limit:
+				continue
+			for eb: Array in to_node:
+				var v2: Vector2 = eb[0]
+				var mid := v1.distance_to(v2)
+				var total := d1 + mid + float(eb[1])
+				if total < lo or total >= limit or mid < float(grid):
+					continue
+				if Time.get_ticks_msec() > deadline:
+					timed = true
+					break
+				tested += 1
+				if not _via2_rocks_ok(v1, v2, pad, local, ore_free) or not _via2_broken(v1, v2, margin).is_empty():
+					continue
+				if _via2_zone_gap(PackedVector2Array([first, v1, v2, node])) < 0.0:
+					continue
+				sols.append([total, v1, v2])
+			if timed:
+				break
+		if timed or not sols.is_empty():
+			break
+		lo = limit
+	sols.sort_custom(_via2_total_less)
+	var rank := 0
+	for s: Array in sols:
+		rank += 1
+		if rank > VIA2_KEEP:
+			break
+		var w1: Vector2 = s[1]
+		var w2: Vector2 = s[2]
+		var rd := PackedVector2Array([first, w1, w2, node])
+		var gp := _via2_gaps(rd, pad_plain, local)
+		print("VIA2 %d via %s then %s length %d straight %d plus %d rock_gap %d pebble_gap %d zone_gap %d" % [rank, _pt(w1), _pt(w2), roundi(float(s[0])), roundi(straight), roundi(float(s[0]) - straight), roundi(float(gp["rock"])), roundi(float(gp["pebble"])), roundi(_via2_zone_gap(rd))])
+		if ore_free:
+			_via2_ore(rd, node, pad_plain, margin, local)
+	if sols.is_empty():
+		print("VIA2 NONE found at grid %d margin %d (%s): usable points %d, rock-clear first legs %d, rock-clear last legs %d, first legs also clear of pebbles %d, last legs also clear of pebbles %d, middle legs tested %d" % [grid, roundi(margin), "timeout" if timed else "complete", points, rock_first, rock_last, from_first.size(), to_node.size(), tested])
+		one.sort_custom(_via2_near_less)
+		var shown := 0
+		for e: Array in one:
+			if shown >= 3:
+				break
+			shown += 1
+			var bl: Array = e[2]
+			var named: Array = []
+			for pi in bl:
+				named.append("%s r %d" % [_pt(_peb_pos[int(pi)]), roundi(float(_peb_r[int(pi)]))])
+			print("VIA1 %d via %s length %d breaks %d pebbles: %s" % [shown, _pt(e[1]), roundi(float(e[0])), bl.size(), "; ".join(PackedStringArray(named))])
+	# The road the map has, held to the same rules (a straight road before the data, a bent road after).
+	var bk := _names.find("node " + VIA2_NODE)
+	if bk >= 0 and _roads_ok:
+		var built: PackedVector2Array = _paths[2 * bk]
+		var built_ok := true
+		for j in built.size() - 1:
+			var ok_rock := _via2_rocks_ok(built[j], built[j + 1], pad, local, false)
+			var ok_peb := _via2_broken(built[j], built[j + 1], margin).is_empty()
+			built_ok = built_ok and ok_rock and ok_peb
+			print("VIA2 BUILT leg %d %s to %s rocks %s pebbles %s" % [j + 1, _pt(built[j]), _pt(built[j + 1]), "CLEAR" if ok_rock else "BLOCKED", "CLEAR" if ok_peb else "BLOCKED"])
+		print("VIA2 BUILT road of %d points %s zone_gap %d" % [built.size(), "CLEAR" if built_ok else "BLOCKED", roundi(_via2_zone_gap(built))])
+	print("VIA2 DONE found %d best %d seconds %.1f %s" % [sols.size(), roundi(float(sols[0][0])) if not sols.is_empty() else 0, float(Time.get_ticks_msec() - t0) / 1000.0, "timeout" if timed else "complete"])
 
 
 # ---------------------------------------------------------------------------

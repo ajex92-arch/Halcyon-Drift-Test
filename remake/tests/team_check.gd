@@ -71,7 +71,7 @@ extends Node
 ## ship, so it is only for this check.
 
 ## The enemy income multiplier of each difficulty level, as the check expects it.
-const EXPECTED := {"easy": 0.75, "medium": 1.0, "hard": 1.25, "very_hard": 1.5, "extreme": 2.0}
+const EXPECTED := {"easy": 1.0, "medium": 1.0, "hard": 1.0, "very_hard": 1.5, "extreme": 2.0}
 ## Two numbers closer than this count as equal (float noise).
 const TOLERANCE := 1e-9
 ## How far in front of the human's mothership the camera starts (world units).
@@ -191,6 +191,12 @@ func _check_money(human_team: int) -> void:
 	for t in 2:
 		var mult := enemy_mult if (human_team >= 0 and t != human_team) else 1.0
 		_near("team %d treasury multiplier is x%.2f" % [t, mult], world.teams[t].income_mult, mult)
+		# The level the screens name: the enemy team of the human carries the match's level, every other team "" (no human seat: both).
+		var level := world.teams[t].difficulty_level
+		if human_team >= 0 and t != human_team:
+			_check("team %d: the enemy team keeps the match's level '%s'" % [t, Game.difficulty], level == Game.difficulty, "'%s'" % level)
+		else:
+			_check("team %d: no level on the human's team or without a human seat" % t, level == "", "'%s'" % level)
 		var worst := 0.0
 		for p: PilotProfile in world.profiles:
 			if p.team == t:
@@ -424,8 +430,8 @@ func _seat_blocked(screen: StartScreen) -> bool:
 ## the controls line. The Pilot body is the same for both teams: it names no team.
 const SHORT_TEXTS := [
 	"Two motherships face each other across three lanes, with the jungle and its ore between them.",
-	"Spend the team treasury. You can launch a ship of your own.",
-	"Buy a ship, modules and pilot gear with your own credits; earn them from minion last hits, kills, assists, jungle derelicts and your share of every ore delivery.",
+	"Lead the fleet. Use team funds to build ships and research upgrades. You can fly too.",
+	"Buy a ship, parts and pilot gear with your own credits; earn them from minion last hits, kills, assists, Scum bounties and your share of every ore delivery while you're alive.",
 	"Mouse aims · W thrust · S brake · A / D slide sideways · F dock · B hangar · Tab board · Space center the camera on your ship (hold to follow it) · Press H for keybindings.",
 ]
 

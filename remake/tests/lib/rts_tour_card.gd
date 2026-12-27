@@ -94,7 +94,7 @@ static func pages_and_orders(tour: Node) -> void:
 			live.append(pg_id)
 		if want_live != (str(d["state"]) == "ready"):
 			locked_ok = false
-		if not want_live and str(d["sub"]) != "later stage":
+		if not want_live and str(d["sub"]) != "not in use":
 			locked_ok = false
 	live.sort()
 	tour.check("card: the cells of the orders a bought squadron takes are lit on the Orders page, the rest locked", live == ["cancel_retreat", "defend", "escort", "first", "formation", "full_assault", "full_retreat", "goal", "hold", "merge", "move", "pos_hold", "pos_manoeuvre", "pos_roam", "position", "push_lane", "rally_all", "retreat", "stance", "stop", "then"] and locked_ok, str(live))

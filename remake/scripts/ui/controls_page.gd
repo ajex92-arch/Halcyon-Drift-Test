@@ -136,16 +136,14 @@ func scroll_to_row(row_mode: String, action: String) -> void:
 
 
 ## One picker per key set group whose tab is the one showing: its name, a button for each set (the
-## one in force highlighted), the chosen set's one-line description and the note that the layouts
-## do not change play yet.
+## one in force highlighted) and the chosen set's one-line description; on the Flying with the board
+## open tab also the note on how it differs from Flying.
 func _build_pickers() -> void:
 	for c in _pickers.get_children():
 		c.queue_free()
 		_pickers.remove_child(c)
 	var note := ""
-	if mode == "home":
-		note = "These layouts take effect when the command view is built; for now your keys play as before."
-	elif mode == "flying_board":
+	if mode == "flying_board":
 		note = "Same as Flying, except the rows below. The movement keys only move the camera here, and the ship coasts."
 	for g: Dictionary in KeyMapData.PRESETS:
 		if String(g["tab"]) != mode:
@@ -325,6 +323,8 @@ func ask_reset_all() -> void:
 ## Pick key set `preset_id` of group `group`: ask once, because the keys the player changed for the rows
 ## the sets list are cleared.
 func pick_preset(group: String, preset_id: String) -> void:
+	# The click has already changed the button's look: the page is made again, so the marks say what is in force.
+	rebuild.call_deferred()
 	if preset_id == KeyMap.preset_choice(group) and KeyMap.choices().has(group):
 		return
 	var label := String(KeyMap.preset_group(group)["presets"][preset_id]["label"])

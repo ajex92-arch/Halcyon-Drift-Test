@@ -4,12 +4,12 @@ extends Node
 ## proves that every stock build and every template is legal, that each template is
 ## what the computer pilots buy today (the same two modules in the same order), that the
 ## three functions give the game's own arithmetic (the price sum, the gun list, the stat
-## sum), that each of the eleven error codes of Fit.validate can be shown by a build that
+## sum), that each of the twelve error codes of Fit.validate can be shown by a build that
 ## breaks exactly that rule, and that the slot table of every hull has the shape the
 ## rules say. It also covers the four helpers the ships call (build_from_modules,
 ## parts_in_order, add_stats, grants_boost) and the options and base_count of apply. It prints a "FAIL" line for each difference, then
 ## "fit_check: N checks, K failures" (and, only when K is 0, "fit_check: 0 failures").
-## The slot-size table (GUN_SIZES) is written by hand from the plan's sizes, and group (n) holds the Lance's frame (CS3 stage A).
+## The slot-size table (GUN_SIZES) is written by hand from the plan's sizes, and group (n) holds the Lance's frame (CS3 stage A); group (o) holds the hidden Standard rows (CS3 stage B); group (a) also checks the three core slots of every hull (CS3 stage B2); group (p) places a module list by part kind (CS3 stage B3b); group (q) checks each part's kind and where the preferred pairs land (CS3 stage B3c). Group (r) checks the shop's one-part-per-core rule (CS3 stage C part a). Group (s) checks the warnings of validate (CS1 stage D2b).
 ##
 ## HOW IT WORKS: it builds the normal match and freezes it, but it reads and changes no
 ## match state: it is pure data and pure functions, with no randomness and no timing.
@@ -19,7 +19,7 @@ extends Node
 ## (template count) + 23 x 6 (templates) + 12 (mutants) + 2 (fixtures) + 33
 ## (build_from_modules: 23 + 10) + 21 (apply options: 10 + 10 + 1) + 4 (purchase
 ## order) + 6 (stat sums to the last bit) + 9 (boost) + 8 (stat key order) + 20
-## (value, 10 hulls x 2) + 5 (the Lance's frame) = 318. A
+## (value, 10 hulls x 2) + 5 (the Lance's frame) + 5 (the Standard rows) + 20 (placement by kind) + 20 (part kinds) + 7 (one part per core) + 46 (warnings) = 416. A
 ## different count is itself a failure, so a check that quietly stops running cannot pass.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
@@ -28,8 +28,8 @@ extends Node
 ## WHO USES IT: main.gd loads it for --test=fit_check; a check list may run it. It only
 ## reads the data tables: the match stands still.
 
-## How many checks one run must make (counted from this file: 20 + 9 + 30 + 1 + 23 x 6 + 12 + 2 + 33 + 21 + 4 + 6 + 9 + 8 + 20 + 5).
-const EXPECTED_CHECKS := 318
+## How many checks one run must make (counted from this file: 20 + 9 + 30 + 1 + 23 x 6 + 12 + 2 + 33 + 21 + 4 + 6 + 9 + 8 + 20 + 5 + 5 + 20 + 20 + 7 + 46).
+const EXPECTED_CHECKS := 416
 ## The eight keys of a normalised mount.
 const MOUNT_KEYS := ["w", "type", "off", "arc", "face", "id", "battery", "idle_boost"]
 
@@ -78,6 +78,11 @@ func _run() -> void:
 	_group_keys()
 	_group_value()
 	_group_lance()
+	_group_standard()
+	_group_placement()
+	_group_kinds()
+	_group_cores()
+	_group_warnings()
 	if checks != EXPECTED_CHECKS:
 		failures += 1
 		print("fit_check: FAIL check count %d, expected %d" % [checks, EXPECTED_CHECKS])
@@ -125,7 +130,7 @@ func _slots_problem(hull: String) -> String:
 		if seen.has(s["id"]):
 			return "id %s twice" % s["id"]
 		seen[s["id"]] = true
-	if slots.size() != mounts.size() + 5:
+	if slots.size() != mounts.size() + 8:
 		return "slot count %d" % slots.size()
 	# The expected gun sizes come from GUN_SIZES (written from the plan), not from the hull's size class.
 	for i in mounts.size():
@@ -146,10 +151,10 @@ func _slots_problem(hull: String) -> String:
 			return "slot %s types" % s["id"]
 		if s["stock"] != m["w"]:
 			return "slot %s stock" % s["id"]
-	var tail_ids := ["util1", "util2", "engine", "active", "ancient"]
-	var tail_kinds := ["utility", "utility", "engine", "active", "ancient"]
-	var tail_stock := ["", "", "standard", special, ""]
-	for j in 5:
+	var tail_ids := ["util1", "util2", "engine", "reactor", "shield", "armour", "active", "ancient"]
+	var tail_kinds := ["utility", "utility", "engine", "reactor", "shield", "armour", "active", "ancient"]
+	var tail_stock := ["", "", "standard", "standard_reactor", "standard_shield", "standard_armour", special, ""]
+	for j in 8:
 		var s: Dictionary = slots[mounts.size() + j]
 		if s["id"] != tail_ids[j] or s["kind"] != tail_kinds[j]:
 			return "tail slot %d" % j
@@ -157,6 +162,10 @@ func _slots_problem(hull: String) -> String:
 			return "tail slot %s size or types" % s["id"]
 		if s["stock"] != tail_stock[j]:
 			return "tail slot %s stock" % s["id"]
+		if j >= 3 and j <= 5:
+			var core_row: Dictionary = Parts.ROWS.get(String(s["stock"]), {})
+			if String(core_row.get("kind", "")) != String(s["kind"]) or not Parts.HIDDEN.has(String(s["stock"])) or Fit.MODULE_SLOTS.has(s["id"]):
+				return "core slot %s stock %s kind %s" % [s["id"], String(s["stock"]), String(core_row.get("kind", ""))]
 	var acts: Array = def["actives"]
 	var want_acts: Array = [] if special == "" else [special]
 	if acts != want_acts:
@@ -175,6 +184,183 @@ func _group_rows() -> void:
 	for id: String in ids:
 		var row: Dictionary = Parts.ROWS.get(id, {})
 		_expect(row.has("kind") and row.has("size") and row.has("tonnage") and row.has("max"), "row %s fields" % id)
+
+
+# --- (o) the hidden Standard rows --------------------------------------------------------
+
+## The four Standard rows and the kind each must have: written here, never read from parts.gd.
+const STANDARD_KINDS := {"standard": "engine", "standard_reactor": "reactor", "standard_shield": "shield", "standard_armour": "armour"}
+
+
+## 5 checks: each Standard row is a free, empty stock part of its kind, hidden, not in ORDER
+## and not for sale; and HIDDEN changes nothing for the eight parts of ORDER.
+func _group_standard() -> void:
+	for id: String in STANDARD_KINDS:
+		var row: Dictionary = Parts.ROWS.get(id, {})
+		var ok := row.size() == 8
+		ok = ok and str(row.get("label", "")) == "Standard" and str(row.get("blurb", "x")) == ""
+		ok = ok and float(row.get("price", -1.0)) == 0.0 and float(row.get("tonnage", -1.0)) == 0.0 and int(row.get("max", -1)) == 0
+		ok = ok and int(row.get("size", 0)) == 1 and (row.get("stats", {"x": 1}) as Dictionary).is_empty()
+		ok = ok and str(row.get("kind", "")) == str(STANDARD_KINDS[id])
+		ok = ok and Parts.HIDDEN.has(id) and not Parts.for_sale(id) and not Parts.ORDER.has(id)
+		_expect(ok, "(o) standard %s (row %s, for_sale %s)" % [id, str(row), str(Parts.for_sale(id))])
+	var same := true
+	for id: String in Parts.ORDER:
+		same = same and not Parts.HIDDEN.has(id) and Parts.for_sale(id) == (not Parts.RETURNING.has(id))
+	_expect(same, "(o) standard sale list")
+
+
+# --- (p) placement by part kind (CS3 stage B3b) ------------------------------------------
+
+## 20 checks: Fit.build_from_modules puts each module in the first free slot of its part's
+## kind, lists a module with no free slot in "unplaced" and every module in "bought", and the
+## readers (parts_in_order, add_stats, grants_boost, apply, value) count an unplaced module as
+## bought. The hidden Standard rows stand in for parts of the core kinds; every answer is typed
+## here, never read from fit.gd.
+func _group_placement() -> void:
+	var kb: Dictionary = Fit.build_from_modules("fighter", ["standard_armour", "weapons", "standard_reactor"])
+	var k_ok: bool = kb["parts"] == {"armour": "standard_armour", "util1": "weapons", "reactor": "standard_reactor"}
+	k_ok = k_ok and kb.get("unplaced", null) == [] and kb.get("bought", null) == ["standard_armour", "weapons", "standard_reactor"]
+	_expect(k_ok, "(p) kinds fighter: %s" % str(kb))
+	var dup: Dictionary = Fit.build_from_modules("fighter", ["standard_armour", "standard_armour"])
+	var d_codes: Array = _codes(Fit.validate(dup))
+	var d_ok: bool = dup["parts"] == {"armour": "standard_armour"} and dup["order"] == ["standard_armour"]
+	d_ok = d_ok and dup.get("unplaced", null) == ["standard_armour"] and d_codes == ["slot_full"]
+	_expect(d_ok, "(p) one per slot: %s %s" % [str(dup), str(d_codes)])
+	var l3: Array = ["weapons", "sensor_suite", "weapons"]
+	var tb: Dictionary = Fit.build_from_modules("logistics", l3)
+	var t_ok: bool = tb["parts"] == {"util1": "weapons", "util2": "sensor_suite"} and tb["order"] == ["weapons", "sensor_suite"]
+	t_ok = t_ok and tb.get("unplaced", null) == ["weapons"] and tb.get("bought", null) == l3
+	_expect(t_ok, "(p) third part unplaced: %s" % str(tb))
+	var sb: StatBlock = StatBlock.new()
+	sb.clear()
+	Fit.add_stats(sb, tb)
+	_expect(_same_stat_blocks(sb, _old_stats({}, l3)), "(p) third part stats: %s" % str(sb.v))
+	var t_order: Array = Fit.parts_in_order(tb)
+	_expect(t_order == l3, "(p) third part order: %s" % str(t_order))
+	var want_v: float = float(Ships.HULLS["logistics"]["price"])
+	for m: String in l3:
+		want_v += Parts.price_for(m, "logistics")
+	var got_v: float = Fit.value(tb)
+	_expect(got_v == want_v, "(p) third part value: %f, wanted %f" % [got_v, want_v])
+	var pb: Dictionary = Fit.build_from_modules("logistics", ["weapons", "sensor_suite", "pd_module"])
+	var p_mounts: Array = Fit.apply(pb)["mounts"]
+	var p_ok: bool = pb.get("unplaced", null) == ["pd_module"] and p_mounts.size() > 0
+	if p_ok:
+		var pd_mount: Array = [_auto_mount("logistics", "pd_gun")]
+		var pd_n: int = 0
+		for pm: Variant in p_mounts:
+			if _mounts_equal([pm], pd_mount):
+				pd_n += 1
+		p_ok = pd_n == 1 and _mounts_equal([p_mounts[p_mounts.size() - 1]], pd_mount)
+	_expect(p_ok, "(p) third part gun: %s" % str(p_mounts))
+	var bb: Dictionary = Fit.build_from_modules("fighter", ["weapons", "sensor_suite", "boost_cell"])
+	var b_ok: bool = Fit.grants_boost(bb)
+	_expect(b_ok, "(p) third part boost: %s" % str(bb))
+	var ub: Dictionary = Fit.build_from_modules("fighter", ["no_such_part"])
+	var u_ok: bool = ub["parts"] == {"util1": "no_such_part"} and ub.get("unplaced", null) == [] and ub.get("bought", null) == ["no_such_part"]
+	_expect(u_ok, "(p) unknown id stays utility: %s" % str(ub))
+	var eb: Dictionary = Fit.build_from_modules("fighter", [])
+	_expect(eb.get("unplaced", null) == [] and eb.get("bought", null) == [], "(p) empty: %s" % str(eb))
+	for hid: String in Ships.ORDER:
+		var mods: Array = Ships.MOD_PREF[hid]
+		var hb: Dictionary = Fit.build_from_modules(hid, mods)
+		var h_ok: bool = hb.get("unplaced", null) == [] and hb.get("bought", null) == mods
+		var hparts: Dictionary = hb["parts"]
+		for sid: String in hparts:
+			var pid: String = String(hparts[sid])
+			var skind: String = ""
+			for s: Dictionary in Ships.HULLS[hid]["slots"]:
+				if String(s["id"]) == sid:
+					skind = String(s["kind"])
+			h_ok = h_ok and Parts.ROWS.has(pid) and skind == String(Parts.ROWS[pid]["kind"])
+		_expect(h_ok, "(p) pref %s: %s" % [hid, str(hb)])
+
+
+# --- (q) the part kinds (CS3 stage B3c) --------------------------------------------------
+
+## The kind of slot each of the eight parts fits: written here, never read from parts.gd. A
+## core kind's name is also the id of its slot on every hull (armour, engine, shield, reactor).
+const KIND_OF := {"plating": "armour", "engines": "engine", "weapons": "utility", "shield_booster": "shield", "capacitor": "reactor", "boost_cell": "engine", "pd_module": "utility", "sensor_suite": "utility"}
+
+
+## 20 checks: each of the eight parts has its kind (8); each hull's preferred list lands each
+## part in the slot of its kind, with nothing unplaced and no error (10); two engine parts on a
+## Fighter: the second is unplaced and gives slot_full (1), and still counts for the stats and
+## the boost (1).
+func _group_kinds() -> void:
+	for id: String in Parts.ORDER:
+		var row: Dictionary = Parts.ROWS.get(id, {})
+		var got: String = String(row.get("kind", ""))
+		_expect(got == String(KIND_OF.get(id, "?")), "(q) kind %s: %s" % [id, got])
+	for hid: String in Ships.ORDER:
+		var mods: Array = Ships.MOD_PREF[hid]
+		var hb: Dictionary = Fit.build_from_modules(hid, mods)
+		var want: Dictionary = {}
+		var n_util: int = 0
+		for m: Variant in mods:
+			var k: String = String(KIND_OF[String(m)])
+			if k == "utility":
+				n_util += 1
+				want["util%d" % n_util] = String(m)
+			else:
+				want[k] = String(m)
+		var h_codes: Array = _codes(Fit.validate(hb))
+		var h_ok: bool = hb["parts"] == want and hb.get("unplaced", null) == [] and h_codes.is_empty()
+		_expect(h_ok, "(q) pair %s: %s %s" % [hid, str(hb["parts"]), str(h_codes)])
+	var eb: Dictionary = Fit.build_from_modules("fighter", ["engines", "boost_cell"])
+	var e_codes: Array = _codes(Fit.validate(eb))
+	var e_ok: bool = eb["parts"] == {"engine": "engines"} and eb.get("unplaced", null) == ["boost_cell"] and e_codes == ["slot_full"]
+	_expect(e_ok, "(q) one engine part: %s %s" % [str(eb), str(e_codes)])
+	var sb: StatBlock = StatBlock.new()
+	sb.clear()
+	Fit.add_stats(sb, eb)
+	var s_ok: bool = _same_stat_blocks(sb, _old_stats({}, ["engines", "boost_cell"])) and Fit.grants_boost(eb)
+	_expect(s_ok, "(q) one engine part keeps stats: %s" % str(sb.v))
+
+
+# --- (r) one part per core in the shop (CS3 stage C part a) ---------------------------------
+
+## Group (r), 7 checks: the shop's one-part-per-core rule, PilotProfileShop.core_blocker, asked by name ("missing" while the
+## function is not there). r1 and r2: a fighter holding one engine part (the Boost Cell, then Engines) is refused the other with
+## the shop's refusal line; r3: a part of another core (Plating held, the Shield Booster asked) is allowed; r4: with nothing held, Engines
+## is allowed; r5: utility parts are no core (the PD Module and the Sensor Suite held, Weapons asked: allowed here; the two-module
+## rule refuses it elsewhere); r6: module_blocker still answers the greyed-part refusal first for a greyed engine part (for_sale
+## is checked before the core rule); r7: module_blocker answers "" for the PD Module (a utility part, the one part a computer pilot can
+## buy), so the shop's own path lets it through the new rule.
+func _group_cores() -> void:
+	var got1 := _core_answer("fighter", ["boost_cell"], "engines")
+	_expect(got1 == "Only one engine part fits. Sell your Boost Cell first.", "(r) r1 core_blocker Boost Cell held, Engines asked: got [%s]" % got1)
+	var got2 := _core_answer("fighter", ["engines"], "boost_cell")
+	_expect(got2 == "Only one engine part fits. Sell your Engines first.", "(r) r2 core_blocker Engines held, Boost Cell asked: got [%s]" % got2)
+	var got3 := _core_answer("fighter", ["plating"], "shield_booster")
+	_expect(got3 == "", "(r) r3 core_blocker Plating held, Shield Booster asked: got [%s]" % got3)
+	var got4 := _core_answer("fighter", [], "engines")
+	_expect(got4 == "", "(r) r4 core_blocker nothing held, Engines asked: got [%s]" % got4)
+	var got5 := _core_answer("logistics", ["pd_module", "sensor_suite"], "weapons")
+	_expect(got5 == "", "(r) r5 core_blocker two utility parts held, Weapons asked: got [%s]" % got5)
+	var pr := PilotProfile.new("fitcore", 0, 40, false)
+	pr.hull_id = "fighter"
+	pr.modules.append("boost_cell")
+	var got6: String = pr.shop.module_blocker("engines")
+	_expect(got6 == Parts.RETURNING_REFUSAL, "(r) r6 module_blocker answers the greyed-part refusal before the core rule: got [%s]" % got6)
+	var pr7 := PilotProfile.new("fitcore", 0, 40, false)
+	pr7.hull_id = "logistics"
+	pr7.credits = 100000.0
+	var got7: String = pr7.shop.module_blocker("pd_module")
+	_expect(got7 == "", "(r) r7 module_blocker answers nothing for the PD Module (utility): got [%s]" % got7)
+
+
+## PilotProfileShop.core_blocker(id) for a new pilot record on hull `hull` that holds the parts `held`, asked by name: "missing"
+## while the function is not there.
+func _core_answer(hull: String, held: Array, id: String) -> String:
+	var pr := PilotProfile.new("fitcore", 0, 40, false)
+	pr.hull_id = hull
+	for m: Variant in held:
+		pr.modules.append(String(m))
+	if not pr.shop.has_method("core_blocker"):
+		return "missing"
+	return String(pr.shop.call("core_blocker", id))
 
 
 # --- (c) the stock builds ---------------------------------------------------------------
@@ -202,8 +388,14 @@ func _group_templates() -> void:
 		var t := _find_template(hull, temp)
 		var mp: Array = Ships.MOD_PREF[hull]
 		var want_parts := {}
+		var n_util: int = 0
 		for i in mp.size():
-			want_parts["util%d" % (i + 1)] = mp[i]
+			var want_kind: String = String(KIND_OF[String(mp[i])])
+			if want_kind == "utility":
+				n_util += 1
+				want_parts["util%d" % n_util] = mp[i]
+			else:
+				want_parts[want_kind] = mp[i]
 		var want_value := float(Ships.HULLS[hull]["price"])
 		var want_mounts := _norm_mounts(hull)
 		var want_stats := {}
@@ -259,7 +451,7 @@ func _find_template(hull: String, tag: String) -> Dictionary:
 
 # --- (e) one mutant per error code ------------------------------------------------------
 
-## 12 checks: a build that breaks exactly one rule shows that rule's error code (the eleven codes, plus the active rule for a hull with an ability).
+## 12 checks: a build that breaks exactly one rule shows that rule's error code (the eleven codes before slot_full, plus the active rule for a hull with an ability; group (p) shows slot_full).
 func _group_mutants() -> void:
 	# M1 unknown_hull: a hull that does not exist.
 	var m1 := _stock_copy("lance")
@@ -340,7 +532,7 @@ func _group_fixtures() -> void:
 	_expect(_mounts_equal(applied_a["mounts"], want_mounts), "fixture pd apply")
 	# F-b: plating and engines both change accel_pct: -0.08 and +0.08 add up to 0.
 	var fb := _stock_copy("lance")
-	fb["parts"] = {"util1": "plating", "util2": "engines"}
+	fb["parts"] = {"armour": "plating", "engine": "engines"}
 	fb["order"] = ["plating", "engines"]
 	var applied_b: Dictionary = Fit.apply(fb)
 	var stats_b: Dictionary = applied_b["stats"]
@@ -545,6 +737,54 @@ func _group_value() -> void:
 				want += Modules.price_for(m, hull)
 			var tag := "pair" if variant == 0 else "reversed"
 			_expect(Fit.value(Fit.build_from_modules(hull, mods)) == want, "value %s %s" % [hull, tag])
+
+
+# --- (s) the warnings of validate (CS1 stage D2b) ---------------------------------------
+
+## 46 checks: no stock build (10) and no template (23) has a warning; each stock build with every
+## gun slot emptied (10) has exactly the warning no_gun and still no error; the Flak with one of
+## its three gun slots emptied has no warning (1); an unknown hull has none (1); the no_gun record
+## has the four keys of an error record, in order (1).
+func _group_warnings() -> void:
+	for h_s: String in Ships.ORDER:
+		var sw: Array = _warn_codes(Fit.validate(_stock_copy(h_s)))
+		_expect(sw.is_empty(), "warn stock %s (warnings: %s)" % [h_s, str(sw)])
+	for t: Dictionary in Builds.TEMPLATES:
+		var tw: Array = _warn_codes(Fit.validate(t))
+		_expect(tw.is_empty(), "warn template %s %s (warnings: %s)" % [String(t["hull"]), str(t["tags"]), str(tw)])
+	for h_e: String in Ships.ORDER:
+		var bare: Dictionary = _stock_copy(h_e)
+		var named: Dictionary = bare.get("parts", {})
+		for slot: Dictionary in Ships.HULLS[h_e]["slots"]:
+			if String(slot["kind"]) == "gun":
+				named[String(slot["id"])] = ""
+		bare["parts"] = named
+		var r: Dictionary = Fit.validate(bare)
+		var bw: Array = _warn_codes(r)
+		_expect(bw == ["no_gun"] and _codes(r).is_empty(), "warn no gun %s (warnings: %s, errors: %s)" % [h_e, str(bw), str(_codes(r))])
+	var one: Dictionary = _stock_copy("flak")
+	var one_parts: Dictionary = one.get("parts", {})
+	one_parts["m1"] = ""
+	one["parts"] = one_parts
+	var ow: Array = _warn_codes(Fit.validate(one))
+	_expect(ow.is_empty(), "warn flak one gun slot emptied (warnings: %s)" % str(ow))
+	var uw: Array = _warn_codes(Fit.validate({"hull": "no_such_hull", "parts": {}}))
+	_expect(uw.is_empty(), "warn unknown hull (warnings: %s)" % str(uw))
+	var fe: Dictionary = _stock_copy("fighter")
+	var fe_parts: Dictionary = fe.get("parts", {})
+	fe_parts["m1"] = ""
+	fe["parts"] = fe_parts
+	var fw: Array = Fit.validate(fe)["warnings"]
+	var shape_ok: bool = fw.size() == 1 and (fw[0] as Dictionary).keys() == ["code", "slot", "part", "msg"]
+	_expect(shape_ok, "warn record shape (warnings: %s)" % str(fw))
+
+
+## The codes of the warnings of a validate answer, in order.
+func _warn_codes(result: Dictionary) -> Array:
+	var out: Array = []
+	for w: Dictionary in result["warnings"]:
+		out.append(w["code"])
+	return out
 
 
 # --- helpers ----------------------------------------------------------------------------

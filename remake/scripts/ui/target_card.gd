@@ -18,7 +18,8 @@ extends Control
 ##     the corners; the zone's bar is centred on it, (side - 6) x the zone's fill long, 2 to 4 pixels wide by the zone's share of the
 ##     shield (the focus), SHIELD at 0.45 + 0.55 x fill; a 5 pixel nose tick in the team colour marks the front. A target with one shield
 ##     pool (shields null or single: minions, turrets, the mothership) shows all four sides as that one pool;
-##   - the STRIP child (upright) is only moved: 32 pixels below the target's middle, 54 x 12 on a VOID backing: the hull's outline at 11
+##   - the STRIP child (upright) is only moved: 32 pixels below the target's middle, or lower when the turned frame or its nose tick
+##     reaches further down (strip_drop()), 54 x 12 on a VOID backing: the hull's outline at 11
 ##     pixels (an Aurelian hull: AurelianPaint.outline(); a Vhorr hull: its CinderShapes table; any other unit a 4 pixel square), 1 to 4
 ##     pips of 3 x 3 pixels for the size classes small to capital (never a round dot; a structure or mothership gets one 8 x 3 bar) and a 20
 ##     x 4 hull bar in the target's team colour.
@@ -44,12 +45,16 @@ const TRACK_ALPHA := 0.35
 const BAR_MIN_W := 2.0
 ## The width of a zone's bar at a 50% share of the shield (pixels).
 const BAR_MAX_W := 4.0
+## The shortest half length (pixels) of a bar for a zone that holds anything: a shorter one cannot be seen.
+const BAR_MIN_HALF := 1.5
 ## The nose tick: its length and width (pixels).
 const NOSE_LEN := 5.0
 ## The nose tick's width (pixels).
 const NOSE_W := 1.5
-## The strip: how far below the target's middle its top is, its size, and its backing's strength.
+## The strip: the least distance below the target's middle its top is, its size, and its backing's strength.
 const STRIP_TOP := 32.0
+## The least room (pixels) between the lowest point of the turned frame and the strip's top.
+const STRIP_GAP := 4.0
 ## The strip's width (pixels).
 const STRIP_W := 54.0
 ## The strip's height (pixels).
@@ -163,7 +168,7 @@ func _process(_dt: float) -> void:
 		_adopt(target)
 	var xf := get_viewport().get_canvas_transform()
 	var z := xf.get_scale().x
-	var p := xf * target.global_position
+	var p := xf * CameraRig.pos(target)
 	_preset = clampi(Game.card_preset, 0, Game.CARD_PRESETS.size() - 1)
 	# The frame: its side, fills and flash levels make its key.
 	var length := 2.0 * target.radius
@@ -181,7 +186,7 @@ func _process(_dt: float) -> void:
 	# The strip (Full only): the hull fill, the size and the hull make its key.
 	var strip_on := _preset == 0
 	if strip_on:
-		var skey := (int(clampf(target.hull_frac(), 0.0, 1.0) * 64.0)) | (target.size_class << 8) | (target.team << 12) | ((hash((target as Ship).hull_id if target is Ship else "") & 0xFFFFFF) << 16)
+		var skey := maxi(1 if target.hull_frac() > 0.0 else 0, int(clampf(target.hull_frac(), 0.0, 1.0) * 64.0)) |(target.size_class << 8) | (target.team << 12) | ((hash((target as Ship).hull_id if target is Ship else "") & 0xFFFFFF) << 16)
 		if skey != _strip_key:
 			_strip_key = skey
 			_hull = float(skey & 0xFF) / 64.0
@@ -192,8 +197,8 @@ func _process(_dt: float) -> void:
 	_frame.visible = true
 	_strip.visible = strip_on
 	_frame.position = p
-	_frame.rotation = target.rotation
-	_strip.position = p
+	_frame.rotation = CameraRig.rot(target)
+	_strip.position = p + Vector2(0.0, strip_drop(side, _frame.rotation))
 	drawn = _frame_cmds + (_strip_cmds if strip_on else 0)
 
 
@@ -235,10 +240,15 @@ func _watch_flash(target: Unit) -> void:
 
 
 ## The frame picture's key for `target` at frame side `side`: each zone's fill in 64ths and its flash step, the side in whole pixels, the
-## preset and the team. Also sets the fills, widths and flash levels the picture will show.
+## preset, the team and whether the shields are dark (then every zone shows empty). Also sets the fills, widths and flash levels the
+## picture will show.
 func _frame_key_of(target: Unit, side: float) -> int:
+	# Minimal draws the bare track only: its key holds what that is drawn from, not the shields.
+	if _preset == 2:
+		return hash(PackedInt32Array([int(side), _preset]))
 	var sh := target.shields
-	var parts := PackedInt32Array([int(side), _preset, target.team])
+	var dark := sh != null and sh.dark
+	var parts := PackedInt32Array([int(side), _preset, target.team, int(dark)])
 	for k in 4:
 		var fill := 0.0
 		var share := 0.25
@@ -249,8 +259,14 @@ func _frame_key_of(target: Unit, side: float) -> int:
 				var cap := sh.cap(k)
 				fill = clampf(sh.values[k] / cap, 0.0, 1.0) if cap > 0.0 else 0.0
 				share = cap / sh.max_total
+		if dark:
+			fill = 0.0
 		var q := int(fill * 64.0)
-		var level := clampf(1.0 - (world.time - float(_flash_at[k])) / FLASH_SECS, 0.0, 1.0)
+		# A zone that holds anything at all draws the smallest bar; an empty one draws none.
+		if q == 0 and fill > 0.0:
+			q = 1
+		# No break flash on dark shields: it would draw a bar where the zone shows empty.
+		var level := 0.0 if dark else clampf(1.0 - (world.time - float(_flash_at[k])) / FLASH_SECS, 0.0, 1.0)
 		var step := int(ceilf(level * float(FLASH_STEPS)))
 		_fills[k] = float(q) / 64.0
 		_levels[k] = float(step) / float(FLASH_STEPS)
@@ -317,7 +333,7 @@ func _draw_frame() -> void:
 		var s := side_of(k, h)
 		var mid: Vector2 = s[0]
 		var along: Vector2 = s[1]
-		var half := (_half_len(k, h) - CORNER_GAP) * amount
+		var half := bar_half(k, h, amount)
 		var col := Palette.SHIELD.lerp(Palette.ICE, level)
 		_frame.draw_line(mid + along * half, mid - along * half, Palette.with_alpha(col, 0.45 + 0.55 * maxf(fill, level)), float(_widths[k]), true)
 		_frame_cmds += 1
@@ -326,6 +342,14 @@ func _draw_frame() -> void:
 	var nose: Vector2 = front[0]
 	_frame.draw_line(nose, nose + Vector2.RIGHT * NOSE_LEN, Palette.team(_team), NOSE_W, true)
 	_frame_cmds += 1
+
+
+## The half length of the bar of side `k` (frame half width `h`) when it is `amount` (0 to 1) full: that share of the side's track,
+## but never under BAR_MIN_HALF while it holds anything. 0.0 for nothing.
+static func bar_half(k: int, h: float, amount: float) -> float:
+	if amount <= 0.0:
+		return 0.0
+	return maxf((_half_len(k, h) - CORNER_GAP) * amount, BAR_MIN_HALF)
 
 
 ## Half the length of side `k` of a frame with half width `h`: h for the front and rear sides' span across, h x tan for the others.
@@ -375,8 +399,25 @@ func _draw_strip() -> void:
 	_strip.draw_rect(Rect2(bx, mid_y - HULL_BAR_H * 0.5, HULL_BAR_W, HULL_BAR_H), Palette.VOID)
 	_strip_cmds += 1
 	if _hull > 0.0:
-		_strip.draw_rect(Rect2(bx, mid_y - HULL_BAR_H * 0.5, HULL_BAR_W * clampf(_hull, 0.0, 1.0), HULL_BAR_H), team_col)
+		_strip.draw_rect(Rect2(bx, mid_y - HULL_BAR_H * 0.5, hull_bar_w(_hull), HULL_BAR_H), team_col)
 		_strip_cmds += 1
+
+
+## How far (pixels) the strip moves down for a frame of side `side` turned by `rot`, so that its top stays STRIP_GAP below the
+## frame's lowest corner and its nose tick (0 when STRIP_TOP already does).
+static func strip_drop(side: float, rot: float) -> float:
+	var h := side / 2.0
+	var reach := h * tan(front_half_angle())
+	var low := h * absf(sin(rot)) + reach * absf(cos(rot))
+	low = maxf(low, (h + NOSE_LEN) * sin(rot))
+	return maxf(0.0, low + STRIP_GAP - STRIP_TOP)
+
+
+## The length (pixels) of the hull bar's fill for a hull fraction `hull`: none at 0 or less, else at least 1 pixel.
+static func hull_bar_w(hull: float) -> float:
+	if hull <= 0.0:
+		return 0.0
+	return maxf(1.0, HULL_BAR_W * clampf(hull, 0.0, 1.0))
 
 
 ## How many pips the strip shows for size class `size_class`: 1 to 4 squares for small to capital ships, and one bar for a structure or

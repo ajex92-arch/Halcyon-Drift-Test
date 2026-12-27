@@ -207,7 +207,7 @@ func _check_money(role: String) -> void:
 	_step(p, 1)
 	_check("%s: at 98,000 a press gives exactly 100,000" % tag, h.credits == 100000.0, str(h.credits))
 	msg = PracticeOrders.send(p, PracticeSwitches.MONEY)
-	_check("%s: the next press is refused 'Purse full' (code room)" % tag, msg == "Purse full" and OrderKinds.reason_code(msg) == "room" and p.orders.queue.is_empty(), msg)
+	_check("%s: the next press is refused 'Personal limit reached' (code room)" % tag, msg == "Personal limit reached" and OrderKinds.reason_code(msg) == "room" and p.orders.queue.is_empty(), msg)
 	# The treasury: the Admiral's seat only.
 	ts.treasury = 700.0
 	if role == "admiral":
@@ -224,7 +224,7 @@ func _check_money(role: String) -> void:
 		_check("%s: at 98,000 a treasury press stops at the limit" % tag, ts.treasury >= 100000.0 and ts.treasury - tidle2 < 2100.0, str(ts.treasury))
 		ts.treasury = 100000.0
 		msg = PracticeOrders.send(p, PracticeSwitches.TREASURY)
-		_check("%s: a full treasury refuses 'Treasury full' (code room)" % tag, msg == "Treasury full" and OrderKinds.reason_code(msg) == "room", msg)
+		_check("%s: a full treasury refuses 'Team limit reached' (code room)" % tag, msg == "Team limit reached" and OrderKinds.reason_code(msg) == "room", msg)
 	else:
 		msg = PracticeOrders.send(p, PracticeSwitches.TREASURY)
 		_check("%s: the treasury press is refused from a pilot seat ('Not yours to order', code seat)" % tag, msg == "Not yours to order" and OrderKinds.reason_code(msg) == "seat" and p.orders.queue.is_empty(), msg)
@@ -698,14 +698,14 @@ func _check_panel() -> void:
 	msg = panel.press(PracticeSwitches.MONEY, false)
 	_step(p, 1)
 	panel._process(0.0)
-	_check("the money press adds 5,000 on the next tick and the line says so", msg == "" and h.credits == 5700.0 and panel._money_line.text == "Practice money so far: 5,000", "%s '%s'" % [str(h.credits), panel._money_line.text])
+	_check("the money press adds 5,000 on the next tick and the line says so", msg == "" and h.credits == 5700.0 and panel._money_line.text == "Total added 5,000", "%s '%s'" % [str(h.credits), panel._money_line.text])
 	h.credits = 96000.0
 	panel.press(PracticeSwitches.MONEY, false)
 	_step(p, 1)
 	panel._process(0.0)
-	_check("at the limit the button says Purse full and is greyed", h.credits == 100000.0 and panel._buttons["money"].disabled and panel._buttons["money"].text == "Purse full")
+	_check("at the limit the button says Personal limit reached and is greyed", h.credits == 100000.0 and panel._buttons["money"].disabled and panel._buttons["money"].text == "Personal limit reached")
 	msg = panel.press(PracticeSwitches.MONEY, false)
-	_check("a press at the limit is refused (Purse full) and shows its line", msg == "Purse full" and panel._notes["money"].visible, msg)
+	_check("a press at the limit is refused (Personal limit reached) and shows its line", msg == "Personal limit reached" and panel._notes["money"].visible, msg)
 	# Cooldowns: the Admiral has the section only while flying.
 	if role == "admiral":
 		_check("a docked Admiral has no cooldown section", not panel._cd_box.visible)

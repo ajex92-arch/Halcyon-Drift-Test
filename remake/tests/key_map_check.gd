@@ -201,6 +201,12 @@ func _presets_sane() -> void:
 		for pid: String in g["presets"]:
 			var p: Dictionary = g["presets"][pid]
 			_check("presets: %s/%s has a label and a line of words" % [gid, pid], String(p["label"]) != "" and String(p["text"]) != "")
+			# The line of words promises no order the game does not have (an unavailable row, by the row's own label).
+			for m: String in KeyMapData.MODES:
+				for r: Dictionary in KeyMap.rows(m):
+					if not KeyMap.is_live(r):
+						var named := String(p["text"]).to_lower().contains(String(r["label"]).to_lower())
+						_check("presets: %s/%s names no unavailable order (%s)" % [gid, pid, r["label"]], not named, String(p["text"]))
 			for m: String in p["rows"]:
 				_check("presets: %s/%s names a mode that exists (%s)" % [gid, pid, m], KeyMapData.MODES.has(m))
 				for a: String in p["rows"][m]:

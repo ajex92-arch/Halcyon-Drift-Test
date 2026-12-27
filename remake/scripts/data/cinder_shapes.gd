@@ -54,6 +54,83 @@ extends RefCounted
 ## ready in packed arrays); ShipVisual and UnitVisual ask CinderPaint for them.
 
 
+## Where each slot of a hull sits on its drawing, the attach points: hull id -> slot id -> a point in the same 36-unit design space as the
+## pieces (nose at +x, +y starboard). The slot ids are those of Ships.HULLS: every slot but the ancient one (it sits outside the frame).
+## A gun or ordnance slot is at its mount's own place (the mount's offset in ships.gd over the hull's length over 36); the engine slot is
+## at the first engine light of the shape below (its first nozzle, else its first glow light); the six slots inside the hull (reactor,
+## shield, armour, util1, util2, active) are at the hull's middle (0, 0) until a part drawing gives each a place of its own. Nothing draws
+## from this table yet: it is data, checked by tests/attach_check.gd.
+const ATTACH := {
+	"scout": {
+		"m1": Vector2(18, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-12, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"fighter": {
+		"m1": Vector2(16.615, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-7, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"lance": {
+		"m1": Vector2(18, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-9, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"bomber": {
+		"m1": Vector2(18.783, 0),
+		"m2": Vector2(-8.53, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-11, 2.2), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"logistics": {
+		"m1": Vector2(7.579, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-12.5, 2.2), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"support": {
+		"m1": Vector2(6.4, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-9, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"flak": {
+		"m1": Vector2(6.857, 0),
+		"m2": Vector2(-8.571, -6.857),
+		"m3": Vector2(-8.571, 6.857),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-10.6, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"ion": {
+		"m1": Vector2(16.364, 0),
+		"m2": Vector2(-6.545, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-12.2, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"destroyer": {
+		"heavy_fore_port": Vector2(6.286, -5.486),
+		"heavy_fore_stbd": Vector2(6.286, 5.486),
+		"heavy_aft_port": Vector2(-4, -5.486),
+		"heavy_aft_stbd": Vector2(-4, 5.486),
+		"chaser_fore": Vector2(10.857, 0),
+		"chaser_aft": Vector2(-13.143, 0),
+		"pd_fore_port": Vector2(5.143, -6),
+		"pd_fore_stbd": Vector2(5.143, 6),
+		"pd_aft": Vector2(-12, 0),
+		"flak_port": Vector2(0.571, -5.714),
+		"flak_stbd": Vector2(0.571, 5.714),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-16.3, 1.1), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"battlecruiser": {
+		"ion_port": Vector2(6.429, -5.786),
+		"ion_stbd": Vector2(6.429, 5.786),
+		"heavy_fore_port": Vector2(1.286, -5.786),
+		"heavy_fore_stbd": Vector2(1.286, 5.786),
+		"heavy_aft_port": Vector2(-4.714, -5.786),
+		"heavy_aft_stbd": Vector2(-4.714, 5.786),
+		"chaser_fore": Vector2(13.714, 0),
+		"chaser_aft": Vector2(-12.857, 0),
+		"pd_fore_port": Vector2(7.714, -5.786),
+		"pd_fore_stbd": Vector2(7.714, 5.786),
+		"pd_aft_port": Vector2(-11.571, -5.143),
+		"pd_aft_stbd": Vector2(-11.571, 5.143),
+		"flak_port": Vector2(3.429, -5.571),
+		"flak_stbd": Vector2(3.429, 5.571),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-15, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+}
+
+
 ## The ten pilot hulls: hull id -> shape (see the top of this file).
 const HULLS := {
 	# Stinger: a needle dart with two hooked barbs swept back from the shoulders and a split tail.

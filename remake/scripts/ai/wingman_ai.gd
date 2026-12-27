@@ -4,7 +4,9 @@ extends PilotAI
 ## using the same parts (fighting, route finding, target picking and the power switches), but it
 ## takes its orders from the wing's record instead of choosing a lane job. It keeps its place in the
 ## shape around the leader, fights what the fire setting lets it, and flies home when the leader is
-## shot down or docks.
+## shot down or docks. With damage_model on it also flies home while every engine is out, and picks no
+## target while every aimed gun is out (HurtRule). Two test options (--ai-set) add to this: wing_home_hull
+## sends a badly hurt one home, wing_chase says how far it may chase.
 ##
 ## HOW IT WORKS: it thinks four times a second (every 15 ticks, the first time at the tick that is its
 ## unit id modulo 15) and steers every second tick (every tick during a Bomber's torpedo run). A
@@ -71,6 +73,10 @@ var hold_at := Vector2.ZERO
 var hold_heading := 0.0
 ## The guard pocket's half-angle for the ward's hull (degrees).
 var cone := 70.0
+## True while every aimed gun of the ship is out (damage_model on, see _gunless()): it picks no target.
+var gunless := false
+## True from a think with the hull under wing_home_hull until it is mended (see _low_hull()).
+var low_home := false
 ## True when a rock lies across the straight line to the place (checked at each think; a place farther than DIRECT_MAX counts as blocked).
 var rock_between := false
 ## The point the route is flown to while a route is flown (see ROUTE_GOAL_STEP), or INF when no route is being flown.
@@ -90,7 +96,7 @@ var seen_formation := 0
 ## first think time; the skill is then set.
 func _init(w: World, p: PilotProfile) -> void:
 	super(w, p)
-	skill = WING_SKILL
+	skill = AiSet.value(p.team, "wing_skill", WING_SKILL)
 
 
 ## Called once by Squads when the wingman's ship `ship` has launched: find the records and start fresh.
@@ -128,6 +134,18 @@ func _orders_changed() -> bool:
 	return rec != null and (int(rec.order.get("tick", -1)) != seen_order_tick or rec.fire_stance != seen_fire or rec.formation != seen_formation)
 
 
+## The size level this wing's ship asks the road map at (a wing stays with its leader): on the new map the higher of its own level and its
+## leader's level, so a wingman flies only roads its leader's ship can fly. The leader counts while it is flying: the cached leader is alive and its
+## pilot's state is "flying" (the facts _think reads as "leader gone"). With the leader gone, or with no wing record (a SquadronBrain's ship), the wing
+## asks its own level; a straggler sent home with a live leader keeps the leader's level. On the standard map always PilotAI's own answer, never the
+## leader's: a strike wing under a big leader flies as it always did.
+func route_level(ship: Ship) -> int:
+	var own: int = super(ship)
+	if not JungleBigFeature.new_map_levels() or rec == null or not _alive(leader) or leader.profile == null or leader.profile.state != "flying":
+		return own
+	return maxi(own, level_of(leader))
+
+
 ## Which way to slide sideways while fighting: flips every ORBIT_FLIP_TICKS ticks, from the tick
 ## count and the unit id (no dice).
 @warning_ignore("integer_division")
@@ -159,14 +177,25 @@ func _think(ship: Ship) -> void:
 	var dist_leader := INF if leader == null else ship.global_position.distance_to(leader.global_position)
 	# (A wing that guards or holds stays with its ward or its point wherever the leader goes.)
 	var anchored := mode == "guard" or mode == "hold"
-	var strag := SquadEngine.straggler_ticks(int(rec.engine.get("strag", 0)), 0.0 if anchored else dist_leader, THINK_EVERY)
+	# A broken ship (damage_model on): with every engine out it goes home, whatever its order, and is back at it at the
+	# first think with an engine online. The way it crawls then makes no stray of it.
+	var hurt := HurtRule.on(ship) and HurtRule.engines_out(ship)
+	if hurt and mode != "home":
+		_count("wing home")
+	# With the test option wing_home_hull a badly hurt one goes home in the same way.
+	var low := _low_hull(ship)
+	var strag := SquadEngine.straggler_ticks(int(rec.engine.get("strag", 0)), 0.0 if anchored or hurt or low else dist_leader, THINK_EVERY)
 	rec.engine["strag"] = strag
 	if SquadEngine.is_straggler(strag):
 		rec.engine["strayed"] = true
 	elif dist_leader < SquadEngine.STRAGGLER_DIST * 0.5:
 		rec.engine.erase("strayed")
 	var leader_gone := leader == null or lp == null or lp.state != "flying"
-	if leader_gone or bool(rec.engine.get("strayed", false)):
+	if leader_gone:
+		# That sortie is over: a wingman that strayed from it follows again in the next.
+		rec.engine.erase("strayed")
+		rec.engine.erase("strag")
+	if leader_gone or hurt or low or bool(rec.engine.get("strayed", false)):
 		if leader_gone:
 			Squads.note_home(w, lead)
 		_think_home(ship)
@@ -193,6 +222,8 @@ func _think(ship: Ship) -> void:
 	else:
 		rec.state = Squads.STATE_MOVING
 	systems.set_energy_and_shields(ship)
+	# Vent by the pilots' own rule (PilotVent), from this ship's own energy and its own danger.
+	vent.think(ship)
 
 
 ## Going home: the AI pilots' own code flies to the mothership and asks to dock when close.
@@ -205,6 +236,10 @@ func _think_home(ship: Ship) -> void:
 	var ms := world.mothership(ship.team)
 	if ms != null:
 		goals.think_home(ship, ms)
+	# (The way home picks a target close by; a ship without its guns has none.)
+	if _gunless(ship):
+		target = null
+		lock_target = null
 	# A dock request that works removes the ship at once: note it in the record now (the next think of a
 	# ship that did not dock puts the facts right again).
 	if ship.controls.dock:
@@ -215,6 +250,8 @@ func _think_home(ship: Ship) -> void:
 	rec.engine["catching"] = true
 	rec.engine["in_slot"] = false
 	systems.set_energy_and_shields(ship)
+	# Vent by the pilots' own rule (PilotVent), from this ship's own energy and its own danger.
+	vent.think(ship)
 
 
 ## Read the standing order into the mode, the ward and the hold point. An order whose target is gone
@@ -295,7 +332,8 @@ func _choose_target(ship: Ship) -> Unit:
 			t = WingTargets.pick(self, ship, fire, SquadEngine.PICK_RADIUS, [leader, ship])
 			if t != null and slot.distance_to(t.global_position) > SquadEngine.PICK_RADIUS:
 				t = null
-	if t == null:
+	# (Asked after the order was read: an attack on a target that is gone still ends.)
+	if _gunless(ship) or t == null:
 		return null
 	# A target past the leash is given up for a while; one in the lane the ward is firing along is not shot.
 	if mode != "attack" and ship.global_position.distance_to(_leash_point(slot)) > _leash_length():
@@ -304,6 +342,29 @@ func _choose_target(ship: Ship) -> Unit:
 	if mode == "guard" and _in_ward_lane(t):
 		return null
 	return t
+
+
+## Is `ship` so hurt that it flies home (--ai-set=wing_home_hull, TEST ONLY; without it never)? It turns true under
+## that share of hull and false again from 0.85, where a computer pilot's retreat ends, or from the share if higher.
+func _low_hull(ship: Ship) -> bool:
+	var under := AiSet.value(profile.team, "wing_home_hull", 0.0)
+	if under <= 0.0:
+		return false
+	var share := ship.hull_frac()
+	if share < under:
+		low_home = true
+	if share >= maxf(under, 0.85):
+		low_home = false
+	return low_home
+
+
+## Is every aimed gun of `ship` out (damage_model on)? Sets `gunless` and counts "wing no gun" as it begins.
+func _gunless(ship: Ship) -> bool:
+	var out := HurtRule.on(ship) and HurtRule.guns_out(ship)
+	if out and not gunless:
+		_count("wing no gun")
+	gunless = out
+	return out
 
 
 ## The attack target of an ATTACK order, or null: the order lapses to "follow me" when the target
@@ -318,11 +379,13 @@ func _attack_target(ship: Ship) -> Unit:
 		_lapse()
 		return null
 	if t.visible_to(ship.team):
-		lead.engine["attack_hidden"] = 0
+		lead.engine.erase("attack_hidden")
 		return t
-	var hidden := int(lead.engine.get("attack_hidden", 0)) + THINK_EVERY
-	lead.engine["attack_hidden"] = hidden
-	if hidden >= SquadEngine.ATTACK_HIDDEN_TICKS:
+	# The wing's one record keeps the TICK its target was first found hidden. (A sum of thinks ran up once for every wingman,
+	# so a wing of three gave up after one second.) Time in which nobody asks counts too; only a sighting starts it anew.
+	if not lead.engine.has("attack_hidden"):
+		lead.engine["attack_hidden"] = world.tick_count
+	if world.tick_count - int(lead.engine["attack_hidden"]) >= SquadEngine.ATTACK_HIDDEN_TICKS:
 		_lapse()
 	return null
 
@@ -342,16 +405,18 @@ func _leash_point(slot: Vector2) -> Vector2:
 	return slot
 
 
-## How far (world units) a wingman may chase from the leash point in the current mode.
+## How far (world units) a wingman may chase from the leash point in the current mode (--ai-set=wing_chase, TEST
+## ONLY, is times that; 1 without it).
 func _leash_length() -> float:
+	var times := AiSet.value(profile.team, "wing_chase", 1.0)
 	match mode:
 		"guard":
-			return SquadEngine.GUARD_LEASH
+			return SquadEngine.GUARD_LEASH * times
 		"cover":
-			return SquadEngine.COVER_LEASH
+			return SquadEngine.COVER_LEASH * times
 		"hold":
-			return SquadEngine.HOLD_LEASH
-	return SquadEngine.leash(shape, jungle)
+			return SquadEngine.HOLD_LEASH * times
+	return SquadEngine.leash(shape, jungle) * times
 
 
 ## Is unit `u` still there (not freed, not dead)?
@@ -456,22 +521,21 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 		path = PackedVector2Array()
 		path_goal = Vector2.INF
 	var vel := _place_velocity()
-	var wanted := SquadEngine.wanted_velocity(vel, slot, p, ship.f_max, jungle)
-	var sticks := SquadEngine.stick_values(wanted, ship.velocity, ship.rotation)
-	c.forward = sticks.x
-	c.strafe = sticks.y
+	# The cheap questions of closing up first; the map is asked only when there is something to close up on.
+	var closing := false
+	if ship.can_boost and not ship.slip and not jungle:
+		var led: Variant = null if mode == "hold" else (ward if mode == "guard" else leader)
+		closing = SquadEngine.closes_up(ship, led, d, spacing_s, true) and world.map.in_open_lane(p) and world.map.in_open_lane(slot)
+	var wanted := SquadEngine.wanted_velocity(vel, slot, p, ship.f_max * (ship.f_boost_cap if closing else 1.0), jungle)
+	SquadEngine.drive(ship, wanted, closing)
 	# The nose follows the wanted velocity; nearly still, it follows the place's heading.
 	if wanted.length() > 20.0:
 		c.face_point = p + wanted.normalized() * 400.0
 	else:
 		c.face_point = p + Vector2.from_angle(_place_heading()) * 400.0
 	c.aim_point = c.face_point
-	var open_here := world.map.in_open_lane(p)
-	var open_slot := world.map.in_open_lane(slot)
-	var boost_ok := SquadEngine.may_boost(d, spacing_s, open_here, open_slot)
-	if mode == "regroup":
-		boost_ok = d > 2.0 * SquadEngine.IN_SLOT and open_here and open_slot
-	c.boost = boost_ok and not jungle and ship.can_boost and ship.energy.fraction() > BOOST_ENERGY
+	var far_enough := d > 2.0 * SquadEngine.IN_SLOT if mode == "regroup" else SquadEngine.may_boost(d, spacing_s, true, true)
+	c.boost = (closing or (far_enough and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and ship.energy.fraction() > BOOST_ENERGY
 	flight.avoid_rocks(ship)
 
 
@@ -490,7 +554,7 @@ func _plan_route(ship: Ship, to: Vector2) -> void:
 	if path_goal != Vector2.INF and path_goal.distance_to(to) <= 2.0 * ROUTE_GOAL_STEP and not path.is_empty() and path_i < path.size() - 1:
 		var wp := path[path_i]
 		if wp.distance_to(to) < p.distance_to(to) and world.asteroids.segment_hit(p, wp, ship.radius + 8.0).is_empty():
-			var rest := JungleBigFeature.plan_route(world.map.route, ship, wp, to)
+			var rest := JungleBigFeature.plan_route(world.map.route, ship, wp, to, true, PackedInt32Array(), route_level(ship), sight_pad(ship, to))
 			if not rest.is_empty():
 				var joined := PackedVector2Array([wp])
 				joined.append_array(rest)
@@ -498,7 +562,7 @@ func _plan_route(ship: Ship, to: Vector2) -> void:
 				path_goal = to
 				path_i = 0
 				return
-	path = JungleBigFeature.plan_route(world.map.route, ship, p, to)
+	path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, PackedInt32Array(), route_level(ship), sight_pad(ship, to))
 	path_goal = to
 	path_i = 0
 	# A new route starts at the first of its first points that is within ROUTE_START_TURN of the way the ship is going (its

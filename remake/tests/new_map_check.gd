@@ -3,9 +3,11 @@ extends Node
 ## the plan step that makes camps and entrances (and their straight roads) from a
 ## plan, the rotated cover ellipses, the plan's size and breakable keys, the site
 ## slot that stands on its node's centre, the removed drawings, the open grid under
-## written rocks, and the map start option. Without --map it tests all of that on
+## written rocks, a node's optional "via" key (a bent road, its dots and its links) and
+## the map start option.
+## It tests all of that on
 ## the small made-up plan (tests/data/half_turn_plan.json) and checks that the
-## standard map is untouched; with --map=trace it also tests the real new map in
+## standard map is untouched; when the new map is the running map (the default: no --map, or --map=trace) it also tests the real new map in
 ## the running match, every expectation worked out from the map's own file.
 ##
 ## HOW IT WORKS: setup() takes the finished World; the first physics tick runs
@@ -26,6 +28,8 @@ extends Node
 ## that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --test=new_map_check
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --map=trace --test=new_map_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --map=standard --test=new_map_check
+## With no --map the new map is the running map (the default), as with --map=trace; --map=standard runs on the standard map.
 ## It needs no match time (it ends within seconds).
 ##
 ## HOW TO READ THE OUTPUT: one line per case, "PASS <label>" or "FAIL <label>
@@ -41,6 +45,8 @@ const PLAN_PATH := "res://tests/data/half_turn_plan.json"
 const TRACE_PATH := "res://data/maps/trace.json"
 ## The script of the plan step, reached by name.
 const PLAN_STEP_SCRIPT := "res://scripts/world/map_builder_plan.gd"
+## The script of the route step, reached by name.
+const ROUTE_STEP_SCRIPT := "res://scripts/world/map_builder_route.gd"
 ## The script of the map facade, reached by name.
 const LAYOUT_SCRIPT := "res://scripts/data/map_layout.gd"
 ## The script of the plan loader, reached by name.
@@ -51,8 +57,8 @@ const SETUP_SCRIPT := "res://scripts/world/world_setup.gd"
 const COVER_SCRIPT := "res://scripts/world/vision_cover.gd"
 ## The statics the plan's size and breakable keys add to the map facade.
 const STATICS := ["TURRET_SCALE", "POST_SCALE", "ROCKS_BREAKABLE"]
-## How many cases there are (N00 to N14), for the skipped count when nothing can run.
-const CASE_COUNT := 15
+## How many cases there are (N00 to N20), for the skipped count when nothing can run.
+const CASE_COUNT := 21
 
 ## The running match (set by setup()).
 var world: World
@@ -152,7 +158,7 @@ func _run() -> void:
 ## Run the cases. The cases that build a map from the test plan sit between
 ## use_plan() and use_standard() with nothing that waits.
 func _run_cases() -> void:
-	_case("N01 option: with no --map the standard map is in play", _n01())
+	_case("N01 option: when the standard map is asked for (no option, or --map=standard) the standard map is in play", _n01())
 	_case("N02 option: --map=trace puts the new map in play", _n02())
 	_case("N03 option: a bad id is refused with a reason and the standard map is used", _n03())
 	var loaded: Dictionary = _mp.call("load_file", PLAN_PATH)
@@ -171,18 +177,24 @@ func _run_cases() -> void:
 		_case_skipped = false
 		_case("N10 open grid: a cell under a rock is not open lane on a map with written rocks, and the standard map's grid is unchanged", _n10(info))
 		_case("N14 site slot: on a plan's lane sites (the test plan and, with --map=trace, the real map) each node's one slot stands exactly on its node centre, and on the standard map each lane site's slot is NODE_RADIUS + 140 from its node centre", _n14(info))
+		_case("N15 via reader: a node's optional via list is kept as points in the order given, and a via on a node with no gate, an empty list, more than three points, a point that is not two numbers, a point outside the map and a via that is not a list are each refused, naming the node", _n15())
+		_case("N16 via road: with two via points on its node the plan step makes the node's road from its gate's inside point through them in order to its centre and the partner road through the partner points, leaves the camp roads straight and keeps the route graph joined", _n16())
+		_case("N17 bent road dots: on the test plan with two via points on its node every point of the node's road and the middle dot of each of its legs is a dot of the route graph, on the road and on its partner, and the camp's straight road keeps its dots at every fifth of its length", _n17())
+		_case("N18 bent road links: on the test plan with a rock on the second leg of a bent road the link the rock is in the way of is left out and every other link of the road is there, a straight road keeps every link with a rock on it, and the route step's ROAD_PAD is the largest corvette's radius", _n18())
 		_restore()
 	else:
 		_check("N04 to N14 need the test plan", false, "the test plan was refused: " + str(loaded["why"]))
 	bad6.append_array(_n06_real())
 	_case_skipped = n06_skipped
-	_case("N06 links: each plan node with a gate has a straight road from its gate's inside point to its centre, and each camp one from the nearest inside point of its quad, in jungle_paths with their partners, and the route graph reaches each from its entrance dot", bad6)
+	_case("N06 links: each plan node with a gate has a road from its gate's inside point to its centre (straight, or through the node's via points on the real map), and each camp a straight one from the nearest inside point of its quad, in jungle_paths with their partners, the route graph reaches each from its entrance dot, and on the real map no level-1 route link has a rock in the way of the largest corvette", bad6)
 	_case("N07 cover: a rotated ellipse marks the cells whose centres lie inside the turned ellipse, and rot_deg 0 gives exactly the cells of the old axis-aligned test", _n07())
 	_case("N08 sizes: the turret and post radii are the base number times the plan's scale, and exactly the base number on the standard plan", _n08())
 	_case("N09 rocks: with rocks_breakable false damage() changes nothing and with true it still destroys a rock", _n09())
 	_case("N11 removals: the faint holder fill of every site, the lane and node names and the dashed lane line are no longer drawn", _n11())
 	_case("N11b state rings: the world view draws the state ring of a building, contested or locked site, and no ring is drawn for any other state", _n11b())
 	_case("N12 the new map's numbers", _n12())
+	_case("N19 map pick: the start screen's MAP row sets exactly the launch option --map, New map gives the new map and Standard the standard map", _n19())
+	_case("N20 default map: a launch that names no map plays the new map, Standard stays a pick, and no MAP tooltip says the standard map is the default", _n20())
 	_case("N13 restore: the plan that was in play at the start is in play again after the check", _n13())
 
 
@@ -278,10 +290,10 @@ func _plan_copy() -> Dictionary:
 	return JSON.parse_string(FileAccess.get_file_as_string(PLAN_PATH))
 
 
-## N01: with no --map the standard map is in play.
+## N01: when the standard map is asked for (no option, or --map=standard) the standard map is in play.
 func _n01() -> Array:
-	if _opt != null:
-		return _skip_option("N01", "(--map was given: the no-option form is not run)")
+	if _opt != null and str(_opt) != "standard":
+		return _skip_option("N01", "(the new map is in play, by default or by --map=trace: the standard form is run by --map=standard)")
 	var bad: Array = []
 	if float(_ml.get("W")) != 40000.0:
 		bad.append("W is %s, want 40000" % _ml.get("W"))
@@ -462,6 +474,10 @@ func _n06(info: MapInfo) -> Array:
 ## roads of the file's gated nodes and camps with their partners, the route graph
 ## reaches each road's far end from its first point, and each road a rock lies on is
 ## printed as an INFO line (not a failure: the report lists them).
+## A node that carries "via" in the file has the road its gate's inside point, its via points
+## in order and its centre (and the partner copy turned half a turn); each leg's two ends are
+## dots the route graph joins at the road's level and no leg has a rock in the way of the
+## largest corvette. On the real map no level-1 route link at all has a rock in the way of it.
 func _n06_real() -> Array:
 	if not _real or _td.is_empty() or not _have_step:
 		return []
@@ -476,19 +492,350 @@ func _n06_real() -> Array:
 	if m.jungle_paths.size() != 2 * names.size():
 		return ["%d jungle paths on the new map, want %d" % [m.jungle_paths.size(), 2 * names.size()]]
 	var blocked: Array = []
+	var pad: float = _corvette_pad()
+	# The roads the file gives to the nodes that carry "via" (a node without it has a straight road).
+	var via_of: Dictionary = {}
+	for nd: Dictionary in _td["nodes"]:
+		if nd.has("gate") and nd.has("via"):
+			via_of["node " + str(nd["id"])] = _file_road(nd)
 	for i in m.jungle_paths.size():
 		var pl: PackedVector2Array = m.jungle_paths[i]
 		var label: String = str(names[i >> 1]) + (" (partner)" if i % 2 == 1 else "")
-		if pl.size() != 3 or not _near((pl[0] + pl[2]) * 0.5, pl[1]):
-			bad.append("%s: its road is not a straight three-point road" % label)
+		var filed: PackedVector2Array = via_of.get(str(names[i >> 1]), PackedVector2Array())
+		var why: String = _road_why(pl, filed, i % 2 == 1)
+		if why != "":
+			bad.append("%s: %s" % [label, why])
 			continue
 		var from := m.route.dot_at(pl[0])
-		var to := m.route.dot_at(pl[2])
+		var to := m.route.dot_at(pl[pl.size() - 1])
 		if from < 0 or to < 0 or not _reach(m, from).has(to):
 			bad.append("%s: the route graph does not join the road's two ends" % label)
-		if world.asteroids.segment_blocked(pl[0], pl[1]) or world.asteroids.segment_blocked(pl[1], pl[2]):
+		if _legs_blocked(pl, 0.0):
 			blocked.append(label)
+		if not filed.is_empty():
+			bad.append_array(_legs_joined(m, pl, label, int(m.jungle_path_levels[i])))
+			if _legs_blocked(pl, pad):
+				bad.append("%s: a leg of its road has a rock in the way of a ship of radius %d" % [label, roundi(pad)])
+	# No level-1 route link of the whole graph may have a rock in the way of the largest corvette.
+	var route: RouteGraph = m.route
+	var checked := 0
+	var cut: Array = []
+	for a in route.adj.size():
+		for e: Array in route.adj[a]:
+			var b: int = e[0]
+			if b < a or int(e[3]) != 1:
+				continue
+			checked += 1
+			if not world.asteroids.segment_hit(route.pos[a], route.pos[b], pad).is_empty():
+				cut.append("%s to %s" % [_xy(route.pos[a]), _xy(route.pos[b])])
+	if not cut.is_empty():
+		bad.append("%d of %d level-1 route links have a rock in the way of a ship of radius %d: %s" % [cut.size(), checked, roundi(pad), ", ".join(PackedStringArray(cut))])
 	print("INFO N06 blocked roads on the new map: %d %s" % [blocked.size(), str(blocked)])
+	return bad
+
+
+## N15: the optional node key "via". The plan reader keeps a node's via points as points, in
+## the order given, and refuses a via on a node with no gate, an empty list, more than three
+## points, a point that is not two numbers, a point outside the map and a via that is not a
+## list, each time naming the node.
+func _n15() -> Array:
+	var bad: Array = []
+	var d: Dictionary = _plan_copy()
+	d["nodes"][0]["via"] = [[2900, 5900], [3500, 5900]]
+	var r: Dictionary = _mp.call("from_dict", d)
+	if not bool(r["ok"]):
+		return ["a plan with two via points was refused: " + str(r["why"])]
+	var plan: Object = r["plan"]
+	var nodes: Array = plan.get("nodes")
+	var n0: Dictionary = nodes[0]
+	var got: Array = n0.get("via", [])
+	if got.size() != 2:
+		bad.append("the plan kept %d via points, want 2" % got.size())
+	elif not _near(got[0], Vector2(2900.0, 5900.0)) or not _near(got[1], Vector2(3500.0, 5900.0)):
+		bad.append("the via points are %s, want (2900, 5900) and (3500, 5900) in that order" % str(got))
+	var refused: Array = [
+		["a via on a node with no gate", [[2900, 5900]], true],
+		["an empty via list", [], false],
+		["four via points", [[2900, 5900], [3000, 5900], [3100, 5900], [3200, 5900]], false],
+		["a via point with one number", [[2900]], false],
+		["a via point outside the map", [[99999, 5]], false],
+		["a via that is not a list", 5, false],
+	]
+	for e: Array in refused:
+		var why: String = _via_why(e[1], bool(e[2]))
+		if why == "":
+			bad.append("%s was not refused" % str(e[0]))
+		elif not (why.contains("h_j1") or why.contains("nodes[0]")):
+			bad.append("%s was refused without naming the node or its index: %s" % [str(e[0]), why])
+	var kept_one: String = _via_why([[2900, 5900]], false)
+	if kept_one != "":
+		bad.append("one via point (the smallest valid count) was refused: " + kept_one)
+	var kept_max: String = _via_why([[2900, 5900], [3000, 5900], [3100, 5900]], false)
+	if kept_max != "":
+		bad.append("three via points (VIA_MAX) were refused: " + kept_max)
+	return bad
+
+
+## The reason the test plan is refused when its node's via is `via` (an empty text when it
+## is accepted); `drop_gate` first takes the gate off the node.
+func _via_why(via: Variant, drop_gate: bool) -> String:
+	var d: Dictionary = _plan_copy()
+	d["nodes"][0]["via"] = via
+	if drop_gate:
+		(d["nodes"][0] as Dictionary).erase("gate")
+	var r: Dictionary = _mp.call("from_dict", d)
+	if bool(r["ok"]):
+		return ""
+	return str(r["why"])
+
+
+## N16: the plan step makes a node's road through its via points. On the test plan with two
+## via points on its node, the node's road runs from its gate's inside point through them in
+## order to the node's centre, its partner copy runs through the partner points, the two
+## roads keep the node's level, the camp roads are still straight three-point roads, and the
+## route graph reaches the node's centre from the gate's inside point.
+func _n16() -> Array:
+	var bad: Array = []
+	var inside: Vector2 = _pt(_d["entrances"][0]["inside"])
+	var node: Vector2 = _pt(_d["nodes"][0]["pos"])
+	var want: PackedVector2Array = PackedVector2Array([inside, Vector2(2900.0, 5900.0), Vector2(3500.0, 5900.0), node])
+	var d: Dictionary = _plan_copy()
+	d["nodes"][0]["via"] = [[2900, 5900], [3500, 5900]]
+	# No ore rocks on this node, so no seeded rock can stand on the bent road (MapLayout.ore_rocks_of reads "ore").
+	d["nodes"][0]["ore"] = 0
+	var r: Dictionary = _mp.call("from_dict", d)
+	if not bool(r["ok"]):
+		return ["a plan with two via points was refused: " + str(r["why"])]
+	_ml.call("use_plan", r["plan"])
+	var info: MapInfo = MapBuilder.build()
+	_ml.call("use_plan", _test_plan)
+	if info.jungle_paths.size() != 4:
+		return ["%d jungle paths, want 4 (the node's road and the camp's, each with its partner)" % info.jungle_paths.size()]
+	for i in 2:
+		var got: PackedVector2Array = info.jungle_paths[i]
+		if got.size() != 4:
+			bad.append("road %d has %d points, want 4" % [i, got.size()])
+			continue
+		for j in 4:
+			var w: Vector2 = want[j] if i == 0 else _partner(want[j])
+			if not _near(got[j], w):
+				bad.append("road %d point %d is %s, want %s" % [i, j, got[j], w])
+				break
+	for i in range(2, 4):
+		var camp_road: PackedVector2Array = info.jungle_paths[i]
+		if camp_road.size() != 3:
+			bad.append("camp road %d has %d points, want 3" % [i, camp_road.size()])
+		elif not _near(camp_road[1], (camp_road[0] + camp_road[2]) * 0.5):
+			bad.append("camp road %d is not straight: its middle point is %s, want the midpoint of its ends" % [i, camp_road[1]])
+	if info.jungle_path_levels.size() != 4 or info.jungle_path_levels[0] != 1 or info.jungle_path_levels[1] != 1:
+		bad.append("the road levels are %s, want 1 for the node's road and its partner" % str(info.jungle_path_levels))
+	var start: int = info.route.dot_at(inside)
+	var far: int = info.route.dot_at(node)
+	if start < 0 or far < 0 or not _reach(info, start).has(far):
+		bad.append("the route graph does not reach the node's centre from the gate's inside point")
+	return bad
+
+
+## N17: the dots of a bent road. On the test plan with two via points on its node, every
+## point of the node's road and the middle dot of each of its legs is a dot of the route
+## graph, on the road and on its partner (the legs are 671, 600 and 600 units long, so each
+## is cut into two pieces), and the camp's straight road keeps its dots: one at every fifth
+## of its length, on the road and on its partner.
+func _n17() -> Array:
+	var bad: Array = []
+	var d: Dictionary = _plan_copy()
+	d["nodes"][0]["via"] = [[2900, 5900], [3500, 5900]]
+	var r: Dictionary = _mp.call("from_dict", d)
+	if not bool(r["ok"]):
+		return ["a plan with two via points was refused: " + str(r["why"])]
+	_ml.call("use_plan", r["plan"])
+	var info: MapInfo = MapBuilder.build()
+	_ml.call("use_plan", _test_plan)
+	var chain: PackedVector2Array = _bent_chain()
+	for i in 2:
+		for k in chain.size():
+			var q: Vector2 = chain[k] if i == 0 else _partner(chain[k])
+			if info.route.dot_at(q) < 0:
+				bad.append("road %d has no dot at %s" % [i, _xy(q)])
+	var inside: Vector2 = _pt(_d["entrances"][0]["inside"])
+	var camp: Vector2 = _pt(_d["camps"][0]["pos"])
+	for k in 6:
+		var s: Vector2 = inside.lerp(camp, float(k) / 5.0)
+		for i in 2:
+			var q: Vector2 = s if i == 0 else _partner(s)
+			if info.route.dot_at(q) < 0:
+				bad.append("the camp's straight road %d has no dot at %s" % [i, _xy(q)])
+	return bad
+
+
+## The points the node's road of the test plan with via points (2900, 5900) and (3500,
+## 5900) has dots at: the gate's inside point, the node's centre, the two via points and
+## the middle of each leg (worked out by hand: the legs are 671, 600 and 600 units long, and
+## a leg of 450 or less is one piece, a longer one is cut into equal pieces of at most 450).
+func _bent_chain() -> PackedVector2Array:
+	var inside: Vector2 = _pt(_d["entrances"][0]["inside"])
+	var node: Vector2 = _pt(_d["nodes"][0]["pos"])
+	return PackedVector2Array([inside, Vector2(2750.0, 6200.0), Vector2(2900.0, 5900.0), Vector2(3200.0, 5900.0), Vector2(3500.0, 5900.0), Vector2(3500.0, 6200.0), node])
+
+
+## A point as text with whole numbers, for the messages of the cases above and below.
+func _xy(p: Vector2) -> String:
+	return "(%d, %d)" % [roundi(p.x), roundi(p.y)]
+
+
+## The radius of the largest corvette, read from the hull data the way the map check reads it.
+func _corvette_pad() -> float:
+	var radii: Dictionary = preload("res://tests/lib/map_check_choke.gd").ship_radii()
+	return float(radii["corvette_max"])
+
+
+## Is a rock of the built map in the way of a ship of radius `pad` flying the link from `a` to
+## `b`? Worked out here from the map's rocks (each counts at 0.95 of its radius, as the
+## asteroid field counts it), by the rock's centre against the closest point of the link, not
+## by the route step's own function.
+func _rock_blocks(info: MapInfo, a: Vector2, b: Vector2, pad: float) -> bool:
+	for i in info.rock_pos.size():
+		var c: Vector2 = info.rock_pos[i]
+		var q: Vector2 = Geometry2D.get_closest_point_to_segment(c, a, b)
+		if q.distance_to(c) <= float(info.rock_r[i]) * 0.95 + pad:
+			return true
+	return false
+
+
+## Is there a link between the route graph's dots `a` and `b`?
+func _linked(info: MapInfo, a: int, b: int) -> bool:
+	for l: Array in info.route.adj[a]:
+		if int(l[0]) == b:
+			return true
+	return false
+
+
+## N18: the route step's build-time skip guard. (1) On the test plan with two via points on
+## its node and one extra rock on the road's second leg, the one link the rock is in the way
+## of is left out and every other link of the road is there, on the road and on its
+## partner (the rocks are read from the built map). (2) A straight road keeps every link
+## even with a rock on it: the guard is only for a road that carries a via. (3) The route
+## step's ROAD_PAD is the largest corvette's radius.
+func _n18() -> Array:
+	var bad: Array = []
+	var pad: float = _corvette_pad()
+	var d: Dictionary = _plan_copy()
+	d["nodes"][0]["via"] = [[2900, 5900], [3500, 5900]]
+	d["nodes"][0]["ore"] = 0
+	(d["rocks"] as Array).append([3050, 5900, 60, 1])
+	var r: Dictionary = _mp.call("from_dict", d)
+	if not bool(r["ok"]):
+		return ["a plan with two via points and a rock was refused: " + str(r["why"])]
+	_ml.call("use_plan", r["plan"])
+	var info: MapInfo = MapBuilder.build()
+	_ml.call("use_plan", _test_plan)
+	var chain: PackedVector2Array = _bent_chain()
+	var read := 0
+	var cut := 0
+	for i in 2:
+		var ids := PackedInt32Array()
+		for k in chain.size():
+			var q: Vector2 = chain[k] if i == 0 else _partner(chain[k])
+			var id: int = info.route.dot_at(q)
+			if id < 0:
+				bad.append("road %d has no dot at %s, so its links cannot be read" % [i, _xy(q)])
+				break
+			ids.append(id)
+		if ids.size() != chain.size():
+			continue
+		read += 1
+		for k in range(1, ids.size()):
+			var a: Vector2 = info.route.pos[ids[k - 1]]
+			var b: Vector2 = info.route.pos[ids[k]]
+			var blocked: bool = _rock_blocks(info, a, b, pad)
+			var linked: bool = _linked(info, ids[k - 1], ids[k])
+			if blocked:
+				cut += 1
+			if linked == blocked:
+				bad.append("road %d: the link %s to %s is %s" % [i, _xy(a), _xy(b), "there although a rock is in its way" if linked else "missing although no rock is in its way"])
+	if read == 2 and cut == 0:
+		bad.append("the added rock is in the way of no link of the bent road")
+	var d2: Dictionary = _plan_copy()
+	(d2["rocks"] as Array).append([3050, 6500, 60, 1])
+	var r2: Dictionary = _mp.call("from_dict", d2)
+	if not bool(r2["ok"]):
+		bad.append("a plan with a rock on the straight road was refused: " + str(r2["why"]))
+	else:
+		_ml.call("use_plan", r2["plan"])
+		var info2: MapInfo = MapBuilder.build()
+		_ml.call("use_plan", _test_plan)
+		var inside: Vector2 = _pt(_d["entrances"][0]["inside"])
+		var node: Vector2 = _pt(_d["nodes"][0]["pos"])
+		var pts := PackedVector2Array([inside, (inside + node) * 0.5, node])
+		for i in 2:
+			var prev := -1
+			for k in 3:
+				var q: Vector2 = pts[k] if i == 0 else _partner(pts[k])
+				var id: int = info2.route.dot_at(q)
+				if id < 0:
+					bad.append("the straight road %d has no dot at %s" % [i, _xy(q)])
+				elif prev >= 0 and not _linked(info2, prev, id):
+					bad.append("the straight road %d lost its link to %s although it carries no via" % [i, _xy(q)])
+				prev = id
+	var consts: Dictionary = (load(ROUTE_STEP_SCRIPT) as Script).get_script_constant_map()
+	if not consts.has("ROAD_PAD"):
+		bad.append("MapBuilderRoute has no constant ROAD_PAD")
+	elif absf(float(consts["ROAD_PAD"]) - pad) > 0.001:
+		bad.append("ROAD_PAD is %d but the largest corvette's radius is %d" % [roundi(float(consts["ROAD_PAD"])), roundi(pad)])
+	return bad
+
+
+## The road the file gives the node `nd` (a node record of the real map's file that carries
+## "via"): the gate's inside point, the via points in order and the node's centre.
+func _file_road(nd: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for en: Dictionary in _td["entrances"]:
+		if str(en["id"]) == str(nd["gate"]):
+			out.append(_pt(en["inside"]))
+	var via: Array = nd.get("via", [])
+	for v in via:
+		out.append(_pt(v))
+	out.append(_pt(nd["pos"]))
+	return out
+
+
+## Why the built road `pl` is not what the file says (an empty text when it is). A node that
+## carries "via" in the file has the road `filed` (and, when `partner`, that road turned half a
+## turn); every other road is a straight three-point road.
+func _road_why(pl: PackedVector2Array, filed: PackedVector2Array, partner: bool) -> String:
+	if filed.is_empty():
+		if pl.size() != 3 or not _near((pl[0] + pl[2]) * 0.5, pl[1]):
+			return "its road is not a straight three-point road"
+		return ""
+	if pl.size() != filed.size():
+		return "its road has %d points, the file's via list makes %d" % [pl.size(), filed.size()]
+	for k in filed.size():
+		var w: Vector2 = MapLayout.partner(filed[k]) if partner else filed[k]
+		if not _near(pl[k], w):
+			return "its road point %d is %s, the file says %s" % [k, _xy(pl[k]), _xy(w)]
+	return ""
+
+
+## Does any leg of the road `pl` have a rock in the way of a ship of radius `pad`?
+func _legs_blocked(pl: PackedVector2Array, pad: float) -> bool:
+	for k in range(pl.size() - 1):
+		if not world.asteroids.segment_hit(pl[k], pl[k + 1], pad).is_empty():
+			return true
+	return false
+
+
+## Leg by leg: are the two ends of each leg of the road `pl` (size level `lv`) dots of the
+## route graph, and does the graph join them at that level? (The road is a chain and its node
+## has no other link, so a link left out of the graph shows as a leg that is not joined.)
+func _legs_joined(m: MapInfo, pl: PackedVector2Array, label: String, lv: int) -> Array:
+	var bad: Array = []
+	for k in range(pl.size() - 1):
+		var from: int = m.route.dot_at(pl[k])
+		var to: int = m.route.dot_at(pl[k + 1])
+		if from < 0 or to < 0:
+			bad.append("%s: leg %d has no dot at %s" % [label, k + 1, _xy(pl[k] if from < 0 else pl[k + 1])])
+		elif m.route.node_path_level(from, to, lv).is_empty():
+			bad.append("%s: leg %d from %s to %s is not joined at level %d" % [label, k + 1, _xy(pl[k]), _xy(pl[k + 1]), lv])
 	return bad
 
 
@@ -871,6 +1218,232 @@ func _n12() -> Array:
 	var ms: Vector2 = (_ml.get("MOTHERSHIPS") as Array)[0]["pos"]
 	if ms != Vector2(1770, 42830):
 		bad.append("Aurelian's mothership is at %s, want (1770, 42830)" % ms)
+	return bad
+
+
+## N19: the start screen's map pick sets exactly the launch option --map. The MAP row is built alone
+## (StartScreen._build_map() on a StartScreen that is not in the scene, as admiral_profile_ui_check builds
+## the COMPUTER row). At the start the pressed button matches the launch line (New map without --map or with --map=trace, Standard
+## with --map=standard). New map puts "trace" into Game.options["map"], the value --map=trace gives, and
+## that option read as WorldSetup.build() reads it gives the 44,600 half-turn map; Standard takes the option
+## away (WorldSetup reads no option as the standard map, as it reads --map=standard), and gives the 40,000 mirror map. The option and the plan in play are put
+## back. The new code is reached by name, so a tree without it fails here by assertion.
+func _n19() -> Array:
+	var bad: Array = []
+	if not Game.has_method("choose_map"):
+		bad.append("Game has no choose_map")
+	var screen := StartScreen.new()
+	if not screen.has_method("_build_map"):
+		bad.append("StartScreen has no _build_map")
+	if not bad.is_empty():
+		screen.free()
+		return bad
+	if not FileAccess.file_exists(TRACE_PATH):
+		screen.free()
+		return _skip_option("N19", "(data/maps/trace.json is not in the tree)")
+	var had: bool = Game.options.has("map")
+	var old: Variant = Game.options.get("map")
+	var col := VBoxContainer.new()
+	screen.call("_build_map", col, 0)
+	var buttons: Dictionary = screen.get("_map_buttons")
+	if buttons.keys() != ["standard", "trace"]:
+		bad.append("the buttons are %s, want standard and trace" % str(buttons.keys()))
+	else:
+		var want_start: Array = ["trace"] if _real else ["standard"]
+		if _pressed_maps(buttons) != want_start:
+			bad.append("at the start %s is pressed, want %s" % [str(_pressed_maps(buttons)), str(want_start)])
+		(buttons["trace"] as Button).pressed.emit()
+		if str(Game.options.get("map", "<none>")) != "trace":
+			bad.append("New map set the option to %s, want trace" % str(Game.options.get("map", "<none>")))
+		if _pressed_maps(buttons) != ["trace"]:
+			bad.append("after New map %s is pressed" % str(_pressed_maps(buttons)))
+		var got_new: Array = _map_from_option()
+		if got_new != [44600.0, "half_turn"]:
+			bad.append("with New map the option gives %s, want [44600, half_turn]" % str(got_new))
+		(buttons["standard"] as Button).pressed.emit()
+		if Game.options.has("map"):
+			bad.append("Standard left the option %s, want no option" % str(Game.options["map"]))
+		if _pressed_maps(buttons) != ["standard"]:
+			bad.append("after Standard %s is pressed" % str(_pressed_maps(buttons)))
+		var got_std: Array = _map_from_option()
+		if got_std != [40000.0, "mirror"]:
+			bad.append("with Standard the option gives %s, want [40000, mirror]" % str(got_std))
+	if had:
+		Game.options["map"] = old
+	else:
+		Game.options.erase("map")
+	col.free()
+	screen.free()
+	return bad
+
+
+## The map the launch option gives as WorldSetup.build() reads it (world_setup.gd step 2): [W, SYMMETRY] of
+## the plan made active from read_map_option(Game.opt("map")), the standard plan when it gives none. The plan
+## in play at the start is put back before it returns; nothing waits in between.
+func _map_from_option() -> Array:
+	var ws: Script = load(SETUP_SCRIPT)
+	var r: Dictionary = ws.call("read_map_option", Game.opt("map"))
+	if r.get("plan") != null:
+		_ml.call("use_plan", r["plan"])
+	else:
+		_ml.call("use_standard")
+	var out: Array = [float(_ml.get("W")), str(_ml.get("SYMMETRY"))]
+	_restore()
+	return out
+
+
+## The map ids whose MAP row button shows pressed.
+func _pressed_maps(buttons: Dictionary) -> Array:
+	var out: Array = []
+	for map_id: String in buttons:
+		if (buttons[map_id] as Button).button_pressed:
+			out.append(map_id)
+	return out
+
+
+## N20: the default map. A launch that names no map and is no --replay plays the new map (Game.fill_default_map()); a
+## launch that names one (--map=standard too) keeps it; a --replay takes its map from its log, so a recording with no map
+## word still plays the standard map. Tried on made-up options (each result read as WorldSetup.build() reads it, the plan
+## in play put back); then, when the launch line of this run names no map and no replay, on the running match itself (the
+## option and the map in play). The words of the two MAP row tooltips must no longer say that a launch starts on the
+## standard map. The new code is reached by name, so a tree without it fails here by assertion. Four rules of the default
+## are read here as well (the lead's ruling, STOP lines S7 to S10 of the brief): an absent option still plays the standard
+## map; the one call of fill_default_map stands in _parse_options after the ReplayOptions.fill call; no other code of
+## res://scripts names the default; choosing Standard leaves no key and choosing New map sets trace.
+func _n20() -> Array:
+	var bad: Array = []
+	if not FileAccess.file_exists(TRACE_PATH):
+		return _skip_option("N20", "(data/maps/trace.json is not in the tree)")
+	for map_id: String in StartScreen.MAP_TIPS:
+		var tip: String = String(StartScreen.MAP_TIPS[map_id])
+		if tip.contains("starts on the standard map") or tip.contains("unless you pick New map"):
+			bad.append("the %s tooltip still names the standard map as the default: %s" % [map_id, tip])
+	if not Game.has_method("fill_default_map"):
+		bad.append("Game has no fill_default_map")
+	else:
+		var cases: Array = [
+			["no option", {}, "trace", [44600.0, "half_turn"]],
+			["--map=standard", {"map": "standard"}, "standard", [40000.0, "mirror"]],
+			["--map=trace", {"map": "trace"}, "trace", [44600.0, "half_turn"]],
+			["--replay", {"replay": "recording.log"}, "<none>", [40000.0, "mirror"]],
+		]
+		for c: Array in cases:
+			var given: Dictionary = c[1]
+			Game.call("fill_default_map", given)
+			var got_opt: String = str(given.get("map", "<none>"))
+			if got_opt != str(c[2]):
+				bad.append("%s gave the option %s, want %s" % [str(c[0]), got_opt, str(c[2])])
+			var got_map: Array = _map_of(given.get("map"))
+			if got_map != c[3]:
+				bad.append("%s plays %s, want %s" % [str(c[0]), str(got_map), str(c[3])])
+		bad.append_array(_n20_source())
+	var got_null: Array = _map_of(null)
+	if got_null != [40000.0, "mirror"]:
+		bad.append("an absent option plays %s, want [40000.0, mirror] (the standard map): the default is a value in Game.options, never a change of what no option means" % str(got_null))
+	bad.append_array(_n20_pick())
+	var named := false
+	for a: String in OS.get_cmdline_user_args():
+		if a.get_slice("=", 0) in ["--map", "--replay"]:
+			named = true
+	if named:
+		_skip_part_option("N20 (the running match part)", "(the launch line names a map or a replay)")
+	else:
+		if str(_opt) != "trace":
+			bad.append("no --map was given, and the option is %s, want trace" % str(_opt))
+		if _start_w != 44600.0 or _start_sym != "half_turn":
+			bad.append("no --map was given, and the map in play is %s %s, want 44600 half_turn" % [str(_start_w), _start_sym])
+	return bad
+
+
+## The map a launch option value gives as WorldSetup.build() reads it (remake/scripts/world/world_setup.gd step 2): [W, SYMMETRY] of the plan
+## made active from read_map_option(value), the standard plan when it gives none. The plan in play at the start is put
+## back before it returns; nothing waits in between.
+func _map_of(value: Variant) -> Array:
+	var ws: Script = load(SETUP_SCRIPT)
+	var r: Dictionary = ws.call("read_map_option", value)
+	if r.get("plan") != null:
+		_ml.call("use_plan", r["plan"])
+	else:
+		_ml.call("use_standard")
+	var out: Array = [float(_ml.get("W")), str(_ml.get("SYMMETRY"))]
+	_restore()
+	return out
+
+
+## The code lines of a script file as text: each line as it stands, the empty lines and the comment lines (a line whose first
+## character after the white space is #) left out. Read only.
+func _code_lines(path: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for raw: String in FileAccess.get_file_as_string(path).split("\n"):
+		var line: String = raw.trim_suffix("\r")
+		var bare: String = line.strip_edges()
+		if bare != "" and not bare.begins_with("#"):
+			out.append(line)
+	return out
+
+
+## The source rules of the default (STOP lines S8 and S9 of the brief), read as text from the files, nothing written: the
+## one call of fill_default_map stands in _parse_options after its ReplayOptions.fill call, and no code line of any other
+## script under res://scripts names the default, so it is never set at match start, in WorldSetup.build or in a start
+## screen's ready function.
+func _n20_source() -> Array:
+	var bad: Array = []
+	var game: PackedStringArray = _code_lines("res://scripts/autoload/game.gd")
+	var in_parse := false
+	var calls := 0
+	var fill_at := -1
+	var call_at := -1
+	for i: int in range(game.size()):
+		var line: String = game[i]
+		if line.begins_with("func ") or line.begins_with("static func "):
+			in_parse = line.begins_with("func _parse_options(")
+		if in_parse and fill_at < 0 and line.contains("ReplayOptions.fill(options)"):
+			fill_at = i
+		if line.contains("fill_default_map(") and not line.begins_with("func "):
+			calls += 1
+			if in_parse and call_at < 0:
+				call_at = i
+	if calls != 1:
+		bad.append("game.gd has %d code lines that call fill_default_map, want 1" % calls)
+	if fill_at < 0 or call_at < fill_at:
+		bad.append("the fill_default_map call is not inside _parse_options after the ReplayOptions.fill call (call at code line %d, fill at code line %d)" % [call_at, fill_at])
+	var hits: Array = []
+	_scan_scripts("res://scripts", hits)
+	if not hits.is_empty():
+		bad.append("fill_default_map or Game.DEFAULT_MAP is named in code outside game.gd: %s" % str(hits))
+	return bad
+
+
+## Every .gd file under `dir_path`, the game autoload left out, whose code lines name the default: its path goes into `hits`.
+func _scan_scripts(dir_path: String, hits: Array) -> void:
+	for f: String in DirAccess.get_files_at(dir_path):
+		var p: String = dir_path.path_join(f)
+		if not f.ends_with(".gd") or p == "res://scripts/autoload/game.gd":
+			continue
+		for line: String in _code_lines(p):
+			if line.contains("fill_default_map") or line.contains("Game.DEFAULT_MAP"):
+				hits.append(p)
+				break
+	for d: String in DirAccess.get_directories_at(dir_path):
+		_scan_scripts(dir_path.path_join(d), hits)
+
+
+## The pick rules (STOP line S10): choosing New map puts trace into the option; choosing Standard leaves no key at all (the
+## default never makes "standard" an entry). The option is put back as it was.
+func _n20_pick() -> Array:
+	var bad: Array = []
+	var had: bool = Game.options.has("map")
+	var old: Variant = Game.options.get("map")
+	Game.choose_map("trace")
+	if str(Game.options.get("map", "<none>")) != "trace":
+		bad.append("choosing New map gave the option %s, want trace" % str(Game.options.get("map", "<none>")))
+	Game.choose_map("standard")
+	if Game.options.has("map"):
+		bad.append("choosing Standard left the option map = %s, want no key" % str(Game.options["map"]))
+	if had:
+		Game.options["map"] = old
+	else:
+		Game.options.erase("map")
 	return bad
 
 

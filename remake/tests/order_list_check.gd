@@ -63,7 +63,7 @@ const T_NOT_LISTED := "Not in an order list"
 ## The refusal text of a mass order that no squadron can take.
 const T_NONE_JOIN := "No squadron can take that"
 ## The refusal text of an order the game has no applier for in that mode.
-const T_UNBUILT := "Comes with a later stage"
+const T_UNBUILT := "Unavailable"
 ## The refusal text of an order that is not valid (an unknown mode, an entry out of range).
 const T_VALUE := "That order is not valid"
 

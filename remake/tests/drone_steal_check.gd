@@ -375,7 +375,7 @@ func _case_b() -> void:
 
 # --- (c) every mood -----------------------------------------------------------------
 
-## (c) The pick "Any drone with ore": a drone pays its hold in every mood.
+## (c) Any drone with ore: a drone pays its hold in every mood.
 func _case_c() -> void:
 	for mood in ["out", "mine", "home", "idle"]:
 		_ready_drone(d1a, 50.0, mood)

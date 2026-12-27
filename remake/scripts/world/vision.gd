@@ -109,6 +109,16 @@ func setup(w: World) -> void:
 		cover.add_ellipse(str(p["kind"]), p["pos"], size.x * 0.5, size.y * 0.5, str(p["id"]), int(p["rot_deg"]))
 
 
+## Let the ray caster and the cover part forget this Vision. Each of them holds it and it holds
+## each of them, so without this none of the three is ever freed after a match. World calls it
+## last as it leaves the tree; nothing may ask about sight after it.
+func release() -> void:
+	if rays != null:
+		rays.vision = null
+	if cover != null:
+		cover.vision = null
+
+
 ## Work out again which cells the asteroids block. A live rock blocks every
 ## cell whose centre lies within 90% of its radius. A rock that covers no
 ## cell centre that way still blocks the one cell it sits in, if its radius

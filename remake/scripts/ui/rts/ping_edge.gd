@@ -128,6 +128,8 @@ func _draw() -> void:
 		var at: Vector2 = t["at"]
 		var dir: Vector2 = t["dir"]
 		var kind := str(t["kind"])
+		if kind == PingGlyphs.WARN_KIND:
+			continue
 		var a := float(t["alpha"])
 		draw_colored_polygon(tab_points(at, dir), Palette.with_alpha(Palette.VOID, FILL_ALPHA * a))
 		var closed := tab_points(at, dir)

@@ -3,7 +3,10 @@ extends RefCounted
 ## WHAT THIS IS: the Ships tab of the hangar: one card per hull (ship
 ## type) the pilot can buy for their next launch.
 ##
-## HOW IT WORKS: build() makes a grid of cards, 2 per row, in Ships.ORDER.
+## HOW IT WORKS: build() sorts the hulls of Ships.HANGAR_LIST (the ten of Ships.ORDER, then the two bomber hulls) into their classes (groups(): Strike craft, Corvettes, Frigates,
+## Capital ships; inside a class, the order of that list) and makes a small heading and a grid of cards for each class.
+## A grid takes as many columns as fit (columns_for(): up to 3, a card at least 280 pixels wide, the rows kept even), so
+## two more hulls add a row only where a class has no room left.
 ## Each card shows the hull's name, its class (Strike craft, Corvette, ...),
 ## its short text (Ships.blurb, 2 to 5 words) and the published turn and stop
 ## times (FlightTimes.line_for) and, for a ship of the line, a line of the reach of
@@ -28,13 +31,75 @@ extends RefCounted
 ## PilotProfile.buy_hull(), which does the same trade-in sums.
 
 
+## The class headings of the Ships tab, one per hull class (a hull's "size", 0 to 3): the words over each group of cards.
+const CLASS_HEADINGS := ["Strike craft", "Corvettes", "Frigates", "Capital ships"]
+## The most cards in one row of a group.
+const MAX_COLS := 3
+## The narrowest a card may be (pixels) in a group of three columns.
+const MIN_CARD_W := 280.0
+## The gap (pixels) between cards: the same 8 as Hangar._grid and Hangar._card_width.
+const GRID_GAP := 8.0
+
+
+## The classes of the hulls in `order` (hull ids): an Array of {"size": the class number 0 to 3, "heading": its heading
+## words, "ids": its hull ids}, in class order, a class only when `order` holds a hull of it, its ids in the order of
+## `order`. A hull id with no row in Ships.HULLS is left out. Pure.
+static func groups(order: Array) -> Array:
+	var out: Array = []
+	for cls in CLASS_HEADINGS.size():
+		var ids: Array = []
+		for id: String in order:
+			if Ships.HULLS.has(id) and clampi(int(Ships.HULLS[id]["size"]), 0, CLASS_HEADINGS.size() - 1) == cls:
+				ids.append(id)
+		if not ids.is_empty():
+			out.append({"size": cls, "heading": CLASS_HEADINGS[cls], "ids": ids})
+	return out
+
+
+## How many columns a group of `count` cards takes in a row `room` pixels wide: as many as fit (up to MAX_COLS, each card
+## at least MIN_CARD_W wide), then the fewest that keep the same number of rows, so 4 cards sit 2 and 2 and 6 sit 3 and
+## 3; never fewer than 2 when 2 fit, so a lone card is as wide as its neighbours. Pure.
+static func columns_for(count: int, room: float) -> int:
+	var fit := clampi(int(floorf((room + GRID_GAP) / (MIN_CARD_W + GRID_GAP))), 1, MAX_COLS)
+	var rows := ceili(float(count) / float(fit))
+	if rows <= 0:
+		return mini(2, fit)
+	return maxi(ceili(float(count) / float(rows)), mini(2, fit))
+
+
+## The rows the Ships tab's grids hold for the hull ids in `order` in a row `room` pixels wide (the headings are not
+## counted). Pure.
+static func row_count(order: Array, room: float) -> int:
+	var rows := 0
+	for g: Dictionary in groups(order):
+		var n := (g["ids"] as Array).size()
+		rows += ceili(float(n) / float(columns_for(n, room)))
+	return rows
+
+
 ## Build the Ships tab's cards on hangar `h` (see HOW IT WORKS).
 static func build(h: Hangar) -> void:
-	# One card per hull, 2 per row. The card's description is made by
+	build_list(h, Ships.HANGAR_LIST)
+
+
+## Build the Ships tab's cards for the hull ids in `order` on hangar `h`: for each class of groups(), a heading and a grid
+## (columns_for() columns across the hangar's card row) of that class's cards. build() calls it with Ships.HANGAR_LIST; the
+## check tests/ships_grid_check.gd calls it with longer lists.
+static func build_list(h: Hangar, order: Array) -> void:
+	var room := h._card_width(1)
+	for group: Dictionary in groups(order):
+		var ids: Array = group["ids"]
+		h._content.add_child(UiKit.heading(String(group["heading"])))
+		_add_grid(h, ids, columns_for(ids.size(), room))
+
+
+## Add one grid of `cols` columns to hangar `h`, holding the cards of the hull ids `ids`.
+static func _add_grid(h: Hangar, ids: Array, cols: int) -> void:
+	# One card per hull of the group. The card's description is made by
 	# card_text(): the class, the hull's short text and the turn and stop times.
-	var g := h._grid(2)
-	var w := h._card_width(2)
-	for id: String in Ships.ORDER:
+	var g := h._grid(cols)
+	var w := h._card_width(cols)
+	for id: String in ids:
 		var d: Dictionary = Ships.HULLS[id]
 		var hid := id
 		h._make_card(g, "ship:" + id, String(d["label"]), card_text(id), w, func() -> void: buy(h, hid))
@@ -122,13 +187,16 @@ static func refresh_card(h: Hangar, c: CardButton, id: String, shop: bool, ts: T
 
 ## A ship card was clicked: buy hull `id` for hangar `h`'s pilot (only
 ## where we may shop). A refusal shows as a toast (a short message on
-## screen); a purchase plays the "buy" sound (Events.cue). Then refresh.
+## screen); a purchase plays the "buy" sound (Events.cue). A click on the hull they
+## already have buys nothing and plays none (the command is still sent: a recording
+## keeps its line). Then refresh.
 static func buy(h: Hangar, id: String) -> void:
 	if not h.can_shop():
 		return
+	var mine := h.profile.hull_id == id
 	var err := HumanCmd.run(h.world, "buy_hull", [id])
 	if err != "":
 		Events.toast.emit(err)
-	else:
+	elif not mine:
 		Events.cue.emit("buy", Vector2.ZERO)
 	h._refresh()

@@ -106,8 +106,11 @@ var armour_base := 0
 ## The part of armour_value that the pilot's gear adds, in whole points (0 = no gear).
 var armour_gear := 0
 ## True when the last hit() only glanced (the section was whole enough to turn the shot and
-## wore nothing). The parts behind the section read it: a glancing hit passes nothing to them.
+## wore nothing, unless glance_pct is set). The parts behind the section read it: a glancing hit passes nothing to them.
 var last_glance := false
+## The percent of what the curve lets through that a GLANCING hit still wears. 0 = a glance wears nothing (every ship with
+## damage_model off, and the mothership).
+var glance_pct := 0
 
 ## The weapon whose strength W is the small gun gear is measured against: gear of resist g
 ## adds the armour that makes a shot of this gun lose a share g at full armour.
@@ -203,7 +206,7 @@ func resize_pool(hull_points: float) -> void:
 ## The share, in percent, of the damage that reaches the hull that the hull always
 ## takes, however thick the armour (the floor of the curve). It binds only against
 ## heavy armour: a section that is black has no armour and no floor. A shot the curve
-## would cut below this floor glances (the hull takes the floor, the section wears nothing).
+## would cut below this floor glances (the hull takes the floor, the section wears nothing unless glance_pct is set).
 const FLOOR_PCT := 15
 
 ## Hit section `i` with a shot of strength `strength` (damage points; a beam counts
@@ -221,7 +224,8 @@ const FLOOR_PCT := 15
 ## so every hit from any weapon, however weak, passes whole: no floor, no cut.
 ## GLANCING (DESIGN.md armour section): a shot the curve would cut below the floor
 ## (by_curve < floor) on a section that still has armour glances: the hull takes the
-## floor and the section wears NOTHING (a_hp stays). No dice and no angle. The calibre is
+## floor and the section wears NOTHING (a_hp stays) unless glance_pct is set, when it wears that percent of by_curve
+## (at least 1 unit). No dice and no angle. The calibre is
 ## the shot's strength W (there is no separate calibre field: `strength` is the
 ## DamageInfo.strength, or the hit's own amount when that is 0); the thickness is A_eff.
 ## Before the 256ths rounding a shot glances on a whole section when
@@ -234,6 +238,9 @@ const FLOOR_PCT := 15
 func hit(i: int, strength: float, raw: float, now: float = -999.0) -> float:
 	last_glance = false
 	var ru := int(raw * float(UNITS_PER_POINT))
+	# A pilot ship with damage_model on (glance_pct set): the smallest hit still counts as a unit, so it wears.
+	if glance_pct > 0 and raw > 0.0:
+		ru = maxi(1, ru)
 	if ru <= 0 or i < 0 or i >= count:
 		return raw
 	var wu := maxi(1, int(strength * float(UNITS_PER_POINT)))
@@ -246,9 +253,13 @@ func hit(i: int, strength: float, raw: float, now: float = -999.0) -> float:
 	var held := a_hp[i]
 	var hull_u := mini(ru, maxi(by_curve, floor_u))
 	if held > 0 and by_curve < floor_u:
-		# A glancing shot: the floor goes through and the section is not worn.
+		# A glancing shot: the floor goes through and the section is not worn (unless glance_pct is set).
 		hull_u = mini(ru, floor_u)
 		last_glance = true
+		if glance_pct > 0:
+			a_hp[i] -= mini(maxi(1, by_curve * glance_pct / 100), held)
+			if a_hp[i] == 0:
+				breach_time[i] = now
 	else:
 		a_hp[i] -= mini(by_curve, held)
 		if held > 0 and a_hp[i] == 0:
@@ -371,8 +382,11 @@ func repair_armour(i: int, points: float) -> float:
 ## above its hull_max), and take the mended points off the wound counters: section
 ## `section` first (when it is a section), then the biggest wound, ties to the lower
 ## number. The armour is not touched: this is the hull's own repair call. Returns the
-## points really mended.
+## points really mended. It does nothing for a ship that dies by function (its hull is
+## the meter's picture and nothing heals it), the wounds included.
 func repair_hull(unit: Unit, points: float, section: int = -1) -> float:
+	if unit.by_function:
+		return 0.0
 	# Settle the counters to the hull as it is before it changes.
 	wounds(unit)
 	var healed := unit.heal(points)

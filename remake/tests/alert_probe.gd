@@ -206,17 +206,20 @@ func _priority() -> void:
 		["order_refused", Vector2i(9000, 1000)], ["squadron_under_attack", Vector2i(13000, 1000)], ["build_done", Vector2i(17000, 1000)],
 		["mothership_under_attack", Vector2i(1000, 5000)], ["cap_full", Vector2i(5000, 5000)], ["structure_under_attack", Vector2i(9000, 5000)],
 		["turret_lost", Vector2i(13000, 5000)], ["pilot_request", Vector2i(17000, 5000)], ["seat_open", null], ["module_done", null],
-		["squadron_lost", Vector2i(1000, 9000)], ["post_lost", Vector2i(5000, 9000)],
+		["squadron_lost", Vector2i(1000, 9000)], ["post_lost", Vector2i(5000, 9000)], ["attack_ended", null],
+		["siege_empty", Vector2i(9000, 9000)], ["squadron_breach", Vector2i(13000, 9000)], ["squadron_blocked", Vector2i(17000, 9000)], ["drone_wait", Vector2i(21000, 9000)],
 	]
 	for i in raised.size():
 		var kind := str(raised[i][0])
 		var data := {"reason": "money"} if kind == "order_refused" else {}
+		if kind == "squadron_blocked":
+			data = {"note": "Way blocked: Fighter"}  # a row only with its words
 		if kind == "post_lost":
 			_list().on_event({"kind": "post_state", "team": team, "pos": raised[i][1], "data": {"state": PostSite.DESTROYED}}, t - 20 + i)
 		else:
 			_raise(kind, raised[i][1], t - 20 + i, data)
 	var live := _list().live(t)
-	_check("priority: all 16 kinds of the list are alive", live.size() == AlertList.KINDS.size() and live.size() == 16, str(live.size()))
+	_check("priority: all 21 kinds of the list are alive", live.size() == AlertList.KINDS.size() and live.size() == 21, str(live.size()))
 	var sorted := true
 	var newest_first := true
 	for i in range(1, live.size()):
@@ -231,7 +234,7 @@ func _priority() -> void:
 	var order := PackedStringArray()
 	for a: Dictionary in live.slice(0, 7):
 		order.append(str(a["kind"]))
-	_check("priority: mothership, under fire (raised first, so after it), squadron, structure, then the losses newest first", ",".join(order) == "mothership_under_attack,ship_under_fire,squadron_under_attack,structure_under_attack,post_lost,squadron_lost,turret_lost", ",".join(order))
+	_check("priority: mothership, under fire (raised first, so after it), breach (raised last), squadron, structure, then the losses newest first", ",".join(order) == "mothership_under_attack,ship_under_fire,squadron_breach,squadron_under_attack,structure_under_attack,post_lost,squadron_lost", ",".join(order))
 	feed.refresh()
 	var shown := _shown()
 	var rows_ok := shown.size() == RtsUiCalls.ALERT_ROWS

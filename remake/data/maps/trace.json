@@ -35,7 +35,7 @@
     {"id": "h_bot_station", "lane": "bot", "pos": [7890, 41750]}
   ],
   "nodes": [
-    {"id": "h_j1", "name": "Halcyon Jungle 1", "kind": "jungle_team", "lane": "top", "quad": "tl", "pos": [7280, 17400], "value_milli": 1000, "slots": 1, "gate": "e_14"},
+    {"id": "h_j1", "name": "Halcyon Jungle 1", "kind": "jungle_team", "lane": "top", "quad": "tl", "pos": [7280, 17400], "value_milli": 1000, "slots": 1, "gate": "e_14", "via": [[7990, 19700], [7990, 18000]]},
     {"id": "h_j2", "name": "Halcyon Jungle 2", "kind": "jungle_team", "lane": "mid", "quad": "tl", "pos": [10880, 24870], "value_milli": 1000, "slots": 1, "gate": "e_08", "ore_moves": [[11234, 24735, 11250, 24640], [11053, 24746, 11070, 24610], [10808, 24717, 10660, 24650], [10739, 24930, 10580, 24970]]},
     {"id": "h_j3", "name": "Halcyon Jungle 3", "kind": "jungle_team", "lane": "mid", "quad": "bl", "pos": [22520, 28860], "value_milli": 1000, "slots": 1, "gate": "e_11", "ore_moves": [[22731, 28807, 22830, 28820]]},
     {"id": "h_j4", "name": "Halcyon Jungle 4", "kind": "jungle_team", "lane": "bot", "quad": "bl", "pos": [27720, 37320], "value_milli": 1000, "slots": 1, "gate": "e_03"}

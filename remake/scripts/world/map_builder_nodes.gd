@@ -74,9 +74,12 @@ func run() -> void:
 				for o: Dictionary in ores:
 					ore_list.append({"pos": o["pos"] if t == 0 else MapLayout.partner(o["pos"]), "r": o["r"]})
 				# "h_top" becomes "hal_top" or "cin_top", and "Halcyon Top"
-				# becomes "Halcyon Top" or "Cinder Top".
+				# becomes "Halcyon Top" or "Cinder Top". Vhorr's copy of a lane
+				# site stands on the partner lane, so its name says that lane.
 				var id: String = MapLayout.copy_id(str(nd["id"]), t)
 				var nm: String = str(nd["name"]).replace("Halcyon", Rules.TEAM_NAMES[t])
+				if t == 1 and MapLayout.is_lane_site_kind(kind):
+					nm = MapLayout.partner_site_name(nm, lane)
 				_add_node(id, nm, mp, kind, t, lane if t == 0 else MapLayout.partner_lane(lane), float(nd["value"]), sp, ore_list)
 				# Step 4: keep later rocks out of this node.
 				mb.node_keep.append({"c": mp, "r": MapLayout.NODE_RADIUS})

@@ -76,7 +76,7 @@ const SPREAD_MIN_DIST := 100.0
 ## spray's width is applied. The entries add up to 0, so the spray leans to neither side.
 const SPRAY := [0.9, -0.6, 0.3, -1.0, 0.7, -0.6, 1.0, -0.4, 0.5, -0.8]
 ## The bolt (the Lance): is a press that comes during the delay or the recharge kept for the end
-## of it? false = no, it does nothing and is forgotten (the user's choice). The one place that
+## of it? false = no, it does nothing and is forgotten. The one place that
 ## says so: _update_bolt() reads it once.
 const STORE_EARLY_PRESS := false
 ## The bolt's recharge counts as done when this little is left, so a recharge that is a whole
@@ -154,10 +154,18 @@ var _bolt_prev := false
 ## A press that came while the delay or the recharge ran and is kept for the end of it. Only used
 ## when STORE_EARLY_PRESS is true.
 var _bolt_stored := false
+## Set and cleared by Ship for a bolt or torpedo gun: true from a tick on which the gun was knocked out with fire held, until fire is
+## let go. While it is true the gun gets no trigger, so after a repair a shot or a run needs a new press.
+var out_latch := false
 ## Burst beams: seconds left in the current burst.
 var beam_on := 0.0
 ## Burst beams: seconds left of the rest between bursts.
 var beam_off := 0.0
+## The share of full work this gun's crew does (1.0 = full, and for every gun with no crew): it lengthens a gun's
+## reload and a burst beam's rest, never the damage of a shot or of a beam.
+var work := 1.0
+## The pace of a gun a drone is mending (ShipRepair); 1.0 always with damage_model off.
+var mend_work := 1.0
 ## True while the beam is drawn and dealing damage this tick.
 var beam_firing := false
 ## Where the beam ended this tick (world position): the first thing it hit,
@@ -311,7 +319,7 @@ func update(dt: float, aim_point: Vector2, trigger: bool, fire_mult: float, dmg_
 			# the torpedoes, so `fire` stays false for it.
 			angle = 0.0
 			if run != null:
-				run.tick(self, trigger, fire_mult, dmg_mult, range_mult, energy)
+				run.tick(self, trigger, fire_mult * mend_work, dmg_mult, range_mult, energy)
 			else:
 				fire = trigger
 		TURRET:
@@ -357,10 +365,31 @@ func update(dt: float, aim_point: Vector2, trigger: bool, fire_mult: float, dmg_
 		return
 	# Keep the overshoot (cd is <= 0 here) so guns fire at their true rate
 	# instead of rounding every interval up to whole ticks.
-	cd += 1.0 / maxf(0.01, float(def["rate"]) * fire_mult)
+	var pace := float(def["rate"]) * fire_mult
+	if owner.air_crew != null:
+		pace *= work
+	cd += 1.0 / maxf(0.01, pace * mend_work)
 	_shoot(dmg_mult * next_mult, range_mult, aim_at)
 	next_mult = 1.0
 	idle_t = 0.0
+
+
+## One tick of a gun at rest: a FIXED gun that is not a beam and has no torpedo run, with its trigger up. It leaves every
+## field as update() would (the same steps in the same order, less everything that can only happen on a pulled trigger),
+## so nothing here fires, pays or draws a random number. The owner asks the four questions itself at every call.
+## A change to update()'s steps for such a gun is made here too.
+func rest(dt: float, range_mult: float) -> void:
+	if cd > 0.0:
+		cd -= dt
+	engaged = false
+	if _spray_open > 0:
+		spray_up += dt
+		if spray_up >= _spray_wait:
+			spray_n = maxf(0.0, spray_n - dt * float(_spray_open) / _spray_settle)
+	if idle_boost:
+		idle_t += dt
+	range_now = reach * range_mult
+	angle = 0.0
 
 
 ## The self-aiming work of one tick, for an AUTO gun and for a battery gun whose side the reticle
@@ -521,6 +550,31 @@ func recharge_frac() -> float:
 	return clampf(_bolt_cd / _bolt_cd_full, 0.0, 1.0)
 
 
+## One tick while the gun is knocked out: it fires nothing. The clocks that only run down go on (the spray's settling, the cooldown,
+## the bolt's recharge, a burst beam's rest), and the bolt goes on reading the fire button "held", so that a release and a new press
+## made while out are not lost. "trigger" is what update() would get.
+func out_tick(dt: float, held: bool, trigger: bool) -> void:
+	# A torpedo gun's cooldown is its reload, which RunGun.pre() counts and writes on every tick: no second step here.
+	if run == null and cd > 0.0:
+		cd -= dt
+	if _spray_open > 0:
+		if trigger:
+			spray_up = 0.0
+		else:
+			spray_up += dt
+			if spray_up >= _spray_wait:
+				spray_n = maxf(0.0, spray_n - dt * float(_spray_open) / _spray_settle)
+	_bolt_prev = held
+	# A self-aiming gun forgets the torpedo it tracked: the slot may hold another one by the time of the repair.
+	target_torp = -1
+	if _bolt_cd > 0.0:
+		_bolt_cd -= dt
+		if _bolt_cd <= BOLT_EPS:
+			_bolt_cd = 0.0
+	if beam_off > 0.0:
+		beam_off -= dt
+
+
 ## Drop a bolt whose delay is running: no bolt, no energy spent, no recharge started. The ship
 ## calls this for a gun that is switched off, because an off gun is not updated and its delay
 ## would otherwise stand still.
@@ -592,12 +646,15 @@ func _bolt_discharge(fire_mult: float, dmg_mult: float, length: float, energy: E
 	var dmg: float = float(def["dmg"]) * dmg_mult
 	beam_end = w.combat.beam(owner, mp, dir, length, dmg, kind, bool(def.get("cuts", false)), float(def["strength"]))
 	w.projectiles.add_beam(mp, beam_end, owner.team, float(def.get("width", 3.0)), kind)
+	# The bolt's firing sound (--sim-only sends no cues: only the sound player listens to them).
+	if not Game.sim_only:
+		Events.cue.emit("lance_fire", mp)
 	beam_firing = true
 	engaged = true
 	idle_t = 0.0
 	# The recharge is its own count: cd and beam_on never rise, so the gun-kick reader does not
 	# take the bolt for a shot of the drawn gun.
-	_bolt_cd_full = float(def["recharge"]) / maxf(0.01, fire_mult)
+	_bolt_cd_full = float(def["recharge"]) / maxf(0.01, fire_mult * mend_work)
 	_bolt_cd = _bolt_cd_full
 
 
@@ -626,7 +683,9 @@ func _update_beam(dt: float, fire: bool, dmg_mult: float, length: float, energy:
 		# Count the burst down; when it ends, start the rest time.
 		beam_on -= dt
 		if beam_on <= 0.0:
-			beam_off = off_time
+			beam_off = off_time / mend_work
+			if owner.air_crew != null:
+				beam_off /= work
 			burst_mult = 1.0
 	elif not fire:
 		return

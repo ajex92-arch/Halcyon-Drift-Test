@@ -7,13 +7,12 @@ extends Node
 ## computer pilot's brain, and an enemy Fighter for team 1, and calls the
 ## brain's PilotSystems.set_energy_and_shields() by hand (the call PilotAI makes
 ## at the end of every think). First it compares the row with the numbers as
-## plain figures (energy skill 0.55, focus skill 0.6, low hull 0.4, far goal
+## plain figures (energy skill 0, focus skill 0, low hull 0.4, far goal
 ## 3,000, threat range 1,600). Then it plays the rules out:
-##   - energy: no request at skill 0.55, a request at 0.56 (a ship in no
-##     trouble, no target, its goal at hand asks for Balanced);
-##   - focus: no request at skill 0.6, a request at 0.61, with the enemy inside
-##     the threat range (a frigate is a large ship, so it needs no recent hit)
-##     and the ship's focus Balanced;
+##   - energy: a request at skill 0.5, the lowest seat's (a ship in no trouble, no target, its
+##     goal at hand asks for Balanced);
+##   - focus: a request at skill 0.5, with the enemy inside the threat range (a frigate is a
+##     large ship, so it needs no recent hit) and the ship's focus Balanced;
 ##   - low hull: at 39% hull (not just hit) the pilot asks for Thrusters, at 41%
 ##     for Balanced;
 ##   - far goal: with the goal 3,001 away the pilot asks for Thrusters, 2,999
@@ -90,6 +89,7 @@ func _make_ships() -> void:
 	world.profiles.append(e)
 	_enemy = world.launch(e)
 	_enemy.controller = null
+	_enemy.visible_mask = 0xFF
 
 
 ## Put the ship in its plain state (full hull, not hit, balanced shields, the
@@ -118,37 +118,29 @@ func _think() -> void:
 ## The row holds the plain numbers.
 func _check_numbers() -> void:
 	var rules := PilotEnergyRules.row(_brain.profile)
-	_expect(float(rules["energy_skill"]) == 0.55, "energy skill %s, wanted 0.55" % rules["energy_skill"])
-	_expect(float(rules["focus_skill"]) == 0.6, "focus skill %s, wanted 0.6" % rules["focus_skill"])
+	_expect(float(rules["energy_skill"]) == 0.0, "energy skill %s, wanted 0" % rules["energy_skill"])
+	_expect(float(rules["focus_skill"]) == 0.0, "focus skill %s, wanted 0" % rules["focus_skill"])
 	_expect(float(rules["low_hull"]) == 0.4, "low hull %s, wanted 0.4" % rules["low_hull"])
 	_expect(float(rules["far_goal"]) == 3000.0, "far goal %s, wanted 3000" % rules["far_goal"])
 	_expect(float(rules["threat_range"]) == 1600.0, "threat range %s, wanted 1600" % rules["threat_range"])
 	print("pilot_energy_rules_check: row %s" % [rules])
 
 
-## Energy routing is asked for above skill 0.55 only.
+## Energy routing is asked for by every pilot: at skill 0.5, the lowest seat's.
 func _check_energy_skill() -> void:
-	_reset(0.55)
+	_reset(0.5)
 	_think()
-	_expect(_ship.controls.energy_request == -1, "an energy request at skill 0.55")
-	_reset(0.56)
-	_think()
-	_expect(_ship.controls.energy_request == Rules.ENERGY_BALANCED, "energy request %d at skill 0.56, wanted Balanced" % _ship.controls.energy_request)
+	_expect(_ship.controls.energy_request == Rules.ENERGY_BALANCED, "energy request %d at skill 0.5, wanted Balanced" % _ship.controls.energy_request)
 
 
-## Shield focus is asked for above skill 0.6 only (enemy inside the threat
-## range, the ship's focus Balanced).
+## Shield focus is asked for by every pilot (enemy inside the threat range, the ship's focus
+## Balanced).
 func _check_focus_skill() -> void:
-	_reset(0.6)
+	_reset(0.5)
 	_enemy.global_position = _home + Vector2(500.0, 0.0)
 	world.registry.rebuild_hashes()
 	_think()
-	_expect(_ship.controls.focus_request == -1, "a focus request at skill 0.6")
-	_reset(0.61)
-	_enemy.global_position = _home + Vector2(500.0, 0.0)
-	world.registry.rebuild_hashes()
-	_think()
-	_expect(_ship.controls.focus_request != -1, "no focus request at skill 0.61 with an enemy at 500")
+	_expect(_ship.controls.focus_request != -1, "no focus request at skill 0.5 with an enemy at 500")
 
 
 ## Below 40% hull a pilot that was not just hit asks for Thrusters; above it,

@@ -4,10 +4,10 @@ extends RefCounted
 ## when its battery is loaded and nothing can punish a ship that cannot fire or use its shield.
 ##
 ## HOW IT WORKS: after every think, think() asks wants_vent(): the pilot must be skilled
-## enough (PilotVentRules vent_skill, the gate of its energy routing), must not be in a
+## enough (PilotVentRules vent_skill, a gate of its own since every pilot routes energy), must not be in a
 ## lockout or a Vent already, its battery's load (spent plus hard energy) must be at least
-## vent_load, the battery must be able to refill, and no enemy ship, turret or minion may be
-## within safe_range. Then it sets the Vent edge on the ship's controls, the same one the
+## vent_load, the battery must be able to refill, and no enemy ship, turret, minion, armed repair bay or mothership that
+## its team sees (a mothership: has ever seen) may be within safe_range. Then it sets the Vent edge on the ship's controls, the same one the
 ## human's key sets. Everything else (the quiet guns, the dark zones, the end of the Vent)
 ## is the ship's own business.
 ##
@@ -30,7 +30,8 @@ func _init(owner: PilotAI) -> void:
 	_ai_ref = weakref(owner)
 
 
-## Press Vent for this think if the rules say so (see HOW IT WORKS).
+## Press Vent for this think if the rules say so (see HOW IT WORKS). Every pilot and crew
+## counts only the enemies its team sees.
 func think(ship: Ship) -> void:
 	var brain := ai
 	if wants_vent(ship, brain.world, brain.skill, PilotVentRules.row(brain.profile)):
@@ -44,5 +45,8 @@ static func wants_vent(ship: Ship, world: World, skill: float, row: Dictionary) 
 		return false
 	if ship.energy.load_frac() < float(row["vent_load"]) or ship.energy.regen <= 0.0:
 		return false
-	var near := world.nearest_enemy(ship.global_position, float(row["safe_range"]), ship.team, func(u: Unit) -> bool: return u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION)
-	return near == null
+	var near := world.nearest_enemy(ship.global_position, float(row["safe_range"]), ship.team, func(u: Unit) -> bool: return u.visible_to(ship.team) and (u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION or (u.kind == Unit.K_BAY and not (u as RepairBay).mounts.is_empty())))
+	# Motherships are not in that search: measure to the enemy's hull, once our team has seen it, where the team
+	# knows it (TeamState.known_ems_hull_dist).
+	var ms := world.mothership(1 - ship.team)
+	return near == null and (ms == null or not ms.alive or (ms.seen_mask & (1 << ship.team)) == 0 or world.teams[ship.team].known_ems_hull_dist(ship.global_position) >= float(row["safe_range"]))

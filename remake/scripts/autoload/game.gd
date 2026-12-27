@@ -99,6 +99,17 @@ extends Node
 ##                                    Without them every match plays as always.
 ##                                    Read into Game.team_variants.
 ##                                    (FeatureRegistry.is_on_for())
+##   --tune=<name>:<number>,<name>:<number>
+##                                    test option: sets tuned numbers (Rules.TUNABLES) for this match, from its very
+##                                    start (before the nodes are made): ore_per_rock (1200), ore_regen (6),
+##                                    node_value_scale (1), passive_income (1.5), ore_treasury_share (0.6), escort_bonus
+##                                    (0.2) and turret_hull (1). A value is a finite number, at least 0, above 0 for
+##                                    ore_per_rock, node_value_scale and turret_hull, and at most 1 for ore_treasury_share and escort_bonus
+##                                    (shares of delivered ore). A pair that is not name:number, an unknown
+##                                    name, a value out of range, or any --tune in a match with the variant econ:play (whose
+##                                    install() would write over the tuned numbers: tune_clash()) stops the match at its start (FeatureRegistry,
+##                                    exit code 3). Without it every number is as it was. Read into Game.tune_pairs
+##                                    by read_tune_pairs(); WorldSetup puts them into Game.tunables.
 ##   --admiral-profile=<team>:<name>  the computer Admiral's profile for a team: standard, v0
 ##                                    (before RT5) or weak. <team> is 0, 1, aurelian, vhorr or
 ##                                    both; pairs are joined with ";" and a repeated option adds
@@ -118,6 +129,8 @@ extends Node
 ##                                    time. With team_view on (--admiral-set=both:team_view=1) a match must then be
 ##                                    identical to one with team_view off: it proves the plumbing. Changes no play
 ##                                    while team_view is off. In the replay header's opts= word. (TeamView)
+##   --ai-set=<name>=<value>[;...]    TEST ONLY: the computer players' own numbers (AiSet.TABLE); "0:" or "1:" before a name is
+##                                    one team. Given once. A bad part stops the run before any match (exit code 3). (AiSet)
 ##   --preset=none|within|pick        the rules, for tests and research: a
 ##                                    named --variant string
 ##                                    (CouncilPresets). The preset is
@@ -126,7 +139,9 @@ extends Node
 ##                                    Without it the match plays "pick"
 ##                                    (Council's pick), the standard rules.
 ##                                    "none" is the old standard rules (every
-##                                    variant at its default). No screen offers
+##                                    variant at its default). The damage model
+##                                    is a variant of its own and on by default:
+##                                    --variant=damage_model:off. No screen offers
 ##                                    the choice. An unknown name, or an empty
 ##                                    one ("--preset="), stops the match at
 ##                                    its start (FeatureRegistry, exit code
@@ -317,6 +332,11 @@ extends Node
 ##                                    normal window match too. Without a
 ##                                    name: user://halcyon_stats.json.
 ##                                    (main.gd, StatsRecorder)
+##   --ai-packet                      print the match as text rows into the run's
+##                                    output (tests/ai_packet.gd, which
+##                                    tools/ai_packet.py reads). It only watches
+##                                    and works in a match you play, a playback
+##                                    and a match between computers.
 ##   --feedback-dir=<folder>          where the note key (F9) puts its notes and
 ##                                    screenshots. Without it: user://feedback.
 ##                                    Tests use it so they never write among
@@ -335,7 +355,9 @@ extends Node
 ##                                    pilots, no jungle monster camps, no AI
 ##                                    admirals. (WorldSetup)
 ##   --map=<id>                       play on the map file data/maps/<id>.json
-##                                    instead of the standard map; an unknown or
+##                                    instead of the new map (a launch with no --map plays it; a --replay plays the
+##                                    map its log names, else the standard map; --map=standard plays the standard
+##                                    map); an unknown or
 ##                                    unusable id prints a reason and the standard
 ##                                    map is used. (WorldSetup)
 ##   --no-admiral-field               the computer admiral never takes the
@@ -343,7 +365,15 @@ extends Node
 ##                                    seat, so the economy is the same). For
 ##                                    tests that compare with and without
 ##                                    the trips. (AdmiralField)
-##   --net-role=host|client           with --test=net_lockstep_check: play one half
+##   --no-ms-memory                   computer players read the enemy
+##                                    mothership live again, instead of where
+##                                    their team saw it last ("false" and "0"
+##                                    leave the memory on). (TeamState)
+##   --no-siege-fleet                 the computer admiral's bought big ships
+##                                    take no part in its assault on the enemy
+##                                    mothership, as before ("false" and "0"
+##                                    leave them in). (TeamState)
+##   --net-role=host|client          with --test=net_lockstep_check: play one half
 ##                                    of a lockstep pair on this PC (the host
 ##                                    runs team 0's orders, the client team 1's,
 ##                                    both over 127.0.0.1 only). (net_lockstep_check)
@@ -379,6 +409,7 @@ extends Node
 ##                                    match log back instead of letting them
 ##                                    think, their field trips included (the
 ##                                    log's f lines); use the same seed.
+##                                    The log's preset and rules come with it.
 ##                                    (OrderQueue)
 ##   --det-extra                      tests/det_hash.gd prints one more line
 ##                                    after each hash line: orders carried
@@ -421,6 +452,8 @@ var restart_role := ""
 ## The command-line options: name (without the "--") -> value. "--seed=7"
 ## gives "seed" -> "7" (always text); a bare "--auto" gives "auto" -> true.
 var options := {}
+## Did "auto" come from --replay (the command line gave none)? forget_replay() then takes it out again.
+var replay_set_auto := false
 ## The hull the saving pilots save for (--pilot-save-for), "" for none. Read from `options`
 ## once, by pilot_save_target().
 var _save_hull := ""
@@ -473,6 +506,26 @@ var preset_error := ""
 ## (exit code 3), so a mistyped variant name never quietly plays other rules.
 ## The start screen shows the line and keeps its seat buttons off.
 var variant_error := ""
+## The tuned numbers --tune asked for (name -> number), read once from the options by read_tune_pairs(); WorldSetup puts
+## them into `tunables` when it empties them for a match. Empty without --tune.
+var tune_pairs := {}
+## Why --tune could not be used: "" when it could (or when none was given), else a line naming the first pair that is not
+## a name:number pair, whose name is not in TUNE_NAMES or whose number is out of range, or a --tune beside the variant econ:play
+## (tune_clash()). FeatureRegistry.install() then
+## refuses the match (exit code 3), so a mistyped number never quietly plays the default.
+var tune_error := ""
+## Why --ai-set cannot be used ("" when it can); main.start() then refuses.
+var ai_set_error := ""
+## True once a match was started in this run: the next one drops --ai-set (it sets one match).
+var _ai_set_used := false
+## The tuned numbers --tune may set (each is a row of Rules.TUNABLES that the game reads).
+const TUNE_NAMES := ["ore_per_rock", "ore_regen", "node_value_scale", "passive_income", "ore_treasury_share", "escort_bonus", "turret_hull"]
+## The names of TUNE_NAMES whose number must be above 0 (a rock with no ore, a node worth nothing or a turret with no
+## hull is not a setting); every other name allows 0.
+const TUNE_ABOVE_ZERO := ["ore_per_rock", "node_value_scale", "turret_hull"]
+## The names of TUNE_NAMES that are shares of delivered ore, so at most 1 (Economy pays the pilots 1 minus the treasury's
+## share, and the escorts split the escort share of the ore).
+const TUNE_SHARES := ["ore_treasury_share", "escort_bonus"]
 ## Feature hook: tuned numbers changed for this match, by name: name ->
 ## new value (for example "kill_base" -> 150.0). Empty (the default) =
 ## every number has its normal value. A feature module sets entries in its
@@ -520,6 +573,10 @@ var difficulty := Difficulty.DEFAULT
 ## FeatureRegistry.install() then refuses the match (exit code 3), so a typo never
 ## plays Medium by mistake.
 var difficulty_error := ""
+## --ai-level: each team's level in a match with no human (team 0 or 1 -> level id; Difficulty.team_level()).
+var ai_levels := {}
+## Why --ai-level could not be used, "" when it could: FeatureRegistry.install() then refuses the match (exit 3).
+var ai_level_error := ""
 ## The team the human plays for in the next match: Rules.HALCYON (Aurelian) or
 ## Rules.CINDER (Vhorr). It is Aurelian until --team names a team, or the start
 ## screen shows the remembered pick or the player chooses one (choose_team()). It
@@ -668,7 +725,14 @@ func _parse_options() -> void:
 	# Step 1a: --replay=<file> brings the settings its log was made with (the seed, the seat, the
 	# team, the rules, the test switches) for every option the command line did not give.
 	var typed_rules := options.has("variant") or options.has("preset")
+	var typed_auto := options.has("auto")
 	var replay_variants := ReplayOptions.fill(options)
+	replay_set_auto = not typed_auto and options.has("auto")
+	# The computer Admirals' replay (--admiral-replay) takes its recording's preset and rules too.
+	if replay_variants.is_empty():
+		replay_variants = ReplayOptions.recorded_rules(options)
+	# Step 1a2: a launch that named no map, and is no replay, plays the new map (the default; a --replay got its map from its log above).
+	fill_default_map(options)
 	# Step 1b: --sim-only (a bare switch; "--sim-only=0" or "=false" turns it
 	# off again) is read here once, into the plain variable `sim_only`, so
 	# the many places that check it need no lookup in `options`.
@@ -751,6 +815,7 @@ func _parse_options() -> void:
 	# named other rules.
 	if not replay_variants.is_empty() and not typed_rules:
 		variants = replay_variants
+	_apply_recorded_model()
 	if preset != "":
 		var pairs := CouncilPresets.variant_string(preset)
 		print("preset: %s = %s" % [preset, pairs if pairs != "" else "(every variant at its default)"])
@@ -758,8 +823,57 @@ func _parse_options() -> void:
 	# in `team_variants`. An unknown name sets team_variant_error, which
 	# FeatureRegistry turns into a refusal.
 	_read_team_variants()
+	# Step 3b: the tuned numbers of --tune (read_tune_pairs); a bare --tune gives "true", which is refused.
+	var tuned := read_tune_pairs(str(options.get("tune", "")))
+	tune_pairs = tuned["pairs"]
+	tune_error = str(tuned["error"])
+	# Step 3c: --tune in a match with the variant econ:play is refused too (tune_clash()): econ:play's install() would
+	# write over the tuned numbers.
+	if tune_error == "":
+		tune_error = tune_clash(tune_pairs)
+	# Step 3d: --ai-set (TEST ONLY). All of it or none.
+	AiSet.clear()
+	ai_set_error = AiSet.words_error(OS.get_cmdline_user_args())
+	if ai_set_error == "" and options.has("ai-set"):
+		ai_set_error = AiSet.take(str(options["ai-set"]))
+		if ai_set_error == "":
+			print("ai-set: %s" % AiSet.describe())
 	# Step 4: the computer Admiral's profile options (--admiral-profile, --admiral-set).
 	admiral_profile_error = AdmiralProfile.option_error(options)
+	# Step 4b: --ai-level (a test option). A bad value is kept as the error that refuses the match.
+	var al: Dictionary = read_ai_levels(str(options["ai-level"])) if options.has("ai-level") else {"levels": {}, "error": ""}
+	ai_levels = al["levels"]
+	ai_level_error = str(al["error"])
+
+
+## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay" and "deputy_hand" rules it was made with
+## (ReplayOptions.recorded_key()): one that names none was made before the standard rules had it on. Only a --variant that
+## names the rule itself wins over the recording. It covers what the recording's rules cannot carry over: a header without
+## a variants word or without the name, and a replay that is given other rules by hand.
+func _apply_recorded_model() -> void:
+	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand"]:
+		var recorded := ReplayOptions.recorded_key(options, key)
+		if recorded != "" and not str(options.get("variant", "")).contains(key + ":"):
+			variants[key] = recorded
+
+
+## --ai-level's text as {"levels": {team: level id}, "error": ""}: <team>:<level> with ";" between teams, a team
+## 0, 1, aurelian or vhorr, a level of Difficulty.ORDER. Any bad part gives no levels and one line of error.
+func read_ai_levels(text: String) -> Dictionary:
+	var out := {}
+	var bad := text.contains(" ") or text.contains(",")
+	for part: String in text.split(";"):
+		var bits := part.split(":")
+		var side := -1
+		if bits.size() == 2:
+			side = int(bits[0]) if bits[0] == "0" or bits[0] == "1" else Rules.team_from_name(bits[0])
+		if side < 0 or out.has(side) or not Difficulty.is_level(bits[1]):
+			bad = true
+		else:
+			out[side] = bits[1]
+	if bad:
+		return {"levels": {}, "error": "bad --ai-level \"%s\" (<team>:<level>[;<team>:<level>]; teams 0, 1, aurelian, vhorr; levels %s)" % [text, ", ".join(PackedStringArray(Difficulty.ORDER))]}
+	return {"levels": out, "error": ""}
 
 
 ## Build `variants`: start from Rules.VARIANT_DEFAULTS, then apply the pairs
@@ -802,6 +916,46 @@ func _apply_pairs(text: String) -> void:
 				variant_error = "unknown variant name \"%s\" (check its spelling)" % kv[0]
 		else:
 			variants[kv[0]] = kv[1]
+
+
+## Read the text of --tune, "name:number,name:number", into {"pairs": {name: number}, "error": ""}. A pair that is not
+## exactly name:number (an empty name or number, a third part, a word that is not a number), whose name is not in
+## TUNE_NAMES, or whose number is not finite, is below 0, is 0 for a name of TUNE_ABOVE_ZERO, or is
+## above 1 for ore_treasury_share or escort_bonus (TUNE_SHARES), is not kept; the first
+## such pair is named in "error". The empty text gives no pairs and no error. It takes the text as an argument so that a
+## check can try it on made-up text.
+func read_tune_pairs(text: String) -> Dictionary:
+	var pairs := {}
+	var error := ""
+	for pair in text.split(",", false):
+		var kv := pair.split(":")
+		var why := ""
+		if kv.size() != 2 or kv[0] == "" or not kv[1].is_valid_float():
+			why = "\"%s\" is not a name:number pair" % pair
+		elif not (kv[0] in TUNE_NAMES):
+			why = "unknown tuned number \"%s\" (the names are: %s)" % [kv[0], ", ".join(PackedStringArray(TUNE_NAMES))]
+		else:
+			var v := kv[1].to_float()
+			if is_nan(v) or is_inf(v) or v < 0.0 or (v == 0.0 and kv[0] in TUNE_ABOVE_ZERO) or (v > 1.0 and kv[0] in TUNE_SHARES):
+				why = "\"%s\" is out of range (a finite number, at least 0; above 0 for %s; at most 1 for %s)" % [pair, ", ".join(PackedStringArray(TUNE_ABOVE_ZERO)), ", ".join(PackedStringArray(TUNE_SHARES))]
+			else:
+				pairs[kv[0]] = v
+		if why != "" and error == "":
+			error = why
+	return {"pairs": pairs, "error": error}
+
+
+## Why --tune cannot be used in this match although each of its pairs is good, or "" when it can: the variant econ:play
+## (for the whole match, variant(), or for one team, variant_for(): the values FeatureRegistry installs a feature by, its
+## is_on() and is_on_for()) sets tuned numbers in its install(), which runs after WorldSetup
+## has put the --tune numbers in, so a tuned number would quietly lose. `pairs` is what read_tune_pairs() read; no pairs
+## never clash. _parse_options() calls it at its Step 3c; it only reads.
+func tune_clash(pairs: Dictionary) -> String:
+	if pairs.is_empty():
+		return ""
+	if variant("econ") == "play" or variant_for(0, "econ") == "play" or variant_for(1, "econ") == "play":
+		return "--tune cannot be used with econ:play (its install() sets tuned numbers over the --tune numbers)"
+	return ""
 
 
 ## Read --variant-team0 and --variant-team1 into `team_variants` (see there):
@@ -1198,10 +1352,50 @@ func choose_admiral_profile(p_name: String) -> bool:
 	return admiral_profile_error == ""
 
 
+## The map a launch plays when it names none: the new map (the map file data/maps/trace.json, the option --map=trace).
+const DEFAULT_MAP := "trace"
+
+
+## Put the default map into the launch options `opts` (under "map") unless the launch named a map (any --map, "standard"
+## included) or is a --replay: a replay takes the map its log names (ReplayOptions.fill() added it before this runs), and a
+## recording that names none was played on the standard map, which WorldSetup plays for an absent option. _parse_options()
+## calls it once, on `options`, after the replay fill; it takes the dictionary as an argument so that a check can try it on
+## made-up options. It is the only place the default is set: choose_map() changes the option later, and nothing writes it
+## to the settings file.
+func fill_default_map(opts: Dictionary) -> void:
+	if opts.has("map") or opts.has("replay"):
+		return
+	opts["map"] = DEFAULT_MAP
+
+
+## The player picked the map `id` on the start screen's MAP row: "standard" or "trace" (the new map). It sets
+## exactly the launch option --map: "trace" goes into options["map"], as --map=trace would; "standard" takes
+## the option away (WorldSetup.read_map_option() reads no option as the standard map, as it reads --map=standard).
+## WorldSetup.build() reads the option again at every match start. Not written to the settings file, so
+## every launch starts on the new map (fill_default_map) unless --map is given. Any other id changes nothing and returns
+## false.
+func choose_map(id: String) -> bool:
+	if id == "standard":
+		options.erase("map")
+		return true
+	if id == "trace":
+		options["map"] = "trace"
+		return true
+	return false
+
+
 ## The player switched "Show the computer's memory" on or off (`on`) on the start screen: use it for the coming match. It is a
 ## test option of this run only: nothing is written to the settings file.
 func choose_show_ai_memory(on: bool) -> void:
 	show_ai_memory = on
+
+
+## Called for each match: from the second on, --ai-set's numbers and its header option are gone.
+func ai_set_new_match() -> void:
+	if _ai_set_used:
+		AiSet.clear()
+		options.erase("ai-set")
+	_ai_set_used = true
 
 
 ## Start the match again in seat `role` (the pause menu's Restart): the same
@@ -1219,6 +1413,16 @@ func restart_match(role: String) -> void:
 func quit_to_start() -> void:
 	restart_role = ""
 	_load_main_scene_again()
+
+
+## Take the recording out of the run (a refused playback): the next match is neither played nor checked against it, and
+## an "auto" that only --replay brought goes with it, so that "Quit to start" shows the start screen.
+func forget_replay() -> void:
+	options.erase("replay")
+	options.erase("admiral-replay")
+	if replay_set_auto:
+		options.erase("auto")
+	replay_set_auto = false
 
 
 ## Forget the running match, lift the pause and load the main scene again (what

@@ -2,7 +2,10 @@ class_name ShipSystems
 extends RefCounted
 ## WHAT THIS IS: the live parts of one ship: the health of each gun, engine pod and sensor
 ## that ShipParts lists for its hull, which of them are offline and when they come back. One
-## is made for each ship of the four big hulls in Ship.setup(), only while Rules.parts_on().
+## is made for each ship of the four big hulls in Ship.setup(), only while Rules.parts_on(); with
+## the rule variant damage_model "on" the corvettes and small craft get one too (`big` is false).
+## A small craft has one "engine" (the pods' factors), a "booster" (no boost while it is out) and a
+## "cockpit" (no effect on the flying; the craft dies when it is out, Ship.after_hit()).
 ## It keeps whole numbers only: health in units of 1/256 point, time in ticks (60 a second) that
 ## it counts itself, once for each call of tick(); it never reads the match clock and uses no
 ## random numbers.
@@ -18,7 +21,7 @@ extends RefCounted
 ##     through it. A glancing hit passes nothing.
 ##   - A part at 0 goes offline: it takes nothing while it is out, after DELAY_TICKS it climbs
 ##     to CLIMB_PCT percent of its health over its climb time, and is then online again.
-##     The climb runs whatever the crew does. A part's state is WORKING (half its health or
+##     The climb stands still while the ship's own crew is too thin to repair (damage_model). A part's state is WORKING (half its health or
 ##     more), DEGRADED (less than half, above 0) or OFF (offline).
 ##   - The effects read state(): a gun that is OFF does not fire and a DEGRADED one fires at
 ##     half rate (Ship._weapons); the engine pods set the thrust, top speed and turning of the
@@ -58,18 +61,33 @@ var hp := PackedInt32Array()
 var offline := PackedByteArray()
 ## The tick at which the part went offline.
 var since := PackedInt32Array()
+## Ticks an offline part's climb stood still, one for each part; empty until a climb first does.
+var climb_held := PackedInt32Array()
 ## The ticks counted so far (one for each tick() call).
 var tick_n := 0
 ## True when some part changed state (the ship works its numbers out again, and clears it).
 var dirty := false
+## True when the ship was made with the rule variant damage_model "on": only then do the clocks of a knocked-out gun go on (Ship._weapons).
+var model := false
 ## The index of the left pod in rows, -1 when there is none.
 var pod_l := -1
 ## The index of the right pod in rows, -1 when there is none.
 var pod_r := -1
 ## The index of the sensor in rows, -1 when there is none.
 var sensor := -1
-## For each mount of the hull row, the index of its part in rows (-1 for none).
+## The index of a small craft's single engine in rows, -1 when there is none.
+var engine := -1
+## The index of a small craft's booster in rows, -1 when there is none.
+var booster := -1
+## The index of a small craft's cockpit in rows, -1 when there is none.
+var cockpit := -1
+## False on the lists that exist only under damage_model: no captain hold, no aim, no rings.
+var big := true
+## For each mount of the fitted ship (a part row's "fit", else its "mount"), the index of its part in rows (-1 for none).
 var mount_part := PackedInt32Array()
+## What ShipMeter needs of each part, worked out at its first reading (the rows never change after make()): three
+## numbers a part, its reading (0 Mobility, 1 Firepower, 2 Survival, -1 none), its weight there and its full health.
+var meter_rows := PackedInt32Array()
 ## The part the most recent direct hit (path 1) reached, as an index in rows, -1 for none. Tests read it.
 var last_hit := -1
 ## The strike craft pilots now aiming at one of the parts: each entry is [pilot uid, pilot team, part
@@ -99,12 +117,18 @@ static func make(part_rows: Array) -> ShipSystems:
 				s.pod_r = i
 			"sensor":
 				s.sensor = i
-		top = maxi(top, int(row["mount"]))
+			"engine":
+				s.engine = i
+			"booster":
+				s.booster = i
+			"cockpit":
+				s.cockpit = i
+		top = maxi(top, int(row.get("fit", row["mount"])))
 	s.mount_part.resize(top + 1)
 	for k in top + 1:
 		s.mount_part[k] = -1
 	for i in n:
-		var m := int((part_rows[i] as Dictionary)["mount"])
+		var m := int((part_rows[i] as Dictionary).get("fit", (part_rows[i] as Dictionary)["mount"]))
 		if m >= 0:
 			s.mount_part[m] = i
 	return s
@@ -134,7 +158,7 @@ func state(i: int) -> int:
 	return DEGRADED
 
 
-## The state of the part of mount number `mount_index` (an index in the hull row's mounts); a mount
+## The state of the part of mount number `mount_index` (an index in the ship's fitted mounts); a mount
 ## with no part (one a module added) is WORKING.
 func mount_state(mount_index: int) -> int:
 	if mount_index < 0 or mount_index >= mount_part.size():
@@ -148,29 +172,52 @@ func is_offline(i: int) -> bool:
 	return i >= 0 and i < rows.size() and offline[i] != 0
 
 
+## Field repair: put `units` of health back on part `i`. A part that was offline works again at half health.
+func mend(i: int, units: int) -> void:
+	if i < 0 or i >= rows.size() or units <= 0:
+		return
+	var was := state(i)
+	var top := int((rows[i] as Dictionary)["hp_max"])
+	hp[i] = mini(top, hp[i] + units)
+	if offline[i] != 0 and hp[i] * 2 >= top:
+		offline[i] = 0
+	if state(i) != was:
+		dirty = true
+
+
 ## Count one tick and bring offline parts back: after DELAY_TICKS the health climbs to CLIMB_PCT
 ## percent of the part's full health over its climb time, and the part is online again at the end.
-## Returns true when some part came back (so the ship works its numbers out again).
-func tick() -> bool:
+## Returns true when some part came back; a part other than the cockpit also sets "dirty", so the ship works its numbers out again.
+## With `own_hands` false (the crew too thin to repair) no climb moves on.
+func tick(own_hands: bool = true) -> bool:
 	tick_n += 1
+	# Nearly always every part is online and nothing below has work. (Asked of the array, not a flag: many places write it.)
+	if offline.count(0) == offline.size():
+		return false
 	var back := false
 	for i in rows.size():
 		if offline[i] == 0:
 			continue
-		var k := tick_n - since[i] - ShipParts.DELAY_TICKS
+		if not own_hands:
+			if climb_held.is_empty():
+				climb_held.resize(rows.size())
+				climb_held.fill(0)
+			climb_held[i] += 1
+			continue
+		var k := tick_n - since[i] - (0 if climb_held.is_empty() else climb_held[i]) - ShipParts.DELAY_TICKS
 		if k <= 0:
 			continue
 		var row: Dictionary = rows[i]
 		var climb := int(row["climb"])
 		var top := int(row["hp_max"]) * ShipParts.CLIMB_PCT / 100
 		if k >= climb:
-			hp[i] = top
+			hp[i] = maxi(hp[i], top)
 			offline[i] = 0
 			back = true
+			if int(row["cls"]) != ShipParts.CLASS_COCKPIT:
+				dirty = true
 		else:
-			hp[i] = int(row["hp_max"]) * ShipParts.CLIMB_PCT * k / (100 * climb)
-	if back:
-		dirty = true
+			hp[i] = maxi(hp[i], int(row["hp_max"]) * ShipParts.CLIMB_PCT * k / (100 * climb))
 	return back
 
 
@@ -179,10 +226,19 @@ func tick() -> bool:
 func climb_fraction(i: int) -> float:
 	if i < 0 or i >= rows.size() or offline[i] == 0:
 		return 1.0
-	var k := tick_n - since[i] - ShipParts.DELAY_TICKS
+	var k := tick_n - since[i] - (0 if climb_held.is_empty() else climb_held[i]) - ShipParts.DELAY_TICKS
 	if k <= 0:
 		return 0.0
 	return minf(1.0, float(k) / float(int((rows[i] as Dictionary)["climb"])))
+
+
+## The ticks until part `i` is online again, by the sum in climb_fraction(); 0 for a part that is online. A crew too
+## thin to repair moves no climb on.
+func back_in(i: int) -> int:
+	if i < 0 or i >= rows.size() or offline[i] == 0:
+		return 0
+	var k := tick_n - since[i] - (0 if climb_held.is_empty() else climb_held[i]) - ShipParts.DELAY_TICKS
+	return maxi(0, int((rows[i] as Dictionary)["climb"]) - k)
 
 
 ## Take `loss` units off part `i` (never below 0). At 0 the part goes offline now. Returns the part's
@@ -195,7 +251,10 @@ func _wear(i: int, loss: int) -> int:
 		hp[i] = 0
 		offline[i] = 1
 		since[i] = tick_n
-	if state(i) != before:
+		if not climb_held.is_empty():
+			climb_held[i] = 0
+	# The cockpit changes no flight number (only the meter reads it), so it asks for no refresh.
+	if state(i) != before and int((rows[i] as Dictionary)["cls"]) != ShipParts.CLASS_COCKPIT:
 		dirty = true
 	return take
 
@@ -230,11 +289,16 @@ func direct_hit(local: Vector2, host: int, armour: ArmourSections, strength: flo
 	if pick < 0:
 		return raw
 	var ru := int(raw * float(ArmourSections.UNITS_PER_POINT))
+	# With damage_model on no hit rounds away: the smallest one wears its part by a unit.
+	if model and raw > 0.0:
+		ru = maxi(1, ru)
 	if ru <= 0:
 		return raw
 	var wu := maxi(1, int(strength * float(ArmourSections.UNITS_PER_POINT)))
 	var plate := int((rows[pick] as Dictionary)["plate"])
 	var loss := ru * wu / (wu + plate)
+	if model:
+		loss = maxi(1, loss)
 	last_hit = pick
 	var held := hp[pick]
 	_wear(pick, loss)
@@ -253,6 +317,8 @@ func share(section: int, through: float, glanced: bool, armour: ArmourSections) 
 		return
 	var du := int(through * float(ArmourSections.UNITS_PER_POINT))
 	var each := du * ShipParts.SHARE_PCT / 100
+	if model:
+		each = maxi(1, each)
 	if each <= 0:
 		return
 	var black := armour != null and armour.is_black(section)
@@ -261,6 +327,8 @@ func share(section: int, through: float, glanced: bool, armour: ArmourSections) 
 		if offline[i] != 0 or int(row["sec"]) != section:
 			continue
 		var cls := int(row["cls"])
+		if cls == ShipParts.CLASS_COCKPIT:
+			continue  # hit_cockpit() does it
 		if cls == ShipParts.CLASS_LIGHT:
 			# An exposed one has its own plate and is hit directly; a covered one takes the share
 			# while its section holds (once it is black, it was hit directly).
@@ -269,28 +337,41 @@ func share(section: int, through: float, glanced: bool, armour: ArmourSections) 
 		_wear(i, each)
 
 
+## A small craft's cockpit takes `units` of damage (Ship.after_hit() works them out).
+func hit_cockpit(units: int) -> void:
+	if cockpit >= 0 and offline[cockpit] == 0:
+		_wear(cockpit, units)
+
+
 ## The thrust factor of the pod in state `s`.
 static func pod_thrust(s: int) -> float:
 	return float(POD_THRUST[s])
 
 
-## The mean thrust factor of the two pods (1.0 for a ship with none).
+## The thrust factor of the single engine, else the mean of the two pods (1.0 for a ship with none).
 func thrust_factor() -> float:
+	if engine >= 0:
+		return pod_thrust(state(engine))
 	if pod_l < 0 or pod_r < 0:
 		return 1.0
 	return (pod_thrust(state(pod_l)) + pod_thrust(state(pod_r))) * 0.5
 
 
-## The mean top speed and turning factor of the two pods (1.0 for a ship with none).
+## The top speed and turning factor of the single engine, else the mean of the two pods (1.0 for none).
 func speed_factor() -> float:
+	if engine >= 0:
+		return float(POD_SPEED[state(engine)])
 	if pod_l < 0 or pod_r < 0:
 		return 1.0
 	return (float(POD_SPEED[state(pod_l)]) + float(POD_SPEED[state(pod_r)])) * 0.5
 
 
-## Scale the engine numbers of `ship` by its pods: f_accel by the mean thrust, f_max and f_turn by the
-## mean speed factor. Reverse and side thrust are not pods and keep their numbers. ShipStats calls it.
+## Scale the engine numbers of `ship` by its pods or engine: f_accel by the thrust, f_max and f_turn by
+## the speed factor. Reverse and side thrust keep their numbers. A booster that is out takes the boost
+## away. ShipStats calls it.
 func apply_pods(ship: Ship) -> void:
+	if booster >= 0 and state(booster) == OFF:
+		ship.can_boost = false
 	var t := thrust_factor()
 	var v := speed_factor()
 	if t == 1.0 and v == 1.0:
@@ -350,8 +431,10 @@ func sensor_slew() -> float:
 
 ## True while a computer captain should hold: one of the two pods is offline (including its climb back
 ## to the CLIMB_PCT line) and ShipParts.CAPTAIN_HOLD_S seconds have not passed since it went out. A ship
-## with both pods online does not hold.
+## with both pods online does not hold. Never true on a list that is not `big` (the corvettes' too).
 func captain_holds() -> bool:
+	if not big:
+		return false
 	for p in [pod_l, pod_r]:
 		if p >= 0 and offline[p] != 0 and float(tick_n - since[p]) < ShipParts.CAPTAIN_HOLD_S * 60.0:
 			return true

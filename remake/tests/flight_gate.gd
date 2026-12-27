@@ -22,6 +22,11 @@ extends Node
 ## state. When the match ends, or at --secs, it prints one
 ## "FLIGHT_GATE_JSON {...}" line just before pilot_audit prints its own, and
 ## pilot_audit then quits.
+## Which ships count: "reach_s", "reach_first" and "bigs" are the ships
+## pilot_audit counts as a pilot's (_is_pilot_ship()). Bought ships and
+## wingmen (crews) have series of their own, "crew_reach_s" and "crew_bigs".
+## The first line printed says "counting=2"; a log without it has both mixed
+## in "reach_s" and "bigs".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the
 ## folder that holds remake/):
@@ -56,6 +61,10 @@ var _ms_low := [1.0, 1.0]
 var _reach_s := [{}, {}]
 ## The game time of the first such moment for each team, or -1.
 var _reach_first := [-1.0, -1.0]
+## _reach_s for the crews' big ships (bought ships and wingmen).
+var _crew_reach_s := [{}, {}]
+## _bigs for the crews' big ships.
+var _crew_bigs := {}
 ## Per seat, key "team:slot": role, lane, t_launch (first time in space) and
 ## t_near (first time within NEAR_R of its lane's Crossing), -1 = not yet.
 var _seats := {}
@@ -71,6 +80,7 @@ func setup(w: World) -> void:
 	secs = float(Game.opt("secs", 1500.0))
 	if Game.opt("late", false):
 		secs += LateGame.START
+	print("flight_gate: counting=2 (reach_s and bigs are pilots' ships only; crews are in crew_reach_s and crew_bigs)")
 	Events.match_over.connect(_on_match_over)
 	_audit = PilotAuditScript.new()
 	# pilot_audit runs after us in every tick, so our line comes first.
@@ -96,7 +106,8 @@ func _physics_process(dt: float) -> void:
 	if world.time >= secs or world.phase != "play":
 		print("FLIGHT_GATE_JSON ", JSON.stringify({"time": snappedf(world.time, 1.0), "phase": world.phase, "winner": world.winner,
 			"reason": _reason, "ms_low": [snappedf(_ms_low[0], 0.001), snappedf(_ms_low[1], 0.001)],
-			"reach_s": _reach_s, "reach_first": _reach_first, "seats": _seats.values(), "bigs": _bigs.values()}))
+			"reach_s": _reach_s, "reach_first": _reach_first, "seats": _seats.values(), "bigs": _bigs.values(),
+			"counting": 2, "crew_reach_s": _crew_reach_s, "crew_bigs": _crew_bigs.values()}))
 		set_physics_process(false)
 
 
@@ -116,9 +127,10 @@ func _look() -> void:
 		if ems == null or not ems.alive:
 			continue
 		if ems.hull_dist(s.global_position) <= PilotTargeting.main_reach(s):
-			var by_hull: Dictionary = _reach_s[s.team]
+			var mine: bool = _audit.call("_is_pilot_ship", s)
+			var by_hull: Dictionary = _reach_s[s.team] if mine else _crew_reach_s[s.team]
 			by_hull[s.hull_id] = float(by_hull.get(s.hull_id, 0.0)) + 0.5
-			if _reach_first[s.team] < 0.0:
+			if mine and _reach_first[s.team] < 0.0:
 				_reach_first[s.team] = snappedf(world.time, 0.1)
 	_look_seats()
 	_look_bigs()
@@ -154,9 +166,10 @@ func _look_bigs() -> void:
 		if not s.alive or not (s.controller is PilotAI) or s.size_class < Rules.SIZE_MEDIUM:
 			continue
 		var key := str(s.get_instance_id())
-		if not _bigs.has(key):
-			_bigs[key] = {"hull": s.hull_id, "team": s.team, "t_launch": snappedf(world.time, 0.1), "t_lane": -1.0}
-		var r: Dictionary = _bigs[key]
+		var series: Dictionary = _bigs if _audit.call("_is_pilot_ship", s) else _crew_bigs
+		if not series.has(key):
+			series[key] = {"hull": s.hull_id, "team": s.team, "t_launch": snappedf(world.time, 0.1), "t_lane": -1.0}
+		var r: Dictionary = series[key]
 		if float(r["t_lane"]) >= 0.0:
 			continue
 		var brain := s.controller as PilotAI

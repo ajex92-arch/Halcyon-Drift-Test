@@ -207,14 +207,27 @@ func run() -> void:
 	check("option on: the tooltip says it in words and what it ignores", str(card_on["tip"]).contains(WinOdds.words(want_mark)) and str(card_on["tip"]).contains("a guess from ship sizes only") and str(card_on["tip"]).contains("missiles, armour sections and energy routing"), str(card_on["tip"]))
 	var card := _card_of(army, 1)
 	check("option on: the shown card carries the mark", card.data.get("odds", "") == want_mark)
-	# An unchanged snapshot writes nothing; a changed mark does.
+	# With only the tip changed the tooltip follows and nothing drawn is written again; a changed mark writes the card.
+	# The view's beat is held meanwhile, so that no refresh of its own writes the card between two looks.
+	view.set_process(false)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var same: Dictionary = card.data.duplicate()
 	same["tip"] = "changed"
+	var sig0: String = card._shown
+	var drawn0 := card.draws
 	card.show_data(same)
-	check("card: an unchanged snapshot writes nothing", card.tooltip_text != "changed")
-	same["odds"] = ""
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("card: a new tip alone reaches the tooltip", card.tooltip_text == "changed")
+	check("card: a new tip alone draws nothing again", card._shown == sig0 and card.draws == drawn0, "%d draws" % (card.draws - drawn0))
+	var other := "loss" if want_mark != "loss" else "win"
+	same["odds"] = other
 	card.show_data(same)
-	check("card: a changed mark writes the card", card.tooltip_text == "changed" and card.data["odds"] == "")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check("card: a changed mark is on the card and draws it again", card._shown != sig0 and card.data["odds"] == other and card.draws > drawn0, "%d draws" % (card.draws - drawn0))
+	view.set_process(true)
 	view.refresh()
 	# Every sign of the mark draws, and the three differ in shape.
 	var draws0 := card.draws

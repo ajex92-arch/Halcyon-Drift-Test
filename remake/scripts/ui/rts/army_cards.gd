@@ -202,7 +202,7 @@ func _entry(kind: String, ids: Array[int], info: Dictionary, picked: Array[int],
 		hulls[rec.hull_id] = int(hulls.get(rec.hull_id, 0)) + 1
 		danger = danger or _attacked.has(id)
 		all_picked = all_picked and picked.has(id)
-		lines.append("%s  %d/%d  %s  %d%%" % [_tag_of(rec.hull_id), int(d["alive"]), int(d["max"]), str(SelectionPanel.STATE_WORDS[clampi(rec.state, 0, SelectionPanel.STATE_WORDS.size() - 1)]), int(100.0 * float(d["hull"]) / float(d["max"]))])
+		lines.append("%s  %d/%d  %s  %d%%" % [_tag_of(rec.hull_id), int(d["alive"]), int(d["max"]), str(SelectionPanel.STATE_WORDS[clampi(rec.state, 0, SelectionPanel.STATE_WORDS.size() - 1)]), int(100.0 * float(d["hull"]) / float(maxi(1, int(d["alive"]))))])
 	var main := hull_id
 	if main == "":
 		var best := 0
@@ -225,7 +225,7 @@ func _entry(kind: String, ids: Array[int], info: Dictionary, picked: Array[int],
 		odds = "" if mark == "none" else mark
 	if odds != "":
 		tip += " %s against the enemy ships your team sees near it: a guess from ship sizes only; it ignores missiles, armour sections and energy routing." % WinOdds.words(odds)
-	return {"kind": kind, "key": key, "tag": tag, "count": "%d sq · %d/%d" % [ids.size(), alive, bought], "state": _top_sign(signs), "hull": hull / float(maxi(1, bought)),
+	return {"kind": kind, "key": key, "tag": tag, "count": "%d sq · %d/%d" % [ids.size(), alive, bought], "state": _top_sign(signs), "hull": hull / float(maxi(1, alive)),
 		"danger": danger, "picked": all_picked, "tip": tip, "ids": ids, "n": n, "code": _key_code(n), "lines": lines, "odds": odds,
 		"head": "%s %s  %d sq  %d/%d ships" % [key, tag, ids.size(), alive, bought]}
 
@@ -259,7 +259,7 @@ func _idle_entry(info: Dictionary, picked: Array[int]) -> Dictionary:
 	for id in ids:
 		if info.has(id):
 			var d: Dictionary = info[id]
-			lines.append("%s  %d/%d  idle  %d%%" % [_tag_of((d["rec"] as Squad).hull_id), int(d["alive"]), int(d["max"]), int(100.0 * float(d["hull"]) / float(d["max"]))])
+			lines.append("%s  %d/%d  idle  %d%%" % [_tag_of((d["rec"] as Squad).hull_id), int(d["alive"]), int(d["max"]), int(100.0 * float(d["hull"]) / float(maxi(1, int(d["alive"]))))])
 	var key := KeyMap.first_key("home", "idle_next")
 	var all_picked := not ids.is_empty()
 	for id in ids:

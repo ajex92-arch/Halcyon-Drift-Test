@@ -277,7 +277,7 @@ func seal_tight_gaps() -> int:
 	# the new sizes. Redraw the chunks, whose outlines changed.
 	queries.reset_clear()
 	for key in chunks:
-		(chunks[key] as AsteroidFieldChunk).queue_redraw()
+		(chunks[key] as AsteroidFieldChunk).remake()
 	return sealed
 
 
@@ -297,7 +297,7 @@ func _resize(i: int, r1: float) -> void:
 
 
 ## Remove rock `i` for good: mark it dead, take its collision circle out
-## of the physics world, redraw its chunk and send rock_destroyed. Does
+## of the physics world, take it out of its chunk's picture and send rock_destroyed. Does
 ## nothing if it is already gone.
 func destroy(i: int) -> void:
 	if alive[i] == 0:
@@ -307,7 +307,7 @@ func destroy(i: int) -> void:
 	PhysicsServer2D.body_set_space(bodies[i], RID())
 	var key := Vector2i(int(pos[i].x / CHUNK), int(pos[i].y / CHUNK))
 	if chunks.has(key):
-		(chunks[key] as AsteroidFieldChunk).queue_redraw()
+		(chunks[key] as AsteroidFieldChunk).drop(i)
 	rock_destroyed.emit(i)
 
 

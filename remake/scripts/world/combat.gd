@@ -88,6 +88,13 @@ func _init(w: World) -> void:
 	beam_area = CombatBeamArea.new(self)
 
 
+## Let the beam part forget this Combat: each holds the other, so without this neither is ever
+## freed after a match. World calls it last as it leaves the tree; no beam or blast after it.
+func release() -> void:
+	if beam_area != null:
+		beam_area.combat = null
+
+
 ## Hurt `target` with the hit described by `info` (see steps 1-7 at the top
 ## of this file). Returns the damage the hull took: 0 when the shields
 ## soaked it all, or when nothing happened. Missing and dead targets are
@@ -113,6 +120,7 @@ func apply_damage(target: Unit, info: DamageInfo) -> float:
 	target.log_damage(info, amount)
 	if info.source_profile != null:
 		(info.source_profile as PilotProfile).damage_done += amount
+		(info.source_profile as PilotProfile).dealt_at = world.time
 	# Turret aggro rule: remember that this attacker hurt a pilot ship, when
 	# and where. Turrets and minions near the victim then prefer to shoot it.
 	if target.kind == Unit.K_SHIP and info.source != null and is_instance_valid(info.source):

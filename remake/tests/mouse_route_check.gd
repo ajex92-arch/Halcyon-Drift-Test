@@ -163,18 +163,46 @@ func _shields() -> void:
 
 # --- 3. kit and assist -----------------------------------------------------------------------------
 
+## Hurt the ship so that a repair kit has work. With damage_model on the hull number is only a picture of the parts, so an armour
+## side is shot black; the kit drone of the press before is put away first (one kit works on a ship at a time). Without it the hull is halved.
+func _hurt_ship() -> void:
+	var s := _ship()
+	if not s.by_function:
+		s.hull = s.hull_max * 0.5
+		return
+	_put_away_drones()
+	s.armour.a_hp[0] = 0
+
+
+## The ship whole again, as _hurt_ship() found it.
+func _mend_ship() -> void:
+	var s := _ship()
+	if not s.by_function:
+		s.hull = s.hull_max
+		return
+	_put_away_drones()
+	s.armour.a_hp[0] = s.armour.a_max[0]
+
+
+## Remove the ship's repair kit drones.
+func _put_away_drones() -> void:
+	for d: RepairDrone in _ship().kit_drones:
+		if is_instance_valid(d) and d.alive:
+			world.combat.kill_silently(d)
+
+
 ## The repair kit and flight assist, by key and by click.
 func _kit_and_assist() -> void:
 	world.human.inventory[0] = {"id": Items.KIT["id"], "count": 3}
 	for by_click: bool in [false, true]:
 		var before := world.human.kit_count()
-		_ship().hull = _ship().hull_max * 0.5
+		_hurt_ship()
 		if by_click:
 			await _click("use_kit")
 		else:
 			await _key_tap("use_kit")
 		_check(world.human.kit_count() == before - 1, "a repair kit is used by %s (%d -> %d)" % ["click" if by_click else "key", before, world.human.kit_count()])
-	_ship().hull = _ship().hull_max
+	_mend_ship()
 	for by_click: bool in [false, true]:
 		var was := _ship().assist
 		if by_click:

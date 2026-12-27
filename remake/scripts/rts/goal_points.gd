@@ -123,7 +123,7 @@ static func minion_places(w: World, team: int, lane: String) -> Array:
 ## moved back out of every enemy lane turret's reach that none of our minions stands within reach of
 ## (AdmiralPosture.clear_of_reach, the fleet's own rule). With no wave out it is our foremost turret or post on
 ## the lane (the squadron waits for a wave); with no enemy structure left on the lane it is the lane's far
-## end, kept SquadronRules.MOTHERSHIP_KEEP clear of the enemy mothership.
+## end, kept SquadronRules.MOTHERSHIP_KEEP clear of where the team knows the enemy mothership (TeamState.known_ems).
 static func push_point(w: World, team: int, lane: String) -> Vector2:
 	var enemy := Rules.enemy_of(team)
 	var pts := lane_line(team, lane)
@@ -134,10 +134,10 @@ static func push_point(w: World, team: int, lane: String) -> Vector2:
 		return lane_anchor(w, team, lane)
 	var p := Util.polyline_at(pts, minf(fs + SquadronRules.PUSH_LEAD, total))
 	if foes.is_empty():
-		var ems := w.mothership(enemy)
-		if ems != null:
+		if w.mothership(enemy) != null:
+			var at: Vector2 = w.teams[team].known_ems()["pos"]
 			var s := minf(fs + SquadronRules.PUSH_LEAD, total)
-			while s > 0.0 and Util.polyline_at(pts, s).distance_to(ems.global_position) < SquadronRules.MOTHERSHIP_KEEP:
+			while s > 0.0 and Util.polyline_at(pts, s).distance_to(at) < SquadronRules.MOTHERSHIP_KEEP:
 				s -= 100.0
 			p = Util.polyline_at(pts, maxf(s, 0.0))
 		return p

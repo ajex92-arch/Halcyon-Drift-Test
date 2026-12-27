@@ -16,14 +16,19 @@ extends RefCounted
 ##  number shutdown_per_streak is set to 0); the ace buff is unchanged.
 ##  While the killer's team is ahead, that is while the team it killed is
 ##  behind, that payout is halved; it is paid whole to a team that is behind,
-##  and whole when nobody is behind.
+##  and whole when nobody is behind. Nothing is paid once the match is over.
+##  The figure shown for it is what the receivers were credited (bounty_paid).
 ##  (b) Structure bounties. ComebackDirector keeps its own deficit D and says
 ##  when a team is "behind" (from 14:00, D of 3 for 60 s, plus a 30 s
 ##  linger). Each enemy turret or repair bay that team destroys while
-##  behind pays 600 + 150 x D credits (at most 2,000): 60% split among its
-##  pilots who damaged the structure in the last 15 s or flew within 3,000
-##  of it, 40% split among all of its pilots, and 50% of that total is
-##  added to its treasury. With bounties:equal the whole pay is split
+##  behind pays 250 credits plus 75 for each turret the team is behind (at
+##  most 1,000, and at most 4,000 a match to a team), the same on every
+##  difficulty. Two thirds go to its pilots: 60% of that split among those who
+##  damaged the structure in the last 15 s or flew within 3,000 of it, 40%
+##  split among all of its pilots. One third goes to its treasury. A team
+##  without a pilot gets the treasury's third only, and only that counts toward
+##  the 4,000. A last hit by the structure's own side or by the Scum pays nobody.
+##  With bounties:equal the pilots' part is split
 ##  equally among all its pilots, alive or dead, with no contributor share.
 ##  A gold ring and a banner show both teams which structures pay.
 ##  The AI uses it: it scores those enemy turrets 1.5 times better when
@@ -48,16 +53,10 @@ const ACC_CAP := 700.0
 const KILL_PER_POINT := 3.0
 ## Credits earned from minions and derelicts per point of score.
 const MINION_PER_POINT := 20.0
-## A structure bounty starts at this many credits...
-const STRUCT_BASE := 600.0
-## ...plus this many for every point of the deficit D...
-const STRUCT_PER_D := 150.0
-## ...and never exceeds this many credits.
-const STRUCT_CAP := 2000.0
 ## The share paid to the pilots who helped (the rest goes to all the pilots).
 const CONTRIB_SHARE := 0.6
-## The treasury also gets this share of the total, on top.
-const TREASURY_SHARE := 0.5
+## The treasury's part of a structure bounty; the pilots get the rest (two to one).
+const TREASURY_PART := 1.0 / 3.0
 ## Seconds back that a hit on the structure counts as helping.
 const CONTRIB_WINDOW := 15.0
 ## A pilot this near (world units) to the structure when it falls also counts.
@@ -84,9 +83,12 @@ var score := {}
 ## Written by the pay hook after the halving, so a carried 300 reads 150 when the
 ## victim's team was behind and 300 when it was not, and a part-credit payment
 ## reads the next whole credit (0.5 reads 1, 1.5 reads 2, exactly 3.0 reads 3); a
-## later death overwrites it, and it is 0 when nothing was paid. Only the display
-## reads it (bounty_at_death()); the pay itself is not rounded.
+## later death overwrites it, and it is 0 when nothing was paid. When the economy
+## has paid the kill, bounty_paid() puts the credited sum here (with the
+## receivers' gear and difficulty). Only the display reads it (bounty_at_death()).
 var death_bounty := {}
+## The same pay before rounding, for bounty_paid(): PilotProfile -> credits.
+var hook_pay := {}
 ## The pilots currently flying off at a bounty structure: PilotProfile ->
 ## true. Used to count each diversion once.
 var diverting := {}
@@ -133,14 +135,23 @@ func _accrued_bounty(victim: PilotProfile, _ship: Ship) -> float:
 	var points := float(score.get(victim, 0.0))
 	score[victim] = 0.0
 	var pay := clampf(points - ACC_BUFFER, 0.0, ACC_CAP)
-	if pay <= 0.0:
+	if pay <= 0.0 or world.phase != "play":
 		death_bounty[victim] = 0
+		hook_pay[victim] = 0.0
 		return 0.0
 	if director.is_behind(victim.team):
 		pay *= LEADER_ACC_MULT
 	death_bounty[victim] = ceili(pay)
+	hook_pay[victim] = pay
 	Game.count_usage("bounty_acc_paid", int(pay))
 	return pay
+
+
+## Economy._ship_killed calls this after it has paid for `victim`'s ship. `share` is the credits the killer and helpers were
+## really credited, divided by the kill's bounty (0 when nobody got it). The accrued part of that is the figure to show.
+func bounty_paid(victim: PilotProfile, share: float) -> void:
+	# (The 0.001 keeps a share that should be exactly 1 from rounding up to the next credit.)
+	death_bounty[victim] = maxi(0, ceili(float(hook_pay.get(victim, 0.0)) * share - 0.001))
 
 
 ## The running bounty pilot `p` carries now, in whole credits (rounded down):
@@ -184,27 +195,51 @@ func minimap_marks(vt: int) -> Array:
 	return out
 
 
+## The news line when team `team` is paid `due` credits for the `what` it destroyed ("turret" or "repair bay").
+static func paid_text(team: int, due: float, what: String) -> String:
+	return "Catch-up pay: %s are paid %s for the %s." % [Rules.TEAM_NAMES[team], Util.money(roundf(due)), what]
+
+
 ## A unit died: if it was an enemy turret or repair bay destroyed by the
 ## team that is behind, pay the structure bounty (see HOW IT WORKS (b)).
-func _on_unit_killed(unit: Node, _info: RefCounted) -> void:
+func _on_unit_killed(unit: Node, info: RefCounted) -> void:
 	var s := unit as Unit
 	if s == null or (s.kind != Unit.K_TURRET and s.kind != Unit.K_BAY):
 		return
 	var team := Rules.enemy_of(s.team)
-	if team < 0 or not director.is_behind(team):
+	if world.phase != "play" or team < 0 or not director.is_behind(team):
 		return
-	# Step 1: how much, and who is in the team.
-	var total := minf(STRUCT_CAP, STRUCT_BASE + STRUCT_PER_D * maxf(0.0, float(director.d[team])))
+	# Whose last hit: a known attacker of another side than `team` (the Scum, or the owner) pays nobody.
+	# An unknown attacker (a bare DamageInfo) still pays.
+	var hit := info as DamageInfo
+	if hit != null:
+		var who := hit.source_profile as PilotProfile
+		var by: int = who.team if who != null else hit.source_team
+		if by != team and (who != null or hit.source_uid >= 0 or by != Rules.NEUTRAL):
+			return
+	# Step 1: how much (ComebackDirector.pot, nothing once the team's match cap is
+	# spent), and who is in the team.
+	var total := director.pot(team)
+	if total <= 0.0:
+		return
+	var for_pilots := total * (1.0 - TREASURY_PART)
 	var pilots: Array = []
 	for p: PilotProfile in world.profiles:
 		if p.team == team and p.role != "admiral" and p.slot < Rules.PILOTS_PER_TEAM:
 			pilots.append(p)
+	# What will be paid comes off the allowance BEFORE any money moves, so nothing that happens during a payment can
+	# spend the same rest twice. A team without a pilot is paid the treasury's part only.
+	var due := total if not pilots.is_empty() else total * TREASURY_PART
+	director.paid[team] += due
+	var emptied := director.left(team) <= 0.0
+	# Step 2: equal split, or the contributors' 60% and everybody's 40%. Catch-up pay is not multiplied by a difficulty:
+	# what reaches the pilots and the treasury adds up to `due` on every one. earn() multiplies by income_mult itself,
+	# so each amount is handed over divided by it.
 	if pilots.is_empty():
-		return
-	# Step 2: equal split, or the contributors' 60% and everybody's 40%.
-	if equal:
+		pass
+	elif equal:
 		for p: PilotProfile in pilots:
-			p.earn(total / float(pilots.size()), "comeback")
+			p.earn(for_pilots / float(pilots.size()) / p.income_mult, "comeback")
 	else:
 		var helpers: Array = []
 		var who := Economy.contributors(world, s, CONTRIB_WINDOW, 0.0)
@@ -212,23 +247,43 @@ func _on_unit_killed(unit: Node, _info: RefCounted) -> void:
 			var near: bool = p.ship != null and is_instance_valid(p.ship) and p.state == "flying" and p.ship.global_position.distance_to(s.global_position) <= NEAR_RANGE
 			if who.has(p) or near:
 				helpers.append(p)
-		var helper_pool := total * CONTRIB_SHARE if not helpers.is_empty() else 0.0
-		var everyone_pool := total - helper_pool
+		var helper_pool := for_pilots * CONTRIB_SHARE if not helpers.is_empty() else 0.0
+		var everyone_pool := for_pilots - helper_pool
 		for p: PilotProfile in helpers:
-			p.earn(helper_pool / float(helpers.size()), "comeback")
+			p.earn(helper_pool / float(helpers.size()) / p.income_mult, "comeback")
 		for p: PilotProfile in pilots:
-			p.earn(everyone_pool / float(pilots.size()), "comeback")
-	# Step 3: the treasury, the news, and the counters.
-	world.teams[team].earn(total * TREASURY_SHARE)
-	Events.feed.emit("Comeback bounty: the %s are paid %d for the %s." % [Rules.TEAM_NAMES[team], int(total), "turret" if s.kind == Unit.K_TURRET else "repair bay"], "info", -1)
+			p.earn(everyone_pool / float(pilots.size()) / p.income_mult, "comeback")
+	# Step 3: the treasury, the news, the banner and rings, and the counters.
+	world.teams[team].earn(total * TREASURY_PART / world.teams[team].income_mult)
+	Events.feed.emit(paid_text(team, due, "turret" if s.kind == Unit.K_TURRET else "repair bay"), "info", -1)
+	director.refresh()
+	if emptied:
+		Events.feed.emit("Catch-up pay used up: %s have had all 4,000 for this match." % Rules.TEAM_NAMES[team], "info", -1)
+		_spent(team)
 	Game.count_usage("bounty_structure_kills")
-	Game.count_usage("bounty_structure_credits", int(total))
+	Game.count_usage("bounty_structure_credits", roundi(due))
+	Game.count_usage("bounty_structure_credits_%d" % team, roundi(due))
+
+
+## Team `team`'s match cap has just been spent: the pilots who had flown off at a bounty structure let it go and think
+## again.
+func _spent(team: int) -> void:
+	for p: PilotProfile in diverting.keys():
+		if p.team != team:
+			continue
+		diverting.erase(p)
+		var brain := world.pilot_ai.get(p) as PilotAI
+		if brain != null:
+			brain.target = null
+			brain.lock_target = null
+			brain.intent = ""
+			brain.think_t = 0.0
 
 
 ## World.push_weight_hooks entry: while the pilot's team is behind, enemy
 ## turrets count 1.5 times better (their score, a distance, is divided).
 func _push_weight(ship: Ship, t: Unit, score_in: float) -> float:
-	if t.team == 1 - ship.team and director.is_behind(ship.team):
+	if t.team == 1 - ship.team and director.is_behind(ship.team) and director.left(ship.team) > 0.0:
 		return score_in / PUSH_WEIGHT
 	return score_in
 
@@ -236,11 +291,21 @@ func _push_weight(ship: Ship, t: Unit, score_in: float) -> float:
 ## World.pilot_think_hooks entry: a flex pilot or jungler of the team that
 ## is behind, healthy and within 8,000 of a bounty structure, flies off and
 ## attacks the nearest one. A ship that cannot enter the jungle only picks
-## structures in the open lanes.
+## structures in the open lanes. A pilot who has accepted a living order to a
+## named pilot (PilotPings) keeps that order's goal.
 func _divert(ship: Ship, brain: PilotAI) -> void:
 	var p := brain.profile
 	if p.role != "flex" and p.role != "jungle":
 		return
+	var book := world.pings[ship.team] as PingBook
+	if book != null and not book.is_empty():
+		var order := book.newest_order_to(p.slot, world.tick_count)
+		if order != null and order.state == PingData.STATE_ACCEPTED:
+			# Let go of a structure picked earlier; the goal is the order's.
+			if diverting.erase(p):
+				brain.target = null
+				brain.lock_target = null
+			return
 	if (brain.state != "lane" and brain.state != "jungle") or ship.hull_frac() < 0.6 or not director.is_behind(ship.team):
 		diverting.erase(p)
 		return
@@ -249,7 +314,7 @@ func _divert(ship: Ship, brain: PilotAI) -> void:
 	var best_d := DIVERT_RANGE
 	for s: Unit in director.bounty_structures(ship.team):
 		var dist := ship.global_position.distance_to(s.global_position)
-		if dist < best_d and (ship.is_small() or world.map.in_open_lane(s.global_position)):
+		if dist < best_d and s.visible_to(ship.team) and (ship.is_small() or world.map.in_open_lane(s.global_position)):
 			best_d = dist
 			best = s
 	if best == null:

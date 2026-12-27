@@ -44,7 +44,7 @@ static func install(w: World) -> void:
 ## Give `ship` (flown by a crew of `squad`) the stand-in brain.
 static func attach(world: World, ship: Ship, squad: Squad) -> PilotAI:
 	var ai := PilotAI.new(world, ship.profile)
-	ai.skill = RtsHulls.STANDIN_SKILL
+	ai.skill = AiSet.value(ship.profile.team, "crew_skill", RtsHulls.STANDIN_SKILL)
 	ai.hold_point = Vector2(squad.rally)
 	ai._reset_after_launch()
 	ship.controller = ai

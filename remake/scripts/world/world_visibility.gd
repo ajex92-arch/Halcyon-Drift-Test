@@ -136,13 +136,19 @@ func refresh(team: int) -> void:
 		# (--sim-only draws nothing, so it needs no on-screen state.)
 		if (team == world.viewer_team or world.viewer_team < 0) and not Game.sim_only:
 			apply_draw_visibility(u)
+	# Last, the team notes what it now sees of the enemy mothership (TeamState.note_enemy_ms).
+	world.teams[team].note_enemy_ms()
 
 
 ## True if a live unit of `team` is close to unit `u`: their edges are
 ## less than `r` world units apart (centre distance under r plus both
 ## radii). Looks a bit wider (r + 200) in the spatial hash to be safe.
+## A unit that died since the hash was filled may be freed but still stand in it, so each entry is checked before it is read.
 func touching(u: Unit, team: int, r: float) -> bool:
-	for o: Unit in world.unit_hash.query(u.global_position, r + 200.0, scratch):
+	for touch_v: Variant in world.unit_hash.query(u.global_position, r + 200.0, scratch):
+		if touch_v == null or not is_instance_valid(touch_v):
+			continue
+		var o := touch_v as Unit
 		if o.team == team and o.alive and o.global_position.distance_to(u.global_position) < r + o.radius + u.radius:
 			return true
 	return false

@@ -72,8 +72,12 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	stats.clear()
 	if ship.profile != null:
 		stats.add_dict(ship.profile.gear_stats().v)
-	var build := ship.fit_build()
-	Fit.add_stats(stats, build)
+	# A ship with no modules has no parts: no fitting record is built. With modules it is built once, and its parts are
+	# walked once, for the sums and for the Boost Cell (step 4).
+	var boost_cell := false
+	if not ship.modules.is_empty():
+		boost_cell = Fit.add_stats(stats, ship.fit_build())
+	ship.has_escorts = def.has("repair_drones") or stats.g("repair_drones") > 0.0
 
 	# Step 2: the team's tech levels for our size ("small", "medium",
 	# "large" or "capital"), and whether we sit in the team's waypoint.
@@ -147,7 +151,6 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	# other hull can boost only with a Boost Cell module, which gives
 	# 1.4x push (more with boost gear) and up to 12% over top speed.
 	var has_boost := bool(h["has_boost"])
-	var boost_cell := Fit.grants_boost(build)
 	ship.can_boost = (has_boost or boost_cell) and ship.emp_t <= 0.0
 	var boost_pct := stats.g("boost_pct")
 	ship.f_boost_mul = float(h["boost_mul"]) * (1.0 + 0.5 * boost_pct) if has_boost else 1.0 + 0.4 * (1.0 + boost_pct)
@@ -158,10 +161,26 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 		ship.f_accel *= 0.35
 		ship.f_reverse *= 0.35
 		ship.f_strafe *= 0.35
+	# The main push before the pods, for the thin crew's floor below.
+	var pods_in := ship.f_accel
 	# The engine pods (big hulls with parts): their state sets the main push, the top speed and the
 	# turning (reverse and the side thrusters are not pods and keep their numbers).
 	if ship.parts != null:
 		ship.parts.apply_pods(ship)
+		# Field repair: a pod or engine a drone is mending works a little slower.
+		if ship.repair != null:
+			ship.repair.apply_slow(ship)
+	# A thin crew: main thrust, braking, side thrust and turning all do less work; top speed stays. Crew and broken pods
+	# together never take the main push under MAIN_FLOOR of what it was (an EMP, already counted, multiplies through).
+	if ship.air_crew != null:
+		var work := ship.air_crew.work_factor()
+		if work < 1.0:
+			ship.f_accel = maxf(ship.f_accel * work, pods_in * CrewData.MAIN_FLOOR)
+			ship.f_reverse *= work
+			ship.f_strafe *= work
+			ship.f_turn *= work
+			if ship.f_line:
+				ship.f_kick_cap *= work
 	# The strongest braking: the reverse thrusters, and for a ship of the line
 	# the main engines swung right round to push back as well, which takes a
 	# while (the AI plans its stops with both numbers).
@@ -228,9 +247,9 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 		energy.set_max(new_energy)
 	energy.regen = float(def["energy_regen"]) * stats.mul("energy_regen_pct")
 
-	# Step 8: vision (+20% with the team's Advanced Sensors facility, more
+	# Step 8: vision (a fitted part's flat "vision_add", the Sensor mast, comes before the percents; +20% with the team's Advanced Sensors facility, more
 	# inside the waypoint).
-	var vis := float(def["vision"]) * stats.mul("vision_pct")
+	var vis := (float(def["vision"]) + stats.g("vision_add")) * stats.mul("vision_pct")
 	if t != null and t.facilities.has("sensors"):
 		vis *= 1.2
 	if in_wp:

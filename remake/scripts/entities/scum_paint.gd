@@ -180,7 +180,7 @@ static func draw_raider_body(ci: CanvasItem, d: Derelict, px: float, flash: floa
 static func draw_raider_live(ci: CanvasItem, d: Derelict, phase: float) -> void:
 	prepare()
 	var k := d.radius / ScumShapes.RAIDER_RADIUS
-	var xf := Transform2D(d.rotation, Vector2(k, k), 0.0, Vector2.ZERO)
+	var xf := Transform2D(CameraRig.rot(d), Vector2(k, k), 0.0, Vector2.ZERO)
 	# 9-10: the glow and the flame.
 	var f := flutter(_time(d), phase)
 	ci.draw_circle(xf * ScumShapes.RAIDER_GLOW_AT, ScumShapes.RAIDER_GLOW_R * k * f, Palette.SCUM_GLOW)
@@ -257,7 +257,7 @@ static func draw_den_live(ci: CanvasItem, d: Derelict, phase: float) -> void:
 ## A dark socket under each of the ship's guns, where the head of the gun sits.
 static func _sockets(ci: CanvasItem, d: Derelict, k: float) -> void:
 	for m: WeaponMount in d.mounts:
-		ci.draw_circle(m.offset.rotated(d.rotation), SOCKET_R * k, Palette.SCUM_IRON_DARK)
+		ci.draw_circle(m.offset.rotated(CameraRig.rot(d)), SOCKET_R * k, Palette.SCUM_IRON_DARK)
 
 
 # --- the Fighter -------------------------------------------------------------------------------
@@ -289,7 +289,7 @@ static func draw_fighter_body(ci: CanvasItem, px: float, flash: float) -> void:
 ## the ship's rotation is applied here), flickering with the match clock and the ship's id.
 static func draw_fighter_glow(ci: CanvasItem, s: SnubFighter, px: float) -> void:
 	var k := _fighter_k(px)
-	var xf := Transform2D(s.rotation, Vector2(k, k), 0.0, Vector2.ZERO)
+	var xf := Transform2D(CameraRig.rot(s), Vector2(k, k), 0.0, Vector2.ZERO)
 	# 3: the engine glow.
 	var f := flutter(_time(s), float(s.uid) * 1.7)
 	ci.draw_circle(xf * ScumShapes.FIGHTER_GLOW_AT, ScumShapes.FIGHTER_GLOW_R * k * f, Palette.SCUM_GLOW)

@@ -2,10 +2,10 @@ class_name PilotMiningFeature
 extends RefCounted
 ## WHAT THIS IS: the feature module for idea C7, pilots mining (variants
 ## pilot_mining:hold and pilot_mining:extractor). REQ-CHANGE: it breaks two
-## of the user's requirements - "resource nodes should not be able to be
-## mined by players at hardpoints" and "remove pilot independent
-## extractors". It is built as an opt-in variant so it can be measured. FLAG
-## for the user: the extractor is a repeatable money sink (500 credits each
+## of the requirements - resource nodes should not be able to be
+## mined by players at hardpoints, and remove pilot independent
+## extractors. It is built as an opt-in variant so it can be measured. FLAG
+## for the designer: the extractor is a repeatable money sink (500 credits each
 ## time it is rebuilt).
 ##
 ## HOW IT WORKS: two values.

@@ -2,11 +2,12 @@ extends Node
 ## WHAT THIS IS: the check of the deputy (scripts/ai/deputy.gd, scripts/rts/absence.gd and the seat marks): the
 ## computer Admiral that helps a human Admiral. Every part runs in a match of its own that the check builds and
 ## steps by hand (a tick at a time), in the seat of a human Admiral:
-##   - THE TIMER: the deputy is off; 1,799 ticks with no input leave it off and tick 1,800 switches it on with
-##     Balanced; a human order at tick 1,700 moves that to 1,800 ticks after the order; a camera move does not
+##   - THE TIMER: the deputy is off; 5,399 ticks with no input leave it off and tick 5,400 (Absence.AWAY_TICKS) switches
+##     it on with Balanced; a human order at tick 1,700 moves that to AWAY_TICKS after the order; a camera move does not
 ##     reset the count, a flying control does; held controls count as long as they are held, a coasting ship's
-##     controls (the command view open) do not; the seat-open event is filed once at 5,400 ticks of absence and
-##     again only after a new absence; the same scripted input switches it on at the same tick in two matches.
+##     controls (the command view open) do not; the seat-open event is filed once at 5,400 ticks of absence (the same
+##     tick as the switch-on) and again only after a new absence; the same scripted input switches it on at the same tick
+##     in two matches.
 ##   - PRESENT AND AWAY: with the human giving an order every 600 ticks the deputy sends builds and research and
 ##     no waypoint, siege or mothership order and takes no field trip (and makes no brain for the human's Admiral);
 ##     away, its fleet layer exists, it places the waypoint, declares and watches sieges and flies the Admiral's ship,
@@ -31,6 +32,9 @@ extends Node
 ##     while the human is away, the bounties never act for it, the wards and the doctrine research always do; the computer's
 ##     team acts in every row (the control).
 ##   - THE BUILD LIST (with --force-hud): a ship the deputy's seat bought reads "deputy" in the build list's row.
+##   - AN ORDER THAT ENDS BY ITSELF (_own_end_cases): a bought squadron's Attack that ends with its target dead and the list
+##     run out, or with the enemy mothership lost, is no input of the human: the away deputy goes on at its siege; a real
+##     order of the human after it ends the absence as always.
 ## The long part (the option --deputy-secs=<seconds>, off by default) plays the launched match itself with a
 ## scripted human seat that gives a drone order every 600 ticks until 5:00 and then goes silent. Two scenarios
 ## (--deputy-scenario=tryafter, the default, or silent): in "tryafter" the human turns the deputy on with Balanced at
@@ -78,7 +82,8 @@ var _checks := 0  # the checks made
 ## The order and seat-open records heard while a match is stepped: "team:seat:kind" -> count, and "open:team" -> count.
 var _tally := {}
 ## The long part's two scenarios (the option --deputy-scenario=): the human turns the deputy on at tick 0 and later goes
-## silent (the try-after flow, the default), or the human never touches it and the 30 seconds of silence switch it on at 5:30.
+## silent (the try-after flow, the default), or the human never touches it and the 90 seconds of silence switch it on at tick
+## 22,801 (the last scripted order is at tick 17,400).
 const SCENARIO_TRY_AFTER := "tryafter"
 ## The control scenario: the human never touches the deputy (see above).
 const SCENARIO_SILENT := "silent"
@@ -171,6 +176,7 @@ func setup(w: World) -> void:
 	_present_cases()
 	_away_cases()
 	_play_cases()
+	_own_end_cases()
 	_replay_cases()
 	_seat_cases()
 	_marks_cases()
@@ -513,7 +519,7 @@ func _opens(team: int) -> int:
 
 # --- the timer ----------------------------------------------------------------------------------------------
 
-## The deputy is made on a human Admiral's team only; the timer switches it on at tick 1,800; the seat-open event.
+## The deputy is made on a human Admiral's team only; the timer switches it on at tick 5,400; the seat-open event.
 func _timer_cases() -> void:
 	var w := _new_world(true)
 	var team := w.human_team
@@ -521,16 +527,15 @@ func _timer_cases() -> void:
 	_check("timer: a human Admiral's match has a deputy, off at the start", d != null and d.preset == "off" and not d.away and w.admiral_ai[team] == null)
 	_check("timer: the other team has no deputy business and keeps its computer Admiral", w.admiral_ai[1 - team] != null)
 	_check("timer: the DEPUTY order has a handler and is applied next", w.orders.has_applier(OrderKinds.DEPUTY) and OrderKinds.APPLIES[OrderKinds.DEPUTY] == "next")
-	_step(w, 1799)
-	_check("timer: 1,799 ticks with no input leave the deputy off", d.preset == "off" and not d.away and w.admiral_ai[team] == null)
-	_step(w, 1)
-	_check("timer: tick 1,800 switches it on with Balanced", d.preset == "balanced" and d.away and w.admiral_ai[team] != null and (w.admiral_ai[team] as AdmiralAI).deputy == d, "%s %s" % [d.preset, str(d.away)])
-	var ai := w.admiral_ai[team] as AdmiralAI
-	_check("timer: away it plays the fleet layer too (switch on, layer made)", ai.fleet != null and ai.profile.on("fleet_play") and ai.profile.profile_name == "balanced")
-	_step(w, 3599)
+	var away_after := Absence.AWAY_TICKS
+	_step(w, away_after - 1)
+	_check("timer: one tick short of AWAY_TICKS with no input leaves the deputy off", d.preset == "off" and not d.away and w.admiral_ai[team] == null)
 	_check("timer: no seat-open event before 5,400 ticks of absence", _opens(team) == 0)
 	_step(w, 1)
-	_check("timer: one seat-open event at 5,400 ticks", _opens(team) == 1, str(_opens(team)))
+	_check("timer: tick AWAY_TICKS switches it on with Balanced", d.preset == "balanced" and d.away and w.admiral_ai[team] != null and (w.admiral_ai[team] as AdmiralAI).deputy == d, "%s %s" % [d.preset, str(d.away)])
+	var ai := w.admiral_ai[team] as AdmiralAI
+	_check("timer: away it plays the fleet layer too (switch on, layer made)", ai.fleet != null and ai.profile.on("fleet_play") and ai.profile.profile_name == "balanced")
+	_check("timer: one seat-open event at 5,400 ticks, the tick of the switch-on", _opens(team) == 1, str(_opens(team)))
 	_step(w, 300)
 	_check("timer: and not again while the absence goes on", _opens(team) == 1, str(_opens(team)))
 	# Input ends the absence; a new absence files the event again.
@@ -543,18 +548,18 @@ func _timer_cases() -> void:
 	_step(w, 120)
 	_check("timer: and once only", _opens(team) == 2, str(_opens(team)))
 	_drop(w)
-	# A human order at tick 1,700 moves the switch-on to 1,800 ticks after the order.
+	# A human order at tick 1,700 moves the switch-on to AWAY_TICKS after the order took effect.
 	w = _new_world(true)
 	team = w.human_team
 	d = _dep(w)
 	_step(w, 1700)
 	_human_drone(w)
-	_step(w, 100)
-	_check("timer: an order at tick 1,700 means no switch-on at 1,800", d.preset == "off" and not d.away, d.preset)
-	_step(w, 1700)
-	_check("timer: and still none at tick 3,500", d.preset == "off" and not d.away, d.preset)
+	_step(w, away_after - 1700)
+	_check("timer: an order at tick 1,700 means no switch-on at AWAY_TICKS", d.preset == "off" and not d.away, d.preset)
+	_step(w, 1700 + Order.INPUT_DELAY - 1)
+	_check("timer: and still none one tick before AWAY_TICKS after the order", d.preset == "off" and not d.away, d.preset)
 	_step(w, 1)
-	_check("timer: on at tick 3,501, 1,800 ticks after the order took effect", d.preset == "balanced" and d.away, "%s at tick %d" % [d.preset, w.tick_count])
+	_check("timer: on AWAY_TICKS after the order took effect", d.preset == "balanced" and d.away and w.tick_count == 1700 + Order.INPUT_DELAY + away_after, "%s at tick %d" % [d.preset, w.tick_count])
 	_drop(w)
 	# A camera move does not reset the count.
 	w = _new_world(true)
@@ -562,8 +567,8 @@ func _timer_cases() -> void:
 	_step(w, 1700)
 	if w.camera != null:
 		(w.camera as Node2D).position += Vector2(900.0, 0.0)
-	_step(w, 100)
-	_check("timer: a camera move at tick 1,700 does not reset it: on at 1,800", d.preset == "balanced" and d.away, d.preset)
+	_step(w, away_after - 1700)
+	_check("timer: a camera move at tick 1,700 does not reset it: on at AWAY_TICKS", d.preset == "balanced" and d.away, d.preset)
 	_drop(w)
 
 
@@ -578,10 +583,10 @@ func _controls_cases() -> void:
 	ship.controls.forward = 1.0
 	w.orders.record_controls(ship)
 	_check("controls: the order queue hands the controls to the deputy (forward counts)", d.absence.last_input == 1700, str(d.absence.last_input))
-	_step(w, 100)
-	_check("controls: a control at tick 1,700 means no switch-on at 1,800", d.preset == "off" and not d.away)
+	_step(w, Absence.AWAY_TICKS - 1700)
+	_check("controls: a control at tick 1,700 means no switch-on at AWAY_TICKS", d.preset == "off" and not d.away)
 	_step(w, 1700)
-	_check("controls: and on at tick 3,500, 1,800 ticks after it", d.preset == "balanced" and d.away, d.preset)
+	_check("controls: and on AWAY_TICKS after it", d.preset == "balanced" and d.away, d.preset)
 	ship.free()
 	_drop(w)
 	# The stopwatch on its own, the clock written by hand.
@@ -641,7 +646,7 @@ func _present_cases() -> void:
 	var human_orders := 0
 	_check("present: the DEPUTY order is taken (Balanced)", _human_deputy(w, "balanced") == "")
 	human_orders += 1
-	for t in 4200:
+	for t in Absence.AWAY_TICKS + 1200:
 		if t % 600 == 0 and t > 0:
 			_human_drone(w)
 			human_orders += 1
@@ -705,7 +710,7 @@ func _away_cases() -> void:
 	var w := _new_world(false)
 	var team := w.human_team
 	var d := _dep(w)
-	_step(w, 4500)
+	_step(w, Absence.AWAY_TICKS + 2700)
 	var ai := w.admiral_ai[team] as AdmiralAI
 	_check("away: the silent seat switched the deputy on with Balanced", d.preset == "balanced" and d.away and ai != null)
 	_check("away: its fleet layer exists", ai != null and ai.fleet != null)
@@ -720,8 +725,8 @@ func _away_cases() -> void:
 	w = _new_world(true)
 	team = w.human_team
 	d = _dep(w)
-	_step(w, 1801)
-	_check("away: (second match) away at tick 1,801 with the layer on", d.away and (w.admiral_ai[team] as AdmiralAI).fleet != null)
+	_step(w, Absence.AWAY_TICKS + 1)
+	_check("away: (second match) away at tick AWAY_TICKS + 1 with the layer on", d.away and (w.admiral_ai[team] as AdmiralAI).fleet != null)
 	_human_drone(w)
 	_step(w, 3)
 	_check("away: the first human input ends the absence, the layer is gone and the deputy is off again (nothing was chosen)", not d.away and w.admiral_ai[team] == null and d.preset == "off")
@@ -731,7 +736,7 @@ func _away_cases() -> void:
 	team = w.human_team
 	d = _dep(w)
 	_human_deputy(w, "attack")
-	_step(w, 1801 + 5)
+	_step(w, Absence.AWAY_TICKS + 1 + 5)
 	var ai2 := w.admiral_ai[team] as AdmiralAI
 	_check("away: a chosen preset (Attack) stays on while away, with the layer on", d.away and d.preset == "attack" and ai2 != null and ai2.fleet != null and ai2.profile.profile_name == "attack", d.preset)
 	_human_drone(w)
@@ -756,7 +761,7 @@ func _replay_cases() -> void:
 		_step(w, 100)
 		_human_drone(w)
 		var first := -1
-		for t in 2100:
+		for t in Absence.AWAY_TICKS + 300:
 			w._physics_process(1.0 / 60.0)
 			if d.away and first < 0:
 				first = w.tick_count
@@ -767,13 +772,14 @@ func _replay_cases() -> void:
 	var w2 := _new_world(true)
 	var team := w2.human_team
 	var d2 := _dep(w2)
-	for t in 1700:
+	var quiet_ticks := Absence.AWAY_TICKS + 300
+	for t in quiet_ticks:
 		if t % 500 == 0:
 			_human_drone(w2)
 		w2._physics_process(1.0 / 60.0)
 	var counts := w2.orders.counters()
 	var row: Dictionary = (counts.get("t%d" % team, {}) as Dictionary)
-	_check("replay: with no deputy made the human team's counters hold only the scripted drone orders", row.keys() == [OrderKinds.DRONE] and int((row[OrderKinds.DRONE] as Dictionary)["submitted"]) == 4, str(row))
+	_check("replay: with no deputy made the human team's counters hold only the scripted drone orders", row.keys() == [OrderKinds.DRONE] and int((row[OrderKinds.DRONE] as Dictionary)["submitted"]) == ceili(float(quiet_ticks) / 500.0), str(row))
 	_check("replay: and the deputy sent nothing", d2.preset == "off" and _seat_total(team, OrderKinds.DEPUTY_SEAT) == 0)
 	_drop(w2)
 
@@ -783,13 +789,13 @@ func _replay_cases() -> void:
 func _marks_cases() -> void:
 	var al := AlertList.new(0)
 	var open := al.on_event({"kind": "seat_open", "team": 0, "pos": null, "uid": 0, "data": {"seat": Rules.ADMIRAL_SEAT, "ticks": 5400}}, 100)
-	_check("marks: the seat-open event is an alert with its own words", not open.is_empty() and str(open["text"]) == "Seat open" and int(open["priority"]) == 9)
+	_check("marks: the seat-open event is an alert with its own words", not open.is_empty() and str(open["text"]) == "Admiral inactive for 90s" and int(open["priority"]) == 9)
 	var human := al.on_event({"kind": "order_refused", "team": 0, "pos": null, "uid": 0, "data": {"seat": Rules.ADMIRAL_SEAT, "reason": "money", "kind": "DRONE"}}, 200)
 	var deputy := al.on_event({"kind": "order_refused", "team": 0, "pos": null, "uid": 0, "data": {"seat": OrderKinds.DEPUTY_SEAT, "reason": "money", "kind": "DRONE"}}, 210)
 	_check("marks: a refusal of the deputy's order is an alert apart from the human's with the same reason", not human.is_empty() and not deputy.is_empty() and human["key"] != deputy["key"] and int(deputy["seat"]) == OrderKinds.DEPUTY_SEAT and int(human["seat"]) == Rules.ADMIRAL_SEAT, "%s | %s" % [str(human.get("key")), str(deputy.get("key"))])
 	var feed := AlertFeed.new()
-	_check("marks: the alert list says \"deputy\" on the deputy's refusal and not on the human's", feed.alert_text(deputy).contains("(deputy)") and feed.alert_text(deputy).begins_with("Order refused: money") and not feed.alert_text(human).contains("deputy"), "%s | %s" % [feed.alert_text(deputy), feed.alert_text(human)])
-	_check("marks: the seat-open alert reads plainly", feed.alert_text(open) == "Seat open", feed.alert_text(open))
+	_check("marks: the alert list says \"deputy\" on the deputy's refusal and not on the human's", feed.alert_text(deputy).contains("(deputy)") and feed.alert_text(deputy).begins_with("Refused: Need more funds") and not feed.alert_text(human).contains("deputy"), "%s | %s" % [feed.alert_text(deputy), feed.alert_text(human)])
+	_check("marks: the seat-open alert reads plainly", feed.alert_text(open) == "Admiral inactive for 90s", feed.alert_text(open))
 	feed.free()
 	_check("marks: the build list's row tag says deputy for the deputy's seat only", ProductionRow.seat_tag({"seat": OrderKinds.DEPUTY_SEAT}).contains("deputy") and ProductionRow.seat_tag({"seat": Rules.ADMIRAL_SEAT}) == "" and ProductionRow.seat_tag({}) == "")
 
@@ -798,7 +804,7 @@ func _marks_cases() -> void:
 ## not replace the new Admiral, whether it was away or not. The swap is done by hand as Mutiny.swap does it for a human
 ## Admiral (the team's admiral kind, the human role and a fresh AdmiralAI), because the mutiny rule is off in this match.
 func _mutiny_cases() -> void:
-	# The human gave an order (not away), the chair passes, then 1,900 ticks of silence: no switch-on, nobody replaced.
+	# The human gave an order (not away), the chair passes, then AWAY_TICKS + 100 of silence: no switch-on, nobody replaced.
 	var w := _new_world(true)
 	var team := w.human_team
 	var d := _dep(w)
@@ -806,7 +812,7 @@ func _mutiny_cases() -> void:
 	_human_drone(w)
 	_step(w, 5)
 	var fresh := _mutiny_swap(w, team)
-	_step(w, 1900)
+	_step(w, Absence.AWAY_TICKS + 100)
 	_check("mutiny: the deputy of a mutinied team does not switch on at the end of the silence", d.preset == "off" and not d.away, "%s %s" % [d.preset, str(d.away)])
 	_check("mutiny: the new computer Admiral keeps the chair and has no deputy", w.admiral_ai[team] == fresh and fresh.deputy == null)
 	_check("mutiny: the deputy issued no order", _seat_total(team, OrderKinds.DEPUTY_SEAT) == 0, str(_kinds(team, OrderKinds.DEPUTY_SEAT)))
@@ -815,7 +821,7 @@ func _mutiny_cases() -> void:
 	w = _new_world(true)
 	team = w.human_team
 	d = _dep(w)
-	_step(w, 1801)
+	_step(w, Absence.AWAY_TICKS + 1)
 	var before := _seat_total(team, OrderKinds.DEPUTY_SEAT)
 	_check("mutiny: (second match) the deputy is away and on before the chair passes", d.away and d.preset == "balanced")
 	fresh = _mutiny_swap(w, team)
@@ -853,7 +859,7 @@ func _mutiny_order_case(away_before: bool, direct: bool) -> void:
 	var team := w.human_team
 	var d := _dep(w)
 	if away_before:
-		_step(w, 1801)
+		_step(w, Absence.AWAY_TICKS + 1)
 		_check("%s the deputy is away and on before the chair passes" % tag, d.away and d.preset == "balanced")
 	else:
 		_step(w, 100)
@@ -879,7 +885,7 @@ func _mutiny_order_case(away_before: bool, direct: bool) -> void:
 ## calls) act for a computer Admiral and for a deputy only while the human is away; the bounties act for a computer
 ## Admiral that is no deputy; the wards and the doctrine research are building and research and act for a deputy always.
 ## One match with the variants on: the deputy on with Balanced, first PRESENT (the human gives a drone order every 600
-## ticks), then AWAY (2,000 ticks with no input). Each hook is read by what it does: a timer that moves only when its hook
+## ticks), then AWAY (AWAY_TICKS + 200 with no input). Each hook is read by what it does: a timer that moves only when its hook
 ## acts (read twice, 90 ticks apart; it counts as moved only when the two reads differ), Fortify by firing at a mothership
 ## that loses 6 percent of its hull in one step, the bounty think by the bounties it posts in one call. The computer
 ## team is the positive control in every row (it must act in both phases). The doctrine research has no timer that shows
@@ -887,6 +893,7 @@ func _mutiny_order_case(away_before: bool, direct: bool) -> void:
 func _hook_cases() -> void:
 	var saved: Dictionary = Game.variants.duplicate()
 	Game.variants["orders"] = "on"
+	Game.variants["bounties"] = "off"  # on in the standard rules, and it cannot run with "orders"
 	Game.variants["assets"] = "on"
 	Game.variants["fortify"] = "on"
 	Game.variants["doctrine"] = "on"
@@ -913,9 +920,9 @@ func _hook_cases() -> void:
 	_bounty_diag(w, orders, team)
 	_bounty_diag(w, orders, other)
 	_hook_phase(w, f, "present")
-	# The human's last input is now a few hundred ticks old; 2,000 ticks of silence put the deputy away.
-	_step(w, 2000)
-	_check("hooks: after 2,000 ticks with no input the deputy is away", d.away)
+	# The human's last input is now a few hundred ticks old; AWAY_TICKS + 200 of silence put the deputy away.
+	_step(w, Absence.AWAY_TICKS + 200)
+	_check("hooks: after AWAY_TICKS + 200 with no input the deputy is away", d.away)
 	_hook_phase(w, f, "away")
 	_drop(w)
 
@@ -1151,7 +1158,7 @@ func _static_call(path: String, fname: String, args: Array) -> Variant:
 	return (load(path) as GDScript).callv(fname, args)
 
 
-## A match in the seat of a human Admiral, stepped until the deputy is away (no input for 1,800 ticks). With `word` the human
+## A match in the seat of a human Admiral, stepped until the deputy is away (no input for 5,400 ticks). With `word` the human
 ## first picks that preset (a DEPUTY order, which is input, so the absence starts after it).
 func _away_world(quiet: bool, word: String = "") -> World:
 	var w := _new_world(quiet)
@@ -1216,6 +1223,66 @@ func _play_cases() -> void:
 	_handback_case(true)
 	_takeover_cases()
 	_replay_play_case()
+
+
+## ABSENT1: a squadron's Attack that ends by itself files an order event with the Admiral's seat. It is not the human's input.
+func _own_end_cases() -> void:
+	_own_end_case("list run out")
+	_own_end_case("mothership lost")
+
+
+## One such case: the deputy is away at a siege of its own, a bought squadron's Attack ends by itself (`how`), then the human
+## gives a real order.
+func _own_end_case(how: String) -> void:
+	var w := _away_world(true)
+	var team := w.human_team
+	var d := _dep(w)
+	var ai := w.admiral_ai[team] as AdmiralAI
+	var ts: TeamState = w.teams[team]
+	var sq := _bought(w, team, 3)
+	if ai == null or not d.away or sq == null or not _to_think(w, ai):
+		_check("own end (%s): the away Admiral thinks and a squadron is bought" % how, false)
+		_drop(w)
+		return
+	var targets: Array = []
+	if how == "list run out":
+		for i in 2:
+			var foe := _bought(w, Rules.enemy_of(team), 1)
+			var uid := int(foe.member_uids[0]) if foe != null else 0
+			if w.by_uid.has(uid):
+				w.combat.kill_silently(w.by_uid[uid] as Unit)
+			targets.append(uid)
+	else:
+		ts.ems_lost = true
+		targets.append(w.mothership(Rules.enemy_of(team)).uid)
+	w.command.set_siege(team, str(MapLayout.LANE_ORDER[1]), "gather")
+	var lane := ts.siege_lane
+	var list: Array = []
+	for uid: int in targets:
+		list.append({"kind": OrderKinds.ATTACK, "target_kind": "unit", "target": uid, "tick": w.tick_count, "settings": {}})
+	sq.order = list.pop_front()
+	sq.order_list = list
+	var cursor := w.events_rts.next_index(team)
+	SquadronThink._end_finished_order(w, sq, w.by_uid[int(sq.member_uids[0])] as Ship)
+	var said: Array = w.events_rts.read_from(team, cursor).filter(func(r: Dictionary) -> bool:
+		return str(r["kind"]) == "order_refused" and int((r["data"] as Dictionary).get("seat", -1)) == Rules.ADMIRAL_SEAT)
+	_check("own end (%s): the Attack ends by itself and one event says so" % how,
+		said.size() == 1 and sq.order_list.is_empty() and str(sq.order.get("kind", "")) != OrderKinds.ATTACK, "%d events, standing %s" % [said.size(), sq.order])
+	_step(w, 5)
+	_check("own end (%s): the away deputy goes on, still away, its siege standing" % how,
+		d.away and lane != "" and ts.siege_lane == lane and ts.siege_by == "deputy",
+		"away %s, siege \"%s\" by %s, last input %s" % [d.away, ts.siege_lane, ts.siege_by, d.absence.last_why])
+	_human_drone(w)
+	_step(w, 5)
+	_check("own end (%s): a real order after it ends the absence and calls the deputy's siege off" % how,
+		not d.away and ts.siege_lane == "" and d.absence.last_why == "order", "away %s, siege \"%s\", last input %s" % [d.away, ts.siege_lane, d.absence.last_why])
+	_drop(w)
+
+
+## A bought squadron of `count` fighters of `team`, launched now; null when the yard has no room.
+func _bought(w: World, team: int, count: int) -> Squad:
+	var it: Dictionary = (w.teams[team] as TeamState).production.spawn_now("fighter", count)
+	return w.squads.get(int(it.get("squad", 0))) as Squad
 
 
 ## ITEM 1: the away deputy places the waypoint (the computer Admiral's team does the same in the same window: the control).
@@ -1314,7 +1381,7 @@ func _siege_present_case() -> void:
 	var began := ts.siege_t
 	_check("present siege: the human's siege is declared and recorded as the human's", lane != "" and str(ts.get("siege_by")) == "human", str(ts.get("siege_by")))
 	var defended := false
-	for t in 4200:
+	for t in Absence.AWAY_TICKS + 1200:
 		if t % 600 == 0:
 			_human_drone(w)
 		w._physics_process(1.0 / 60.0)
@@ -1326,7 +1393,7 @@ func _siege_present_case() -> void:
 	_drop(w)
 
 
-## Step `w` until the deputy is away (at most 1,900 ticks); returns whether it is.
+## Step `w` until the deputy is away (at most AWAY_TICKS + 100); returns whether it is.
 func _away_until(w: World) -> bool:
 	var d := _dep(w)
 	for i in Absence.AWAY_TICKS + 100:
@@ -1344,7 +1411,7 @@ func _siege_diag(w: World, ai: AdmiralAI, ts: TeamState) -> String:
 
 
 ## ITEM 1, cases (4a) and (4b): the human sets a siege before any big ship exists and then leaves (their own waypoint is input, so
-## the 30 seconds of absence start after it). The away deputy leaves it alone while it is not stalled (the default of NEEDS THE
+## the 90 seconds of absence start after it). The away deputy leaves it alone while it is not stalled (the default of NEEDS THE
 ## USER (e)), and ends it once the assault has stalled: the stall time is cut to 20 s on the deputy's own Admiral profile after
 ## the first look, so that the case does not run the 300 s of a match.
 func _siege_dead_cases() -> void:
@@ -1483,7 +1550,12 @@ func _field_cases() -> void:
 	_check("field: away, a trip opened (%d trips)" % ai.field.trips.size(), launched and ai.field.trips.size() == 1)
 	var cur := _seat_snap(prof)
 	var sh: Ship = prof.ship
-	_check("field: the ship flies with a computer brain, not a PlayerController", launched and sh != null and sh.controller != null and not (sh.controller is PlayerController) and sh.controller is PilotAI)
+	# (With "deputy_hand" on the launched ship has the deputy's driver, and the seat's brain is behind it; off, the brain alone.)
+	var want_brain: Variant = w.pilot_ai.get(prof)
+	var got_brain: Variant = null
+	if launched and sh != null and sh.controller != null:
+		got_brain = sh.controller.get("brain") if Game.variant("deputy_hand") != "off" else sh.controller
+	_check("field: the ship flies with a computer brain, not a PlayerController", launched and sh != null and sh.controller != null and not (sh.controller is PlayerController) and want_brain is PilotAI and got_brain == want_brain)
 	_check("field: the trip has a hull", launched and str((ai.field.trips[0] as Dictionary)["hull"]) != "")
 	_check("field: no brain existed for the human's Admiral before the trip (the brain is made lazily at the launch)", not present_brain)
 	_check("money: the seat's credits did not fall at the launch tick (a drop is a purchase)", launched and float(cur["credits"]) >= float(base["credits"]), "%s against %s" % [str(cur["credits"]), str(base["credits"])])

@@ -69,6 +69,7 @@ static func reset_cooldowns(w: World) -> String:
 	ship.special_cd = 0.0
 	ship.energy_cd = 0.0
 	ship.focus_cd = 0.0
+	ship.drift_wait_t = 0.0
 	for m: WeaponMount in ship.mounts:
 		if weapon_interval(m) >= PracticeSwitches.WEAPON_FLOOR:
 			m.cd = 0.0
@@ -76,14 +77,16 @@ static func reset_cooldowns(w: World) -> String:
 			## from it every tick, so the counter is cleared too or `cd` would come straight back.
 			if m.run != null:
 				m.run.reload = 0
+		if ship.air_crew != null:
+			m.beam_off = 0.0  # a crewed ship's beam rest too (every rest is longer than the floor)
 	return ""
 
 
 ## The seconds gun `m` waits between shots, from its weapon's `rate` (shots a second): 1 / rate.
 ## A weapon with no rate (a beam) counts as 0, so it is never taken as a long timer. The Bomber's
-## torpedo has a rate and a run gun's reload counter, and the reset clears both.
+## torpedo has a rate and a run gun's reload counter, and the reset clears both. A thin crew's slower work counts.
 static func weapon_interval(m: WeaponMount) -> float:
-	var rate := float(m.def.get("rate", 0.0))
+	var rate := float(m.def.get("rate", 0.0)) * m.work
 	return 1.0 / rate if rate > 0.0 else 0.0
 
 

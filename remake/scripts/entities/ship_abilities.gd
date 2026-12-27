@@ -92,7 +92,14 @@ static func use_special(ship: Ship) -> void:
 			for u: Unit in world.unit_hash.query(ship.global_position, 650.0, _scratch):
 				if u.team == ship.team and u.alive and u.global_position.distance_to(ship.global_position) < 650.0:
 					# (heal() refuses a turret, so it gets nothing.)
-					if u.kind == Unit.K_SHIP or u.is_structure():
+					if u.by_function:
+						# A ship that dies by function gets so many seconds of one drone's work at once (its next ticks
+						# do them: ShipRepair.rush_tick()); the caster's own crew too thin to repair gets nothing for its
+						# own ship.
+						var s := u as Ship
+						if s != ship or s.air_crew == null or s.air_crew.can_repair():
+							s.repair.rush += 60 * LifeData.EMERGENCY_S
+					elif u.kind == Unit.K_SHIP or u.is_structure():
 						u.heal(u.hull_max * 0.12)
 			world.effects.pulse(ship.global_position, 650.0, 0.6, Palette.REPAIR)
 		"jam":
@@ -139,29 +146,46 @@ static func has_active_kit(ship: Ship) -> bool:
 
 
 ## The R key (or the AI): spend one repair kit from the pilot's inventory;
-## a weak repair drone then heals this ship. Does nothing at full hull, for
-## ships without a pilot profile, or when the pilot has no kit left.
-static func use_repair_kit(ship: Ship) -> void:
-	if ship.profile == null or ship.hull >= ship.hull_max:
-		return
-	# Tidy the list of kit drones first (the answer is not needed here).
-	has_active_kit(ship)
+## a weak repair drone then heals this ship. Does nothing at full hull unless
+## something is broken or leaking (damage_model on), for ships without a pilot
+## profile, or when the pilot has no kit left.
+## Answers why a kit in hand was kept (LifePanel's words) for a ship that dies by function, else "".
+static func use_repair_kit(ship: Ship) -> String:
+	if ship.profile == null:
+		return ""
+	# Too thin in crew to repair itself (below 40 percent): the kit is kept, not spent.
+	if ship.air_crew != null and not ship.air_crew.can_repair():
+		return _kept(ship, LifePanel.KIT_CREW)
+	# (A ship that dies by function: only what a drone can mend counts, not the crew its hull also shows.)
+	if (ship.by_function or ship.hull >= ship.hull_max) and not (ship.repair != null and ship.repair.needs(ship)):
+		return _kept(ship, LifePanel.KIT_NOTHING if ship.air_crew != null else LifePanel.KIT_NOTHING_SMALL)
+	# Tidy the list of kit drones first. With damage_model on one kit works on a ship at a time: a second is refused
+	# and not spent.
+	if has_active_kit(ship) and ship.repair != null:
+		return _kept(ship, LifePanel.KIT_WORKING)
 	if not ship.profile.consume_kit():
-		return
+		return ""
 	# Launch the drone and tell it to heal us.
 	var d := ship.world.spawn_repair_drone(ship, ship.team, ship.global_position, RepairDrone.MODE_KIT)
 	d.lock_target(ship)
 	ship.kit_drones.append(d)
 	Events.cue.emit("repair", ship.global_position)
+	return ""
+
+
+## The words `why` for a kit that is kept, "" with no kit in hand or for a ship that does not die by function.
+static func _kept(ship: Ship, why: String) -> String:
+	return why if ship.by_function and ship.profile.kit_count() > 0 else ""
 
 
 ## Keep the Logistics ship's escort repair drones topped up: forget the
 ## ones that are gone, and launch a new one when we have fewer than the
-## hull's "repair_drones" number and the last launch was over 12 s ago. The
+## hull's "repair_drones" number plus the fitted parts' "repair_drones" (the Repair drone
+## bay), and the last launch was over 12 s ago. The
 ## time of the last launch is kept on the ship as metadata "drone_t" (a
 ## named value Godot lets you attach to any node).
 static func manage_escort_drones(ship: Ship) -> void:
-	var want: int = int(ship.def["repair_drones"])
+	var want: int = int(ship.def.get("repair_drones", 0)) + int(ship.stats.g("repair_drones"))
 	for i in range(ship.escort_drones.size() - 1, -1, -1):
 		var d = ship.escort_drones[i]
 		if not is_instance_valid(d) or not d.alive:

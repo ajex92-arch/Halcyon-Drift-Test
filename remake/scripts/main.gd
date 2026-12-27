@@ -149,7 +149,7 @@ func _simple_start() -> void:
 	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	ui_layer.add_child(box)
 	var title := Label.new()
-	title.text = "Halcyon Drift — choose your seat (this is locked for the match)"
+	title.text = "Halcyon Drift — choose your role (this is locked for the match)"
 	box.add_child(title)
 	# Step 2: one button per seat: [button text, seat].
 	for pair in [["Command as Admiral", "admiral"], ["Fly as a Pilot", "pilot"]]:
@@ -172,6 +172,13 @@ func start(role: String) -> void:
 		return
 	if start_screen != null and is_instance_valid(start_screen):
 		start_screen.queue_free()
+	# Step 1a: a bad --ai-set refuses here, before the world, the recorder and the test are made; a later match drops it.
+	if Game.ai_set_error != "":
+		print("AI SET UNKNOWN: " + Game.ai_set_error)
+		push_error("AI SET UNKNOWN: " + Game.ai_set_error)
+		get_tree().quit(3)
+		return
+	Game.ai_set_new_match()
 	# Step 1b: the match's seed. --seed=N names it; without one a number is picked now, so that the
 	# match recording can say which it was and a replay can play the same match. The shared random
 	# sequence starts from it here, just before the match is built, whatever drew random numbers
@@ -235,6 +242,11 @@ func start(role: String) -> void:
 		stats = StatsRecorder.new()
 		add_child(stats)
 		stats.setup(world, stats_opt if stats_opt is String else "")
+	# Step 5c: --ai-packet: the match as text rows (tests/ai_packet.gd). Not --test, so a match you play is still recorded and your saved settings are read.
+	if Game.opt("ai-packet") != null and test_name != "ai_packet":
+		var packet: Node = load("res://tests/ai_packet.gd").new()
+		add_child(packet)
+		packet.call("setup", world)
 	# Step 6: in --auto runs the human (a pilot, or an admiral, who has a
 	# pilot record too) buys a Fighter and launches at once, unless a --bot
 	# test script is flying the human itself. A spectator has no ship.

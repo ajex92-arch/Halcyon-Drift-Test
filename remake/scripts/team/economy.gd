@@ -129,10 +129,10 @@ static func _bounty_mult(p: PilotProfile) -> float:
 
 
 ## Which pilots helped kill `victim`. Looks at the victim's damage log
-## (Unit.damage_log: attacker id -> [total damage, match time of their
-## last hit, their PilotProfile or null]) and keeps the attackers whose
+## (Unit.damage_log, see there) and keeps the attackers whose
 ## last hit was within `window` seconds. Each attacker's share is their
-## damage / all that recent damage. Returns pilot profile -> share (a 0..1
+## damage of that window (recent_damage) / all attackers' damage of that
+## window. Returns pilot profile -> share (a 0..1
 ## fraction), for every pilot attacker whose share is at least `min_frac`.
 ## Damage from attackers that aren't pilots (turrets, minions) counts in
 ## the total, but nobody gets their share (the crew of a bought ship is not a
@@ -147,7 +147,7 @@ static func contributors(w: World, victim: Unit, window: float, min_frac: float)
 		var e: Array = victim.damage_log[uid]
 		if w.time - float(e[1]) > window:
 			continue
-		total += float(e[0])
+		total += recent_damage(e, w.time, window)
 	if total <= 0.0:
 		return out
 	# Step 2: each recent pilot attacker's share, if it is big enough.
@@ -155,11 +155,25 @@ static func contributors(w: World, victim: Unit, window: float, min_frac: float)
 		var e: Array = victim.damage_log[uid]
 		if w.time - float(e[1]) > window or e[2] == null or (e[2] as PilotProfile).is_crew:
 			continue
-		var frac := float(e[0]) / total
+		var frac := recent_damage(e, w.time, window) / total
 		if frac >= min_frac:
 			var p: PilotProfile = e[2]
 			out[p] = float(out.get(p, 0.0)) + frac
 	return out
+
+
+## The damage of damage-log entry `e` that is at most `window` seconds old at match time `now`. Unit.log_damage keeps it by the game
+## second, and a second counts whole while its newest hit is inside the window (so less than a second more than the window can
+## count). An entry with no such list was written by hand (the checks do that) and counts its whole total.
+static func recent_damage(e: Array, now: float, window: float) -> float:
+	if e.size() < 4:
+		return float(e[0])
+	var by_second: Array = e[3]
+	var got := 0.0
+	for i in range(0, by_second.size(), 2):
+		if now - float(by_second[i]) <= window:
+			got += float(by_second[i + 1])
+	return got
 
 
 ## Something was destroyed: pay whoever earned it. `victim` is what died;
@@ -257,7 +271,8 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 		Unit.K_REPAIR_DRONE:
 			if killer != null and killer.team != victim.team:
 				killer.earn(float(Rules.tune("repair_drone_bounty", Rules.REPAIR_DRONE_BOUNTY)), "repair drone")
-		# A derelict monster: its reward (times "derelict_reward_mult",
+		# A derelict monster: its reward (times its own reward_mult, which the
+		# "jungle_scale" switch raises, and times "derelict_reward_mult",
 		# normally 1) is shared by every pilot (either team) who did at
 		# least Rules.ASSIST_MIN_FRACTION (10%, "assist_min_fraction") of
 		# the damage in the last 30 s ("derelict_assist_window"), by their
@@ -265,7 +280,7 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 		# Jungle.LAST_HIT_BONUS (25% of the reward,
 		# "derelict_last_hit_bonus") extra, if they are one of those pilots.
 		Unit.K_MONSTER:
-			var reward: float = float((victim as Derelict).cdef["reward"]) * float(Rules.tune("derelict_reward_mult", 1.0))
+			var reward: float = float((victim as Derelict).cdef["reward"]) * (victim as Derelict).reward_mult * float(Rules.tune("derelict_reward_mult", 1.0))
 			var who := contributors(w, victim, float(Rules.tune("derelict_assist_window", 30.0)), float(Rules.tune("assist_min_fraction", Rules.ASSIST_MIN_FRACTION)))
 			var last_hit_bonus := float(Rules.tune("derelict_last_hit_bonus", Jungle.LAST_HIT_BONUS))
 			var total := 0.0
@@ -286,9 +301,20 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 ## profile -> their share of that recent damage (a 0..1 fraction), in the
 ## order of the damage log. `killer` is the pilot who made the last hit, or
 ## null when a turret, minion or monster did.
-static func _helpers(w: World, victim: Unit, killer: PilotProfile) -> Dictionary:
+## A crewed ship that dies by function (damage_model): the pilots whose
+## breaches cost its crew (ShipLife.credit) help too, however long ago, the
+## larger share counting. For a slow death (`slow`: the drain, no hit) only
+## they do, and `killer` is the one who cost the most.
+static func _helpers(w: World, victim: Unit, killer: PilotProfile, slow: bool = false) -> Dictionary:
 	var out := {}
-	var who := contributors(w, victim, float(Rules.tune("assist_window", Rules.ASSIST_WINDOW)), float(Rules.tune("assist_min_fraction", Rules.ASSIST_MIN_FRACTION)))
+	var who := {}
+	if not slow:
+		who = contributors(w, victim, float(Rules.tune("assist_window", Rules.ASSIST_WINDOW)), float(Rules.tune("assist_min_fraction", Rules.ASSIST_MIN_FRACTION)))
+	var ship := victim as Ship
+	if ship != null and ship.by_function and ship.air_crew != null:
+		var owed: Dictionary = ShipLife.credit(ship)["pilots"]
+		for p: PilotProfile in owed:
+			who[p] = maxf(float(who.get(p, 0.0)), float(owed[p]))
 	for p: PilotProfile in who:
 		if p != killer and p.team != victim.team:
 			out[p] = who[p]
@@ -369,22 +395,29 @@ static func grown_kills(p: PilotProfile, now: float) -> int:
 static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotProfile) -> void:
 	# Step 0: a bought ship pays the small bounty and nothing else is counted.
 	if ship.profile != null and ship.profile.is_crew:
-		_crew_killed(w, ship, killer)
+		_crew_killed(w, ship, killer, info.slow)
 		return
 	# Step 1: how much the kill is worth.
 	var victim: PilotProfile = ship.profile
 	var value := ship.bounty_value()
 	var bounty := float(Rules.tune("kill_base", Rules.KILL_BASE)) + value * float(Rules.tune("kill_value_share", Rules.KILL_VALUE_SHARE))
-	if victim != null:
+	# An abandoned ship's wreck (ShipWreck): its pilot lives, so the streak parts stay on their head, no death is counted,
+	# the helpers and the insurance are those fixed when they left.
+	var wreck := ship.wreck
+	if victim != null and wreck == null:
 		bounty += float(Rules.tune("shutdown_per_streak", Rules.SHUTDOWN_PER_STREAK)) * float(maxi(0, grown_kills(victim, w.time) - Rules.BOUNTY_GROW_FREE_KILLS))
 		# Feature hook (World.bounty_hooks): extra bounty, such as a pilot's
 		# accrued bounty (an empty list adds nothing).
 		for f: Callable in w.bounty_hooks:
 			bounty += float(f.call(victim, ship))
 	# Step 2: the helpers (not the killer, not the victim's own team).
-	var helpers := _helpers(w, ship, killer)
+	var helpers := _helpers(w, ship, killer, info.slow) if wreck == null else wreck.paid_helpers(w, killer)
 	# Step 3: pay the killer and count the kill (and maybe make them an ace).
 	# The helpers' part comes out of the killer's pay, not on top of it.
+	# (`had`: what the receivers had earned before this kill, for the figure of a running bounty.)
+	var had := 0.0 if killer == null else killer.earned
+	for p: PilotProfile in helpers:
+		had += p.earned
 	var assist_pool := 0.0
 	if killer != null and killer.team != ship.team:
 		var killer_pay := bounty
@@ -408,9 +441,17 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 	for p: PilotProfile in helpers:
 		p.earn(assist_pool / float(helpers.size()) * _bounty_mult(p), "assist")
 		p.assists += 1
+	var f: Object = w.features.get("bounties")
+	if victim != null and wreck == null and f != null and f.has_method("bounty_paid"):
+		var now := 0.0 if killer == null else killer.earned
+		for p: PilotProfile in helpers:
+			now += p.earned
+		f.call("bounty_paid", victim, (now - had) / maxf(0.001, bounty))
 	# Step 5: the victim's side: a death, the streak ends, and insurance
 	# (gear's share plus the tuned base share, which is normally 0).
-	if victim != null:
+	if victim != null and wreck != null:
+		victim.credits += wreck.insurance
+	elif victim != null:
 		victim.deaths += 1
 		victim.streak = 0
 		victim.kill_times.clear()
@@ -427,18 +468,22 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 ## (Rules.MINION_ASSIST_SHARE) when other pilots of that team helped. A crew
 ## ship finished off by a turret, a minion, a monster or another crew pays
 ## nobody. No kill, assist, streak, ace, death or insurance is counted.
-static func _crew_killed(w: World, ship: Ship, killer: PilotProfile) -> void:
-	# Step 1: only an enemy pilot's last hit is paid.
-	if killer == null or killer.team == ship.team:
+## A slow death (`slow`: the drain took the last of the crew) pays the pilot
+## whose breaches cost the most; with no such pilot the others who breached
+## it share all of it.
+static func _crew_killed(w: World, ship: Ship, killer: PilotProfile, slow: bool = false) -> void:
+	# Step 1: only an enemy pilot's last hit is paid (or a slow death's breaches).
+	if (killer == null and not slow) or (killer != null and killer.team == ship.team):
 		return
 	# Step 2: the pay, and the helpers' pool if there are helpers.
 	var pay := ship.bounty_value() * float(Rules.tune("kill_value_share", Rules.KILL_VALUE_SHARE))
-	var helpers := _helpers(w, ship, killer)
+	var helpers := _helpers(w, ship, killer, slow)
 	var pool := 0.0
 	if not helpers.is_empty():
-		pool = pay * clampf(float(Rules.tune("minion_assist_share", Rules.MINION_ASSIST_SHARE)), 0.0, 1.0)
+		pool = pay if killer == null else pay * clampf(float(Rules.tune("minion_assist_share", Rules.MINION_ASSIST_SHARE)), 0.0, 1.0)
 	# Step 3: the killer keeps the rest.
-	killer.earn((pay - pool) * _bounty_mult(killer), "kill")
+	if killer != null:
+		killer.earn((pay - pool) * _bounty_mult(killer), "kill")
 	# Step 4: the helpers share the pool by their share of the damage.
 	var total := 0.0
 	for p: PilotProfile in helpers:

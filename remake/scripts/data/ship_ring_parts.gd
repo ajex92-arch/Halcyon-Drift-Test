@@ -43,6 +43,17 @@ const PRESETS := [
 ]
 
 
+## The words the pause menu shows for part `part` ("" for an unknown one). With damage_model "on" (`model`) the hull arc is
+## the ship function arc.
+static func label_of(part: String, model: bool) -> String:
+	if model and part == "hull_arc":
+		return "Ship function arc"
+	for p: Dictionary in PARTS:
+		if String(p["id"]) == part:
+			return String(p["label"])
+	return ""
+
+
 ## Every part id, in drawing order.
 static func ids() -> PackedStringArray:
 	var out := PackedStringArray()

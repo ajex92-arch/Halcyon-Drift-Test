@@ -63,6 +63,8 @@ const ENTRY_TRIES := 12
 ## How far (world units) beyond its own radius a ship's flight to an entry dot
 ## must stay from every rock.
 const ENTRY_MARGIN := 6.0
+## How far (world units) from where a road is going seeing_dot() looks for a dot that sees it.
+const SEE_RANGE := 8000.0
 ## The flight to an entry dot is tested from this far (world units) along the
 ## line, not from the ship itself: a ship pressed against a rock is inside the
 ## rock's margin, and its first few units would call every line blocked by
@@ -108,6 +110,14 @@ var clear_pad_fn: Callable = Callable()
 ## for want of any way between the dots. PilotFlight reads it right after
 ## asking.
 var no_entry := false
+## How often seeing_dot() searched the dots since the map was made (for checks of the cost).
+var looked_on := 0
+## () -> int: the match's tick, for seeing_dot()'s memory; without it nothing is remembered. WorldSetup sets it.
+var tick_fn: Callable = Callable()
+## seeing_dot()'s answers of the tick `_seen_tick`: (point, level, pad) -> the dot or -1.
+var _seen := {}
+## The tick whose answers `_seen` holds.
+var _seen_tick := -1
 ## Remembered node_path() answers: key (from, to, level) -> the dot list.
 var _cache := {}
 ## Remembered costs_to() answers: key (to, level) -> the cost table.
@@ -175,16 +185,9 @@ func nearest(p: Vector2, small: bool) -> int:
 ## The same as nearest() for a ship that asks at size level `lv` (clamped into
 ## 0 to 4, silently): it may use the dots whose level is `lv` or higher.
 func nearest_level(p: Vector2, lv: int) -> int:
-	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
-	# Every usable dot with its (squared) distance, nearest first.
-	var cands: Array = []
-	for i in pos.size():
-		if level[i] < lv:
-			continue
-		cands.append([p.distance_squared_to(pos[i]), i])
+	var cands := _by_distance(p, clampi(lv, LEVEL_STRIKE, LEVEL_LANES))
 	if cands.is_empty():
 		return -1
-	cands.sort_custom(func(x, y): return x[0] < y[0])
 	# Prefer one we can see.
 	if clear_fn.is_valid():
 		for k in mini(8, cands.size()):
@@ -192,6 +195,71 @@ func nearest_level(p: Vector2, lv: int) -> int:
 			if clear_fn.call(p, pos[i]):
 				return i
 	return cands[0][1]
+
+
+## Every dot of level `lv` or higher as [its squared distance from `p`, its number], nearest first.
+func _by_distance(p: Vector2, lv: int) -> Array:
+	var cands: Array = []
+	for i in pos.size():
+		if level[i] < lv:
+			continue
+		cands.append([p.distance_squared_to(pos[i]), i])
+	cands.sort_custom(func(x, y): return x[0] < y[0])
+	return cands
+
+
+## The nearest dot of level `lv` or higher that sees `p` with `pad` world units to spare (a ship's radius and a margin),
+## looked for when `near` (the dot nearest_level() takes) does not: no farther than SEE_RANGE. -1 when `near` sees `p` so,
+## with a `pad` below 0 and when no dot in range does. The answer of a search is remembered until the next tick (ships
+## ordered together ask for the same point); each search made is counted in `looked_on`.
+func seeing_dot(p: Vector2, lv: int, near: int, pad: float) -> int:
+	if near < 0 or pad < 0.0 or not clear_pad_fn.is_valid() or clear_pad_fn.call(p, pos[near], pad):
+		return -1
+	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
+	var tick := int(tick_fn.call()) if tick_fn.is_valid() else -1
+	if tick != _seen_tick:
+		_seen.clear()
+		_seen_tick = tick
+	var key := Vector4(p.x, p.y, float(lv), pad)
+	if _seen.has(key):
+		return _seen[key]
+	looked_on += 1
+	var found := -1
+	for c: Array in _by_distance(p, lv):
+		if float(c[0]) > SEE_RANGE * SEE_RANGE:
+			break
+		var i: int = c[1]
+		if clear_pad_fn.call(p, pos[i], pad):
+			found = i
+			break
+	if tick >= 0:
+		_seen[key] = found
+	return found
+
+
+## The dot the road from `from` to `to` ends at for a ship that asks at level `lv`: nearest_level(), and with a `see` of 0 or
+## more the dot path_level() takes with it (no road, or one too long by the seeing dot: nearest_level() still).
+func end_dot(from: Vector2, to: Vector2, lv: int, see: float) -> int:
+	var near := nearest_level(to, lv)
+	if see < 0.0:
+		return near
+	var was := no_entry
+	var road := path_level(from, to, lv, 0.0, PackedInt32Array(), see)
+	no_entry = was
+	return dot_at(road[road.size() - 2]) if road.size() >= 3 else near
+
+
+## Does the last dot of the road `road` see its end with `pad` world units to spare? False with a `pad` below 0.
+func sees_end(road: PackedVector2Array, pad: float) -> bool:
+	return pad >= 0.0 and road.size() >= 3 and clear_pad_fn.is_valid() and clear_pad_fn.call(road[road.size() - 1], road[road.size() - 2], pad)
+
+
+## The length of the road `road`.
+static func road_length(road: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in range(1, road.size()):
+		sum += road[i - 1].distance_to(road[i])
+	return sum
 
 
 ## Node indices from a to b (inclusive), or empty if unreachable.
@@ -389,15 +457,34 @@ func dot_at(p: Vector2) -> int:
 ## nearest dot, as for minions and drones. The dots in `banned` are not used: not as the way onto the map and not on the
 ## way (the route goes round them; with every route cut it is empty).
 ## A wrapper: small asks at level 0, not small at level 4.
-func path(from: Vector2, to: Vector2, small: bool, radius: float = 0.0, banned := PackedInt32Array()) -> PackedVector2Array:
-	return path_level(from, to, LEVEL_STRIKE if small else LEVEL_LANES, radius, banned)
+func path(from: Vector2, to: Vector2, small: bool, radius: float = 0.0, banned := PackedInt32Array(), see := -1.0) -> PackedVector2Array:
+	return path_level(from, to, LEVEL_STRIKE if small else LEVEL_LANES, radius, banned, see)
 
 
 ## The same as path() for a ship that asks at size level `lv` (clamped into 0
-## to 4, silently).
-func path_level(from: Vector2, to: Vector2, lv: int, radius: float = 0.0, banned := PackedInt32Array()) -> PackedVector2Array:
+## to 4, silently). With a `see` of 0 or more (the room the last leg needs),
+## when the dot nearest_level() takes for `to` does not see it so, the road
+## ends at the seeing_dot() instead: if the ship has a road to it that is at
+## most Rules.MOVE_DOT_MAX_EXTRA longer than the usual road (with no usual
+## road, longer than the straight line).
+func path_level(from: Vector2, to: Vector2, lv: int, radius: float = 0.0, banned := PackedInt32Array(), see := -1.0) -> PackedVector2Array:
 	lv = clampi(lv, LEVEL_STRIKE, LEVEL_LANES)
 	var b := nearest_level(to, lv)
+	var usual := _road(from, to, b, lv, radius, banned)
+	var far := seeing_dot(to, lv, b, see)
+	if far < 0:
+		return usual
+	var usual_no_entry := no_entry
+	var road := _road(from, to, far, lv, radius, banned)
+	var base := from.distance_to(to) if usual.is_empty() else road_length(usual)
+	if not road.is_empty() and road_length(road) - base <= Rules.MOVE_DOT_MAX_EXTRA:
+		return road
+	no_entry = usual_no_entry
+	return usual
+
+
+## path_level() with the dot `b` as the road's end; sets no_entry.
+func _road(from: Vector2, to: Vector2, b: int, lv: int, radius: float, banned: PackedInt32Array) -> PackedVector2Array:
 	var a: int
 	no_entry = false
 	if radius > 0.0:

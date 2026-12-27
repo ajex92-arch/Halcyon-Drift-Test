@@ -77,7 +77,7 @@ static func current() -> BuybackFeature:
 ## A unit died: if it was a pilot's ship, remember what it was worth.
 func _on_unit_killed(unit: Node, _info: RefCounted) -> void:
 	var s := unit as Ship
-	if s != null and s.profile != null:
+	if s != null and s.profile != null and s.wreck == null:
 		lost_value[s.profile] = s.bounty_value()
 
 

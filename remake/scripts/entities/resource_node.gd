@@ -6,7 +6,7 @@ extends Node2D
 ## no ore. It can't be destroyed. DESIGN.md A4, A9.
 ##
 ## HOW IT WORKS:
-##   - Ore: each rock starts with MapLayout.ORE_PER_ROCK (1,600) x the
+##   - Ore: each rock starts with MapLayout.ORE_PER_ROCK (1,200) x the
 ##     node's `value` and slowly grows back (MapLayout.ORE_REGEN: 6 x value
 ##     ore per second, per rock). Only the admiral's mining drones mine it
 ##     (pilots can't): they ask best_rock() and call take_ore().
@@ -121,8 +121,13 @@ var rebuild_lock_until := 0.0
 var site: TurretSite = null
 ## What the picture last drawn showed (see _look_key()); empty before the first drawing.
 var _look := PackedInt32Array()
+## What the last drawing showed of the node's numbers: the tint, the figure's words ("" for none) and the danger triangle.
+var drawn := {"tint": false, "figure": "", "danger": false}
 ## The last haul worked out for each team (team -> {"at": the drop-off point it was worked out for, "len": the route length}).
 var _hauls := {}
+## The same for the screen's own reads (numbers() with `view` true, from _look_key() and _draw()), kept apart from
+## _hauls so that the moment the screen works a haul out never changes what the game's rules read.
+var _hauls_view := {}
 
 
 ## Fill the node in from the map's description `info` (id, name, kind,
@@ -138,7 +143,7 @@ func setup(w: World, info: Dictionary) -> void:
 	node_kind = info["kind"]
 	side = int(info["side"])
 	lane = info["lane"]
-	value = float(info["value"])
+	value = scaled_value(float(info["value"]))
 	position = info["pos"]
 	site = TurretSite.new(node_id, node_name, node_kind)
 	# One empty entry per turret slot.
@@ -148,11 +153,28 @@ func setup(w: World, info: Dictionary) -> void:
 	for r: Dictionary in info["ore"]:
 		ore_pos.append(r["pos"])
 		ore_r.append(float(r["r"]))
-		var amount := MapLayout.ORE_PER_ROCK * value
+		var amount := rock_ore(value)
 		ore.append(amount)
 		ore_max.append(amount)
 	# Draw the node below the units.
 	z_index = -1
+
+
+## Ore in one full rock of a node whose value is `v`: ORE_PER_ROCK (1200) x `v`, where the number 1200 is the tuned
+## number "ore_per_rock" (Rules.tune; a match with no --tune and no feature that sets it gives the constant).
+static func rock_ore(v: float) -> float:
+	return float(Rules.tune("ore_per_rock", MapLayout.ORE_PER_ROCK)) * v
+
+
+## Ore each rock of a node whose value is `v` grows back per second: ORE_REGEN (6) x `v`, the 6 being the tuned number
+## "ore_regen" (Rules.tune). numbers() and tick() both read it, so the figure and the regrowth always agree.
+static func regen_per_second(v: float) -> float:
+	return float(Rules.tune("ore_regen", MapLayout.ORE_REGEN)) * v
+
+
+## The value of a node whose map file says `map_value`: that times the tuned number "node_value_scale" (Rules.tune; 1).
+static func scaled_value(map_value: float) -> float:
+	return map_value * float(Rules.tune("node_value_scale", 1.0))
 
 
 ## The team holding this node (it has a live turret here), or -1 for
@@ -200,7 +222,10 @@ func build_blocker(team: int, ttype: String) -> String:
 		return "Every turret slot here is taken"
 	# An enemy pilot ship or minion within the site's build circle.
 	if world.any_enemy_ship_near(global_position, site.build_radius, team):
-		var near := world.enemy_ships_summary(global_position, site.build_radius, team)
+		# Any enemy there refuses the build, but the words count and measure only those `team` sees now.
+		var near := world.enemy_ships_summary(global_position, site.build_radius, team, true)
+		if int(near["pilots"]) + int(near["minions"]) == 0:
+			return "Enemy ships are too close, out of our sight"
 		return "Enemy ships are too close: %s within %s, nearest %s" % [_count_text(int(near["pilots"]), int(near["minions"])), Util.money(site.build_radius), Util.money(float(near["nearest"]))]
 	return ""
 
@@ -293,18 +318,19 @@ static func tint_alpha(view_w: float) -> float:
 ## `refill` (the most ore the node grows back each second: every rock's regrowth added up),
 ## `draw` (the ore one drone of the team brings in each second over a whole trip, see trip_draw),
 ## `breakeven` (refill over draw, a float: the figure's Y is its whole part) and `fullness` (the
-## ore left over the most ore, 0 to 1). Reads the world and changes nothing.
-func numbers(team: int) -> Dictionary:
+## ore left over the most ore, 0 to 1). Reads the world; its one write is the haul _haul() keeps: in _hauls, or with
+## `view` true (the screen's calls only) in _hauls_view.
+func numbers(team: int, view: bool = false) -> Dictionary:
 	if ore.is_empty() or team < 0 or world == null:
 		return {}
 	var drones := 0
 	for d in world.mining_drones:
 		if d.team == team and d.node_id == node_id:
 			drones += 1
-	var refill := MapLayout.ORE_REGEN * value * float(ore.size())
+	var refill := regen_per_second(value) * float(ore.size())
 	var spec: Dictionary = Structures.MINING_DRONE
 	var capacity := float(spec["capacity"]) * (1.0 + world.teams[team].mining_capacity)
-	var draw := trip_draw(capacity, float(spec["mine_rate"]), float(spec["speed"]), _haul(team))
+	var draw := trip_draw(capacity, float(spec["mine_rate"]), float(spec["speed"]), _haul(team, view))
 	var ore_max_total := total_ore_max()
 	return {
 		"drones": drones,
@@ -317,10 +343,12 @@ func numbers(team: int) -> Dictionary:
 
 ## How far a drone of `team` flies from this node to its drop-off point, in world units: the length
 ## of the route it flies (the same route call as MiningDrone, over the jungle roads). Kept per team
-## and worked out again only when the drop-off point has moved more than HAUL_REDO.
-func _haul(team: int) -> float:
+## and worked out again only when the drop-off point has moved more than HAUL_REDO: in _hauls, or with `view` true
+## (the screen's calls) in _hauls_view, so the screen never changes the haul the game's rules read.
+func _haul(team: int, view: bool = false) -> float:
 	var drop := WorldMining.drop_off_point(world, team, global_position)
-	var kept: Dictionary = _hauls.get(team, {})
+	var cache: Dictionary = _hauls_view if view else _hauls
+	var kept: Dictionary = cache.get(team, {})
 	if not kept.is_empty() and (kept["at"] as Vector2).distance_to(drop) <= HAUL_REDO:
 		return float(kept["len"])
 	var route := world.map.route.path(drop, global_position, true)
@@ -330,14 +358,15 @@ func _haul(team: int) -> float:
 	else:
 		for i in range(1, route.size()):
 			length += route[i - 1].distance_to(route[i])
-	_hauls[team] = {"at": drop, "len": length}
+	cache[team] = {"at": drop, "len": length}
 	return length
 
 
 ## The figure of this node for `team`: "X/Y" (for example "2/4"), X the team's drones at the node
-## and Y the most it supports without running dry; "" for a node with no rocks or a `team` below 0.
-func figure_text(team: int) -> String:
-	var nums := numbers(team)
+## and Y the most it supports without running dry; "" for a node with no rocks or a `team` below 0. `view` true
+## for the screen's call (see numbers()).
+func figure_text(team: int, view: bool = false) -> String:
+	var nums := numbers(team, view)
 	if nums.is_empty():
 		return ""
 	return "%d/%d" % [int(nums["drones"]), drones_supported(float(nums["refill"]), float(nums["draw"]))]
@@ -373,7 +402,7 @@ func take_ore(i: int, amount: float) -> float:
 ## every tick. (The picture is asked for in _process(), not here: a frame can hold
 ## several ticks.)
 func tick(dt: float) -> void:
-	var regen := MapLayout.ORE_REGEN * value * dt
+	var regen := regen_per_second(value) * dt
 	for i in ore.size():
 		ore[i] = minf(ore_max[i], ore[i] + regen)
 	site.update(self, world.tick_count)
@@ -409,7 +438,7 @@ func _look_key() -> PackedInt32Array:
 		key.append(int(left * 128.0) + (1024 if left > 0.05 else 0))
 	for t in slots:
 		key.append(1 if (t != null and is_instance_valid(t) and t.alive) else 0)
-	var nums := numbers(world.viewer_team)
+	var nums := screen_numbers()
 	if nums.is_empty():
 		key.append_array(PackedInt32Array([-1, -1, -1, 0, 0]))
 	else:
@@ -420,6 +449,36 @@ func _look_key() -> PackedInt32Array:
 		key.append(int(roundf(figure_alpha(_view_w()) * 20.0)))
 		key.append(1 if shows_danger(band) else 0)
 	return key
+
+
+## The numbers the screen may show: numbers() for the viewer's team, but {} while that team does not see the node NOW
+## (what it remembers of the site does not count) and no drone of its own works it (_worked_by): a drone only on its way
+## there shows nothing. With no team watching, or with no fog, nothing is hidden. The computer players read numbers()
+## itself.
+func screen_numbers() -> Dictionary:
+	var team := world.viewer_team
+	var nums := numbers(team, true)
+	if team >= 0 and not FogOff.is_on() and not _worked_by(team) and not world.vision.is_visible(team, global_position):
+		return {}
+	return nums
+
+
+## Does a drone of `team` work this node: it is mining here, or flying home with what it cut here (so the node's picture
+## does not go each time the drones leave with a load)?
+func _worked_by(team: int) -> bool:
+	for d in world.mining_drones:
+		if d.team == team and d.node_id == node_id and (d.state == "mine" or d.state == "home"):
+			return true
+	return false
+
+
+## Does `viewer` (a team, -1 for none) get the figure and the triangle here? Not on the other team's jungle node, which
+## its drones cannot use, unless one of them is on it all the same: the figure would be worked out with a haul that never
+## happens.
+func shows_figure(viewer: int) -> bool:
+	if viewer < 0 or node_kind != "jungle_team" or side == viewer:
+		return true
+	return int(numbers(viewer, true).get("drones", 0)) > 0
 
 
 ## How many world units across the camera's view is: the viewport's width over the camera zoom
@@ -468,13 +527,16 @@ func _draw() -> void:
 			SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)
 		_draw_word(SiteMarks.word_world(v), r)
 	# The tint: as the camera pulls out the figure fades and the whole node takes a faint tint in its
-	# fullness colour (under the rocks, so they stay visible). A viewer with no figure gets none.
+	# fullness colour (under the rocks, so they stay visible). A viewer with no figure gets none, and
+	# a team gets none for a node it does not see now.
 	var px := _px()
-	var nums := numbers(world.viewer_team)
+	var nums := screen_numbers()
 	var band := -1
+	drawn = {"tint": false, "figure": "", "danger": false}
 	if not nums.is_empty():
 		band = fullness_band(float(nums["fullness"]))
 		draw_circle(Vector2.ZERO, r, Palette.with_alpha(band_color(band), tint_alpha(_view_w())))
+		drawn["tint"] = true
 	# The real build circle of a shared jungle node, thin and dashed.
 	if node_kind == "jungle_shared":
 		SiteMarks.dashed_circle(self, Vector2.ZERO, site.build_radius, Palette.with_alpha(Palette.NEUTRAL, 0.35), 1.5 * _px())
@@ -494,8 +556,9 @@ func _draw() -> void:
 			draw_arc(sp, 70.0, 0.0, TAU, 24, Palette.with_alpha(col, 0.35), 3.0, true)
 	# Step 4: the figure "X/Y" under the ring (below the node's word when it has one), in the fullness
 	# colour, fading out as the camera pulls out; and, at every zoom, the danger triangle just above
-	# the ring while the node is in the low band (never colour alone). Nothing for a viewer with no figure.
-	if nums.is_empty():
+	# the ring while the node is in the low band (never colour alone). Nothing for a viewer with no figure,
+	# nor on the other team's jungle node unless a drone of the viewer's is on it.
+	if nums.is_empty() or not shows_figure(world.viewer_team):
 		return
 	var fa := figure_alpha(_view_w())
 	if fa > 0.0:
@@ -505,8 +568,10 @@ func _draw() -> void:
 		if String(v["state"]) != SiteMarks.PLAIN and SiteMarks.word_world(v) != "":
 			top += float(int(maxf(10.0, 13.0 * px))) + 6.0 * px
 		var at := Vector2(-300.0 * px, top + float(size))
-		var text := figure_text(world.viewer_team)
+		var text := "%d/%d" % [int(nums["drones"]), drones_supported(float(nums["refill"]), float(nums["draw"]))]
 		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, 600.0 * px, size, int(4.0 * px), Palette.with_alpha(Palette.VOID, fa))
 		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, 600.0 * px, size, Palette.with_alpha(band_color(band), fa))
+		drawn["figure"] = text
 	if shows_danger(band):
 		Glyphs.danger(self, Vector2(0.0, -(r + 20.0 * px + 0.5 * Glyphs.SIDE * px)), Glyphs.SIDE * px)
+		drawn["danger"] = true

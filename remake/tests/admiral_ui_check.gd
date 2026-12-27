@@ -1,5 +1,5 @@
 extends Node
-## WHAT THIS IS: the Admiral screen check for the three things the user's play of Sat 2026-11-07 found: (1) every
+## WHAT THIS IS: the Admiral screen check for the three things a play session found: (1) every
 ## button of the command card leads somewhere that exists (the Doctrine button went to the Mothership tab although no
 ## Fleet Doctrine card was there), (2) a card button whose research is missing shows it as locked before it is pressed
 ## (the Repair bay and the Torpedo turret started a place mode first and gave the notice afterwards) and (3) the words
@@ -329,7 +329,7 @@ func _locked() -> void:
 	await _reset()
 
 
-# --- 2b. the follow-up fixes (the user's play notes of Sat 2026-11-07, 15:09 and 20:42 to 20:47) -----------------
+# --- 2b. the follow-up fixes (from later play notes) -------------------------------------------------------------
 
 ## The locked Repair bay is red, the drone cell counts what the limit counts, the paused screen has no "pause menu"
 ## line, and P only pauses and unpauses (also with a panel open).
@@ -362,7 +362,7 @@ func _followup() -> void:
 	var d := CardState.snapshot(card, "base", "drone")
 	_check(world.command.drone_blocker(view.team).begins_with("Drone limit reached"), "followup: the limit check says the limit is reached")
 	_check(str(d["count"]) == "%d/%d" % [most, most], "followup: at the limit the drone cell reads %d/%d (it reads '%s')" % [most, most, d["count"]])
-	# ... and the words in the cell show whole: "14/14" fits the count label (a label too narrow showed "4/14", the user's note).
+	# ... and the words in the cell show whole: "14/14" fits the count label (a label too narrow showed "4/14").
 	card.refresh()
 	await _frames(2)
 	var dcell: CardCell = null
@@ -412,7 +412,12 @@ func _tap_p() -> void:
 ## The score box, the strip and the Admiral's panel at both window sizes.
 func _words() -> void:
 	var enemy := Rules.enemy_of(world.human_team)
-	var word := Difficulty.name_of(world.teams[enemy].income_mult)
+	var word := String(Difficulty.LABELS[world.teams[enemy].difficulty_level])
+	# Pressing the strip's difficulty word says its sentence on the card's result line (this row runs --difficulty=hard, so it begins "Hard:").
+	hud.command_view.overlay.result_text = ""
+	hud.command_view.strip._diff_pressed()
+	var said := String(hud.command_view.overlay.result_text)
+	_check(said.begins_with("Hard:"), "words: pressing the difficulty word in the strip says the Hard sentence (the row runs --difficulty=hard) ('%s')" % said)
 	for sz: Vector2i in SIZES:
 		get_tree().root.size = sz
 		await _frames(8)
@@ -452,10 +457,10 @@ func _words() -> void:
 		_check(overlap.is_empty(), "words %s: the strip's buttons do not overlap (%s)" % [tag, str(overlap)])
 		_check(hud.top_bar.get_combined_minimum_size().x <= BOX_MAX_W, "words %s: the score box is narrower (%d wide, at most %d)" % [tag, int(hud.top_bar.get_combined_minimum_size().x), int(BOX_MAX_W)])
 		var all := " | ".join(panel)
-		_check(all.contains("Team treasury ") and not all.contains("Admiral  ·") and not all.contains("Treasury"), "words %s: 'Team treasury X' replaces 'Admiral - Treasury X' (%s)" % [tag, all])
-		var wallet := all.find("Personal Wallet ")
+		_check(all.contains("Team funds ") and not all.contains("Admiral  ·") and not all.contains("Treasury"), "words %s: 'Team funds X' replaces 'Admiral - Treasury X' (%s)" % [tag, all])
+		var wallet := all.find("Your credits ")
 		var drones := all.find("mining drones")
-		_check(wallet >= 0 and drones > wallet and not all.contains("Your own ship"), "words %s: 'Personal Wallet X' stands above the mining drones line and the old line is gone (%s)" % [tag, all])
+		_check(wallet >= 0 and drones > wallet and not all.contains("Your own ship"), "words %s: 'Your credits X' stands above the mining drones line and the old line is gone (%s)" % [tag, all])
 	get_tree().root.size = SIZES[0]
 
 

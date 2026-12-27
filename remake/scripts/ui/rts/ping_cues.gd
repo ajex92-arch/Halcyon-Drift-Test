@@ -103,6 +103,8 @@ func _answer_event(p: Ping, me_seat: int, out: Array) -> void:
 func _process(_dt: float) -> void:
 	if world == null or hud == null:
 		return
+	# The first-loss warning reads the squadrons once a frame (it gates itself: a viewing team with a human Admiral only).
+	PingWarn.update(world)
 	var list := _live_pings()
 	if world.viewer_team < 0:
 		remember(list)

@@ -17,14 +17,20 @@ extends Control
 ## waypoint and a box for what the camera shows.
 ## The bottom layers (the background with the lanes and camps, each resource node, and the cover patches) hardly ever change, so
 ## each is a child, a MinimapStill, that keeps its picture and is drawn again only when _still_signature() says that what it shows
-## has changed (a node changed hands, a site started building, a camp was explored ...); the Minimap's own _draw() paints
-## the rest on top, 5 times a second. They are separate so that a site that is being built, which changes its own ring every
-## tick, does not make the lanes, the other nodes and the cover patches be drawn again with it.
+## has changed (a node changed hands, a site started building, a camp was explored ...); the moving layer above them
+## (_draw_live()) paints the rest, 5 times a second. They are separate so that a site that is being built, which changes its own
+## ring every tick, does not make the lanes, the other nodes and the cover patches be drawn again with it.
+## THE KEPT PICTURE: none of those layers is drawn straight to the screen. They live in _keep, a SubViewport nobody sees: _sheet
+## holds the still layers and, above them, _live (the moving one). The Minimap's own _draw() renews that picture (once, when it is
+## asked to draw: whatever asks the minimap to redraw renews it in the same picture) and puts it on the screen as one textured
+## rectangle, so a picture on the screen costs one drawing, not the hundreds the layers are made of. The kept picture is made in the
+## screen's own pixels (_fit()), MARGIN wider than the minimap all round, so every mark falls on the same pixel as if it were
+## drawn straight there; a new window size or a moved HUD asks for a new one (_process()).
 ## The whole 40,000 x 31,200 world is shrunk to 300 pixels wide: k is that
 ## shrink factor (map pixels per world unit, 300 / 40,000 = 0.0075).
 ## SIZE (T-125): the minimap has a size of its own, 80% to 140% (Game.minimap_pct, the pause menu's slider). Everything is still drawn
 ## in the 300-pixel base picture (k, the icon sizes, the line widths) and the whole picture is scaled by the size: draw_set_transform()
-## in _draw() and in draw_still(), and the control is that much bigger. So every size, even an icon that a later stage draws, scales
+## in _draw_live() and in draw_still(), and the control is that much bigger. So every size, even an icon that a later stage draws, scales
 ## without being touched; only the words under the shared points keep a floor of 8 pixels on the screen. A click works out the world
 ## spot with the scaled factor (to_world()). When T-24 adds a HUD size, it must not multiply this one.
 ## Clicks: everyone left-clicks (or drags) to move the camera there (an
@@ -32,11 +38,13 @@ extends Control
 ## Admiral map tool armed, a left click places it there instead
 ## (CommandOverlay.apply_at). A right click cancels an armed map tool; with none armed (and the Admiral's selection not
 ## empty) it gives the selected squadrons a Move to that point, never an Attack (CommandOverlay.order_at, RT6 B1; the setting
-## Minimap.orders_on, on by default, turns it off). The left route is the Move verb on the card, then a left click here.
+## Minimap.orders_on, on by default, turns it off); Shift and Ctrl do what they do on the map (behind the waiting orders,
+## or first). The left route is the Move verb on the card, then a left click here.
 ## RT6 marks (drawn in the same 5 Hz _draw, for the Admiral only): a dashed rally line from each selected squadron to the
 ## point of its order (dotted and tagged "on resume" while the match is held paused), the flag of the rally spot the Admiral
 ## picked, a ring at each alert the feed has a place for (two pulses at 2 Hz when raised, then steady; the expired alerts of the
-## jump chain are faint), and three layer buttons on the top edge (Fleet, Alerts, Lines, all on): a left click on one toggles it.
+## jump chain are faint), and three layer buttons on the top edge (Fleet, Alerts, Lines, all on): a left click on one toggles it,
+## and a click that misses between or round them does nothing (chips_area()).
 ## S7A adds last-seen marks: an enemy ship that the fog now hides stays on the map as a faint disc at the place our team last saw it,
 ## fading out over LastSeen.LAST_SEEN_FADE_S seconds (ships only; a structure keeps the last-known picture it always had; with No fog
 ## on none are made). LastSeen holds them; they are drawn in the same 5 Hz redraw, so nothing is timed.
@@ -61,6 +69,8 @@ const SHIP_DOT_R := [3.3, 4.0, 4.7, 5.4]
 ## The radius of the ring round a resource node, and its line (pixels at 100%).
 const NODE_RING_R := 7.0
 const NODE_RING_W := 1.5
+## A turret click takes the site within this many pixels of the 300-pixel picture.
+const SITE_PICK_PX := 9.0
 ## Seconds between two redraws: 5 a second. A ship moves under one pixel of the 300-pixel map in this time.
 const REDRAW_S := 0.2
 ## The still layers (see _stills): part 0 is the background with the lanes and camps, then one part for each resource node
@@ -69,6 +79,9 @@ const PART_BASE := 0
 ## Seconds to the next redraw at most while a click or a drag moves the camera: the camera box follows the pointer 10 times a
 ## second, as it always did.
 const REDRAW_DRAG_S := 0.1
+## How far round the minimap (its own pixels) the kept picture reaches: rings and words reach over the edge (the widest, the
+## Sensor Sweep's ring, by 37 screen pixels at 140%).
+const MARGIN := 40.0
 
 ## The game world (set by setup()).
 var world: World
@@ -92,6 +105,17 @@ var _drag := false
 var _stills: Array[MinimapStill] = []
 ## What _still_signature() was when each still layer was last drawn (empty: draw it).
 var _still_keys: Array = []
+## The kept picture (made in _ready()): the SubViewport, the sheet in it that carries the still layers, and the moving layer on
+## the sheet above them.
+var _keep: SubViewport
+var _sheet: Control
+var _live: Control
+## Where the kept picture's top-left corner sits on the screen (whole pixels), and what it was fitted to: the transform from the
+## minimap's own pixels to the screen's, the minimap's size and the viewport's oversampling (the sharpness of letters).
+var _corner := Vector2.ZERO
+var _fit_xf := Transform2D.IDENTITY
+var _fit_size := Vector2.ZERO
+var _fit_over := 0.0
 ## The cover patches' squares as meshes with their colours (made the first time they are drawn; empty before): see _make_cover_meshes().
 var _cover_meshes: Array = []
 ## RT6 S5: the layer buttons. Fleet: the ship and minion discs; Alerts: the alert rings; Lines: the rally lines and the rally flag.
@@ -105,8 +129,13 @@ var _flash_ids: Array[int] = []
 var _flash_at := -1000000  # when the last flash began, on the Groups' clock (milliseconds)
 var _flash_real := -1000000  # when the last flash began, on the real clock (milliseconds)
 var flash_count := 0  # how many flashes have begun (a test reads it)
+var flag_draws := 0  # how many times the rally flag has been drawn (a test reads it)
+var first_shown := {}  # the mark of a picked row's first order as last drawn (a test reads it)
+var fog_drawn := false  # did the last drawing of the moving layer paint the fog picture (a test reads it)
+var marks_drawn := 0  # how many units got their mark in the last drawing of the moving layer (a test reads it)
+var ms_drawn := 0  # how many mothership hulls the last drawing of the moving layer painted (a test reads it)
 var _groups_hooked: Groups = null  # the Groups this minimap listens to (null until found)
-## S7A: where each enemy ship was when our team last saw it (LastSeen). _draw_units() feeds it and draws its faint marks.
+## S7A: where each enemy ship was when our team last saw it (LastSeen). The beat feeds it, _draw_units() draws its faint marks.
 var last_seen := LastSeen.new()
 ## S7A: how strong a last-seen mark is next to the live disc of the same ship (times the mark's own fade).
 const LAST_SEEN_ALPHA := 0.5
@@ -158,7 +187,58 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	k = MAP_W / MapLayout.W
 	tooltip_text = ""
+	_make_keep()
 	apply_size()
+
+
+## Make the kept picture (see THE KEPT PICTURE): a see-through SubViewport that draws only when told to, set up to paint as
+## the screen's own viewport does, and the two nodes in it. A see-through viewport stores colours already multiplied by
+## their strength, so the Minimap draws it with premultiplied blending (else soft edges turn too dark).
+func _make_keep() -> void:
+	var screen := get_viewport()
+	_keep = SubViewport.new()
+	_keep.transparent_bg = true
+	_keep.disable_3d = true
+	_keep.gui_disable_input = true
+	_keep.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_keep.canvas_item_default_texture_filter = screen.canvas_item_default_texture_filter
+	_keep.msaa_2d = screen.msaa_2d
+	_keep.snap_2d_transforms_to_pixel = screen.snap_2d_transforms_to_pixel
+	_keep.snap_2d_vertices_to_pixel = screen.snap_2d_vertices_to_pixel
+	_sheet = Control.new()
+	_sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_live = Control.new()
+	_live.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_live.draw.connect(_draw_live)
+	_sheet.add_child(_live)
+	_keep.add_child(_sheet)
+	add_child(_keep)
+	# The sheet, and with it each still layer, is as big as the minimap, also while the minimap is hidden.
+	resized.connect(func() -> void: _sheet.size = size)
+	_sheet.size = size
+	var blend := CanvasItemMaterial.new()
+	blend.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	material = blend
+	# The kept picture is put on the screen pixel for pixel.
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+## The transform from the minimap's own pixels to the screen's real pixels (the window stretches the 1280 x 720 picture).
+func _screen_xf() -> Transform2D:
+	return get_viewport().get_final_transform() * get_global_transform_with_canvas()
+
+
+## Fit the kept picture to the screen: it covers the minimap and MARGIN round it in real pixels, its corner on a whole pixel.
+func _fit() -> void:
+	_fit_xf = _screen_xf()
+	_fit_size = size
+	_fit_over = get_viewport().get_oversampling()
+	var s := _fit_xf.get_scale()
+	var from := _fit_xf.origin - Vector2(MARGIN, MARGIN) * s
+	_corner = from.floor()
+	_keep.size = Vector2i(((size + Vector2(MARGIN, MARGIN) * 2.0) * s + from - _corner).ceil())
+	_keep.canvas_transform = Transform2D(0.0, s, 0.0, _fit_xf.origin - _corner)
+	_keep.oversampling_override = _fit_over
 
 
 ## The minimap's size as a factor (1.0 = the 300-pixel picture).
@@ -197,8 +277,17 @@ func setup(w: World, ov: CommandOverlay) -> void:
 	var fog := w.get_node_or_null("FogView") as Sprite2D
 	if fog != null and fog.visible:
 		_fog_tex = fog.texture
+		_fog_tex.changed.connect(_follow_fog)
 	_make_stills()
 	forget_still()
+
+
+## The fog picture was just put up (FogView uploads on its own beat): our next beat is now, so new fog is never a whole beat
+## late. The timer starts again from that beat, and the two beats are as long, so in the run of a match they stay together
+## and this adds no drawing. Hidden, the beat stays due, so it comes at once when the minimap shows again.
+func _follow_fog() -> void:
+	if is_visible_in_tree():
+		_t = 0.0
 
 
 ## Make the still layers (see _stills), once the world's resource nodes are known.
@@ -210,8 +299,10 @@ func _make_stills() -> void:
 		var s := MinimapStill.new()
 		s.map = self
 		s.part = p
-		add_child(s)
+		_sheet.add_child(s)
 		_stills.append(s)
+	# The moving layer stays on top of them.
+	_sheet.move_child(_live, -1)
 
 
 ## Forget what the still layers last drew, so each is drawn again at the next redraw (setup() and tests/minimap_look.gd).
@@ -223,10 +314,13 @@ func forget_still() -> void:
 
 
 ## Every frame: every REDRAW_S seconds while we are on screen, redraw the moving layer
-## (queue_redraw makes Godot call _draw() again), and redraw each still layer too if what it
-## shows has changed (see _still_signature()).
+## (queue_redraw makes Godot call _draw() again, which renews the kept picture), and redraw each still layer too if what it
+## shows has changed (see _still_signature()). A new window size, full screen or a moved HUD asks at once: the kept picture
+## was fitted to the old one.
 func _process(dt: float) -> void:
 	_t -= dt
+	if is_visible_in_tree() and (size != _fit_size or _screen_xf() != _fit_xf or get_viewport().get_oversampling() != _fit_over):
+		queue_redraw()
 	if _t <= 0.0 and is_visible_in_tree():
 		_t = REDRAW_S
 		if world != null:
@@ -241,6 +335,8 @@ func _process(dt: float) -> void:
 				if sig != _still_keys[p]:
 					_still_keys[p] = sig
 					_stills[p].queue_redraw()
+			# On the beat only: a drawing that a new size, a slider or the window asked for takes no new sighting.
+			update_last_seen(world.viewer_team)
 		queue_redraw()
 
 
@@ -292,6 +388,35 @@ func to_world(m: Vector2) -> Vector2:
 	return Vector2(clampf(m.x / f, 0.0, MapLayout.W), clampf(m.y / f, 0.0, MapLayout.H))
 
 
+## The resource site a turret click at `m` (the control's own pixels) means: the nearest within SITE_PICK_PX of the 300-pixel
+## picture, whatever its state (a torpedo turret: only its own sites). Null for none, or with no turret tool armed.
+func site_at(m: Vector2) -> ResourceNode:
+	if overlay == null or (overlay.tool != "turret" and overlay.tool != "torpedo"):
+		return null
+	var base := m / _s
+	var best: ResourceNode = null
+	var best_d := INF
+	for n: ResourceNode in world.nodes:
+		if overlay.tool == "torpedo" and n.node_kind not in TurretData.TORP_SITE_KINDS:
+			continue
+		var d := base.distance_to(to_map(n.global_position))
+		if d <= SITE_PICK_PX and d < best_d:
+			best_d = d
+			best = n
+	return best
+
+
+## The site to light: the one a click would take now, when the turret can be built there; else null.
+func lit_site() -> ResourceNode:
+	var m := get_local_mouse_position()
+	if not Rect2(Vector2.ZERO, size).has_point(m) or chips_area().has_point(m / _s):
+		return null
+	var n := site_at(m)
+	if n == null or world.command.turret_blocker(overlay.team, n.node_id, "torp" if overlay.tool == "torpedo" else "pd") != "":
+		return null
+	return n
+
+
 ## Mouse input on the minimap (see "Clicks" in HOW IT WORKS).
 func _gui_input(event: InputEvent) -> void:
 	if world == null:
@@ -307,26 +432,31 @@ func _gui_input(event: InputEvent) -> void:
 				if mb.button_index == MOUSE_BUTTON_LEFT:
 					toggle_layer(chip)
 				return
+			# A miss between or round the buttons does nothing: no camera move, no map tool, no order.
+			if chips_area().has_point(mb.position / _s):
+				return
 			var p := to_world(mb.position)
 			# Left: place the armed map tool, or move the camera and start
 			# a drag. (CameraRig.look_at_point only moves a free camera,
 			# so an Admiral who follows their ship stays on it.)
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if overlay != null and overlay.tool != "":
-					overlay.apply_at(p)
+					overlay.apply_at(p, site_at(mb.position))
 				else:
 					world.camera.look_at_point(p)
 					_drag = true
 					_t = minf(_t, REDRAW_DRAG_S)
 			# Right: cancel an armed map tool, else Move for the selection (the overlay decides; see "Clicks").
 			elif overlay != null:
-				overlay.order_at(p)
+				overlay.order_at(p, CommandOverlay.click_mode(mb))
 				_t = minf(_t, REDRAW_DRAG_S)
 		elif not mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			_drag = false
 	elif event is InputEventMouseMotion and _drag:
 		world.camera.look_at_point(to_world((event as InputEventMouseMotion).position))
 		_t = minf(_t, REDRAW_DRAG_S)
+	elif event is InputEventMouseMotion and overlay != null and (overlay.tool == "turret" or overlay.tool == "torpedo"):
+		_t = minf(_t, REDRAW_DRAG_S)  # the lit site follows the pointer
 
 
 # --- RT6 S5: the layer buttons and the marks of the orders and the alerts --------------------------------------
@@ -334,6 +464,12 @@ func _gui_input(event: InputEvent) -> void:
 ## The rectangle of layer button `i` (0 Fleet, 1 Alerts, 2 Lines) in the 300-pixel base picture: along the top edge, from the left.
 func chip_rect(i: int) -> Rect2:
 	return Rect2(Vector2(2.0 + float(i) * (CHIP_W + CHIP_GAP), 2.0), Vector2(CHIP_W, CHIP_H))
+
+
+## The rectangle round the three layer buttons in the 300-pixel base picture: from the minimap's corner to CHIP_GAP past the
+## last button and CHIP_GAP under them. A click in it that hits no button does nothing.
+func chips_area() -> Rect2:
+	return Rect2(Vector2.ZERO, chip_rect(LAYER_NAMES.size() - 1).end + Vector2(CHIP_GAP, CHIP_GAP))
 
 
 ## The layer button under minimap pixel `m` (the control's own pixels, so scaled by the size), or -1.
@@ -420,7 +556,7 @@ func _draw_group_flash() -> void:
 	for id: int in flash_ids():
 		var rec: Squad = world.squads.get(id)
 		if rec != null:
-			draw_arc(to_map(RtsSelect.centre_of(world, rec)), GROUP_FLASH_R, 0.0, TAU, 20, Palette.ICE, 1.5, true)
+			_live.draw_arc(to_map(RtsSelect.centre_of(world, rec)), GROUP_FLASH_R, 0.0, TAU, 20, Palette.ICE, 1.5, true)
 
 
 ## The Groups of the Admiral's command view (the HUD above this node holds the view), or null.
@@ -433,9 +569,15 @@ func _groups() -> Groups:
 	return null
 
 
-## A dashed light line from each selected squadron to the point of its order, an end ring on the point, and the flag of the
-## rally spot (a dashed line from our mothership in the accent colour). While the match is held paused the lines are dotted
-## and tagged "on resume" (an order waits in the queue until then).
+## Is the rally flag drawn: a spot was picked, and new ships gather at the spot (not at the base or on the lane)?
+func flag_shown() -> bool:
+	return overlay.rally_set and str(overlay.yard.get("rally", "")) == "point"
+
+
+## A dashed light line from each selected squadron to the point of its order, an end ring on the point, the same from our
+## mothership to where a picked build row's first order points, and the flag of the rally spot (a dashed line from our
+## mothership in the accent colour). While the match is held paused the lines are dotted and tagged "on resume" (an order
+## waits in the queue until then).
 func _draw_rally_lines() -> void:
 	var held := get_tree().paused
 	var dash := 1.0 if held else 4.0
@@ -451,23 +593,56 @@ func _draw_rally_lines() -> void:
 			to = order_point(rec)
 		if to == null:
 			continue
-		var a := to_map(RtsSelect.centre_of(world, rec))
 		var b := to_map(Vector2(to))
-		if a.distance_to(b) < 3.0:
+		if not _order_line(to_map(RtsSelect.centre_of(world, rec)), b, line, dash):
 			continue
-		draw_dashed_line(a, b, line, 1.0, dash, true)
-		draw_arc(b, 2.5, 0.0, TAU, 10, line, 1.0, true)
 		if held and not tagged and queued.has(id):
 			tagged = true
 			_note(b + Vector2(4.0, -3.0), "on resume", line)
-	if overlay.rally_set:
+	var first := OrderLines.first_line(overlay)
+	if not first.is_empty():
+		first["r"] = _ring_of(world.by_uid.get(int(first["uid"])) as Unit)
+		if _order_line(to_map(first["from"]), to_map(first["to"]), line, dash, first["r"]):
+			first_shown = first
+	if flag_shown():
+		flag_draws += 1
 		var ms := world.mothership(overlay.team)
 		var flag := to_map(Vector2(overlay.rally_spot))
 		var acc := UiKit.accent()
 		if ms != null and is_instance_valid(ms):
-			draw_dashed_line(to_map(ms.global_position), flag, acc, 1.0, dash, true)
-		draw_line(flag, flag + Vector2(0.0, -7.0), acc, 1.0, true)
-		draw_colored_polygon(PackedVector2Array([flag + Vector2(0.0, -7.0), flag + Vector2(5.0, -5.0), flag + Vector2(0.0, -3.0)]), acc)
+			_live.draw_dashed_line(to_map(ms.global_position), flag, acc, 1.0, dash, true)
+		_live.draw_line(flag, flag + Vector2(0.0, -7.0), acc, 1.0, true)
+		_live.draw_colored_polygon(PackedVector2Array([flag + Vector2(0.0, -7.0), flag + Vector2(5.0, -5.0), flag + Vector2(0.0, -3.0)]), acc)
+
+
+## The line of one order on the minimap, from map point `a` to `b` with a ring of radius `r` on `b`. False, and nothing
+## drawn, when the two are too close to tell apart.
+func _order_line(a: Vector2, b: Vector2, line: Color, dash: float, r: float = 2.5) -> bool:
+	if a.distance_to(b) < 3.0:
+		return false
+	_live.draw_dashed_line(a, b, line, 1.0, dash, true)
+	_live.draw_arc(b, r, 0.0, TAU, 10 if r < 5.0 else 24, line, 1.0, true)
+	return true
+
+
+## The radius of an order's end ring round unit `u` (null for a point): a point wider than the unit's mark here.
+func _ring_of(u: Unit) -> float:
+	if u == null:
+		return 2.5
+	var mark := 0.0
+	match u.kind:
+		Unit.K_SHIP:
+			mark = SHIP_DOT_R[clampi(u.size_class, 0, 3)] * ICON_K
+		Unit.K_TURRET:
+			mark = 3.0 * ICON_K * sqrt(2.0)  # the corners of its square
+		Unit.K_BAY:
+			mark = 3.25 * ICON_K * sqrt(2.0)
+		Unit.K_POST:
+			mark = 4.2 * ICON_K
+		Unit.K_MOTHERSHIP:
+			var half := float((u as Mothership).def["length"]) * 0.5
+			mark = to_map(u.global_position).distance_to(to_map(u.global_position + Vector2(half, 0.0)))
+	return maxf(2.5, mark + 1.0)
 
 
 ## The world point of the standing order of `rec` when it has one (a Move, an Attack-move or the like, with a point), else null.
@@ -506,7 +681,7 @@ func _draw_alert_rings() -> void:
 		var col := Palette.DANGER if int(a["priority"]) <= 4 else Palette.ICE
 		var m := to_map(Vector2(a["pos"]))
 		if not live:
-			draw_arc(m, 4.0, 0.0, TAU, 12, Palette.with_alpha(col, 0.35), 1.0, true)
+			_live.draw_arc(m, 4.0, 0.0, TAU, 12, Palette.with_alpha(col, 0.35), 1.0, true)
 			continue
 		var age := float(tick - int(a["raised"])) / 60.0
 		var r := 5.5
@@ -515,7 +690,7 @@ func _draw_alert_rings() -> void:
 			var on := int(age * 4.0) % 2 == 0
 			r = 7.0 if on else 4.0
 			alpha = 1.0 if on else 0.45
-		draw_arc(m, r, 0.0, TAU, 16, Palette.with_alpha(col, alpha), 1.5, true)
+		_live.draw_arc(m, r, 0.0, TAU, 16, Palette.with_alpha(col, alpha), 1.5, true)
 
 
 ## The alerts that get a ring: the feed's jump chain first (its live alerts, then its expired ones), then every other
@@ -556,16 +731,16 @@ func _draw_chips() -> void:
 	for i in LAYER_NAMES.size():
 		var r := chip_rect(i)
 		var on := layer_on(i)
-		draw_rect(r, Palette.with_alpha(Palette.VOID, 0.8))
-		draw_rect(r, UiKit.accent() if on else Palette.LINE, false, 1.0)
-		draw_string(font, r.position + Vector2(0.0, CHIP_H - 2.5), LAYER_NAMES[i], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs, Palette.ICE if on else Palette.MIST)
+		_live.draw_rect(r, Palette.with_alpha(Palette.VOID, 0.8))
+		_live.draw_rect(r, UiKit.accent() if on else Palette.LINE, false, 1.0)
+		_live.draw_string(font, r.position + Vector2(0.0, CHIP_H - 2.5), LAYER_NAMES[i], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs, Palette.ICE if on else Palette.MIST)
 
 
 ## Small type at minimap spot `m` (the "on resume" tag), never under 8 pixels on the screen.
 func _note(m: Vector2, text: String, col: Color) -> void:
 	var fs := maxi(8, int(ceil(8.0 / _s)))
-	draw_string_outline(ThemeDB.fallback_font, m, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 3, Palette.VOID)
-	draw_string(ThemeDB.fallback_font, m, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, col)
+	_live.draw_string_outline(ThemeDB.fallback_font, m, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, 3, Palette.VOID)
+	_live.draw_string(ThemeDB.fallback_font, m, text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, fs, col)
 
 
 ## Draw still layer `part` (MinimapStill calls this) on canvas item `ci`: PART_BASE is the background, the lanes and the camps,
@@ -635,34 +810,60 @@ func _draw_node(ci: CanvasItem, n: ResourceNode, vt: int, fog_off: bool) -> void
 		ci.draw_rect(Rect2(m + Vector2(-4.0 + float(i) * 3.5, 9.5), Vector2(2.5, 2.5)), col)
 
 
-## Draw the moving layer on top of the still one, bottom first (see HOW IT WORKS): the fog, the
-## motherships, the units, and the marks and the camera box. vt is the team we see as (-1 = a spectator who sees everything).
+## Where mothership `ms` is drawn: the HUD top bar's record of it (sighting(): where it was last seen), or live with no bar.
+func ms_pose(ms: Mothership) -> Dictionary:
+	var bar := HudTopBar.of(self)
+	if bar != null:
+		return bar.sighting(world, ms.team)
+	return {"at": ms.global_position, "rot": ms.rotation}
+
+
+## Renew the kept picture and put it on the screen, one screen pixel for one of its own (see THE KEPT PICTURE).
 func _draw() -> void:
+	_fit()
+	_live.queue_redraw()
+	_keep.render_target_update_mode = SubViewport.UPDATE_ONCE
+	draw_set_transform_matrix(_fit_xf.affine_inverse())
+	draw_texture(_keep.get_texture(), _corner)
+
+
+## Draw the moving layer (on _live) on top of the still ones, bottom first (see HOW IT WORKS): the fog, the
+## motherships, the units, and the marks and the camera box. vt is the team we see as (-1 = a spectator who sees everything).
+func _draw_live() -> void:
 	# Everything below is drawn at the 300-pixel base size and scaled by the minimap's own size (see SIZE in HOW IT WORKS).
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(_s, _s))
+	_live.draw_set_transform(Vector2.ZERO, 0.0, Vector2(_s, _s))
 	var rect := Rect2(Vector2.ZERO, base_size())
 	if world == null:
 		return
 	var vt := world.viewer_team
+	marks_drawn = 0
 	# The fog of war, stretched over the whole minimap (not for spectators).
-	if _fog_tex != null and vt >= 0:
-		draw_texture_rect(_fog_tex, rect, false)
+	fog_drawn = _fog_tex != null and vt >= 0
+	if fog_drawn:
+		_live.draw_texture_rect(_fog_tex, rect, false)
 	# Motherships: a thick line along each hull (faded once destroyed).
+	ms_drawn = 0
 	for ms: Mothership in world.motherships:
 		if ms == null:
 			continue
-		var f := Vector2.from_angle(ms.rotation) * ms.half_len
+		var pose := ms_pose(ms)
+		# Looked at where it was and found it gone: no hull is drawn there.
+		if bool(pose.get("gone", false)):
+			continue
+		ms_drawn += 1
+		var at: Vector2 = pose["at"]
+		var f := Vector2.from_angle(float(pose["rot"])) * ms.half_len
 		var col := Palette.team(ms.team)
 		if not ms.alive:
 			col = Palette.with_alpha(col, 0.3)
 		# Aurelian: a plain line. Vhorr: a hollow bar, a bit thicker, with a 1.4 px VOID line down its middle.
-		var a := to_map(ms.global_position - f)
-		var b := to_map(ms.global_position + f)
+		var a := to_map(at - f)
+		var b := to_map(at + f)
 		if ms.team == Rules.CINDER:
-			draw_line(a, b, col, maxf(3.6 * ICON_K, ms.beam * k), true)
-			draw_line(a, b, Palette.with_alpha(Palette.VOID, 0.9 if ms.alive else 0.3), _w(1.4), true)
+			_live.draw_line(a, b, col, maxf(3.6 * ICON_K, ms.beam * k), true)
+			_live.draw_line(a, b, Palette.with_alpha(Palette.VOID, 0.9 if ms.alive else 0.3), _w(1.4), true)
 		else:
-			draw_line(a, b, col, maxf(3.0 * ICON_K, ms.beam * k), true)
+			_live.draw_line(a, b, col, maxf(3.0 * ICON_K, ms.beam * k), true)
 	_draw_units(vt)
 	_draw_post_sites(vt)
 	# Marks from feature modules (lane breach chevrons ...): a chevron in the
@@ -677,23 +878,27 @@ func _draw() -> void:
 	# The rally waypoint: a ring in the highlight colour as big as its real area.
 	if vt >= 0 and world.teams[vt].has_waypoint():
 		var wp := to_map(world.teams[vt].waypoint)
-		draw_arc(wp, Rules.WAYPOINT_RADIUS * k, 0.0, TAU, 20, UiKit.accent(), 1.2, true)
+		_live.draw_arc(wp, Rules.WAYPOINT_RADIUS * k, 0.0, TAU, 20, UiKit.accent(), 1.2, true)
 	# The marks that feature modules add (Barrage circle, bounty diamonds,
 	# Fortify shimmer ...); nothing in today's game.
 	if not world.command.marks.is_empty():
-		CommandOrders.draw_minimap(self, vt)
+		CommandOrders.draw_minimap(self, vt, _live)
 	# The camera's view: the part of the world the screen shows right now
 	# (window size / zoom), cut to the minimap's edges. Then a border.
 	var cam := world.camera
 	var view := get_viewport_rect().size / cam.zoom.x
 	var cr := Rect2(to_map(cam.global_position - view * 0.5), view * k)
-	draw_rect(cr.intersection(rect), Palette.with_alpha(Palette.ICE, 0.7), false, 1.0)
-	draw_rect(rect, Palette.LINE, false, 1.0)
+	_live.draw_rect(cr.intersection(rect), Palette.with_alpha(Palette.ICE, 0.7), false, 1.0)
+	_live.draw_rect(rect, Palette.LINE, false, 1.0)
 	# The ping marks of our team, above the fog, for a pilot as for the Admiral (a spectator has no team and no marks).
 	if vt >= 0:
 		_draw_ping_marks(vt)
 	# RT6 S5: the Admiral's order lines and alert rings, and the layer buttons on the top edge.
 	_draw_marks(vt)
+	# The site a turret click would take.
+	var site := lit_site()
+	if site != null:
+		_live.draw_arc(to_map(site.global_position), NODE_RING_R + 3.0, 0.0, TAU, 24, Palette.ICE, 1.5, true)
 	_draw_chips()
 
 
@@ -706,12 +911,12 @@ func _draw_ping_marks(vt: int) -> void:
 		var age := int(m["age"])
 		var at: Vector2 = m["point"]
 		var side := PingGlyphs.size_of(kind, true) * PingGlyphs.pulse_scale(age)
-		PingGlyphs.draw_mark(self, kind, to_map(at), side, PingGlyphs.fade_alpha(age), 1.0, true)
+		PingGlyphs.draw_mark(_live, kind, to_map(at), side, PingGlyphs.fade_alpha(age), 1.0, true)
 
 
 ## S7A: let the last-seen memory look at the units once for viewing team `vt` (the same "does the fog hide enemies" decision the
-## unit loop below makes; with No fog on or no viewing team the memory is empty). _draw_units() calls it at the top of each redraw;
-## a check may call it without drawing, with a match time of its own as `now` (a negative `now`: the World's clock).
+## unit loop of _draw_units() makes; with No fog on or no viewing team the memory is empty). _process() calls it on each beat,
+## not the drawing: see there. A check may call it with a match time of its own as `now` (a negative `now`: the World's clock).
 func update_last_seen(vt: int, now: float = -1.0) -> void:
 	last_seen.update(world.units, vt, vt >= 0 and not FogOff.is_on(), world.time if now < 0.0 else now)
 
@@ -732,7 +937,6 @@ func _draw_units(vt: int) -> void:
 	# colours (a team's, and its minion dot's fainter one), the dot radius of each ship size and the feature modules that may
 	# black a contact out (none in most matches).
 	var fog_hides := vt >= 0 and not FogOff.is_on()
-	update_last_seen(vt)
 	var hiders := _contact_hiders()
 	var cols := [Palette.team(Rules.HALCYON), Palette.team(Rules.CINDER), Palette.DERELICT]
 	var minion_cols := [Palette.with_alpha(cols[0], 0.85), Palette.with_alpha(cols[1], 0.85), Palette.with_alpha(cols[2], 0.85)]
@@ -752,50 +956,51 @@ func _draw_units(vt: int) -> void:
 		var m := u.global_position * k
 		var ti := 0 if u.team == Rules.HALCYON else (1 if u.team == Rules.CINDER else 2)
 		var col: Color = cols[ti]
+		marks_drawn += 1
 		match u.kind:
 			# T-126a: the kind keeps its base shape and the team sets the fill (TeamMarks): Aurelian solid, Vhorr hollow.
 			# Ships: a disc that is bigger for bigger ship sizes.
 			Unit.K_SHIP:
 				var r: float = SHIP_DOT_R[clampi(u.size_class, 0, 3)] * ICON_K
-				TeamMarks.icon(self, TeamMarks.DISC, m, r * 2.0, ti, 1.0, false, col)
+				TeamMarks.icon(_live, TeamMarks.DISC, m, r * 2.0, ti, 1.0, false, col)
 				# Our own wingmen get a thin white ring (their crew's seat number says whose they are).
 				var crew := (u as Ship).profile
 				if my_wing_seat >= 0 and u.team == vt and crew != null and crew.slot >= Squads.CREW_SLOT_BASE and Squads.crew_seat(crew.slot) == my_wing_seat:
-					draw_arc(m, r + WING_RING_GAP * ICON_K, 0.0, TAU, 12, Palette.ICE, _w(1.0), true)
+					_live.draw_arc(m, r + WING_RING_GAP * ICON_K, 0.0, TAU, 12, Palette.ICE, _w(1.0), true)
 			# Minions and drones are too small to be hollow: they take the team marks themselves (a disc, a wedge), filled.
 			Unit.K_MINION:
-				TeamMarks.fill(self, m, 5.0 * ICON_K, ti, minion_cols[ti])
+				TeamMarks.fill(_live, m, 5.0 * ICON_K, ti, minion_cols[ti])
 			Unit.K_TURRET:
-				TeamMarks.icon(self, TeamMarks.SQUARE, m, 6.0 * ICON_K, ti, 1.0, true, col)
+				TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.0 * ICON_K, ti, 1.0, true, col)
 			Unit.K_POST:
 				# A defense post: a diamond (a turret is a square, a repair bay a square with a plus).
-				TeamMarks.icon(self, TeamMarks.DIAMOND, m, 8.4 * ICON_K, ti, 1.0, true, col)
+				TeamMarks.icon(_live, TeamMarks.DIAMOND, m, 8.4 * ICON_K, ti, 1.0, true, col)
 			Unit.K_BAY:
-				TeamMarks.icon(self, TeamMarks.SQUARE, m, 6.5 * ICON_K, ti, 1.0, true, col)
+				TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.5 * ICON_K, ti, 1.0, true, col)
 				_plus(m, 2.2, 1.2, Palette.REPAIR)
 			Unit.K_WARD:
-				TeamMarks.fill(self, m, 4.0 * ICON_K, ti, Palette.VEIL)
+				TeamMarks.fill(_live, m, 4.0 * ICON_K, ti, Palette.VEIL)
 			Unit.K_MINING_DRONE:
-				TeamMarks.fill(self, m, 5.0 * ICON_K, ti, minion_cols[ti])
+				TeamMarks.fill(_live, m, 5.0 * ICON_K, ti, minion_cols[ti])
 			# A Scum ship: the lopsided cross of its hull art in hazard yellow with a green dot; a Scum Fighter the same
 			# at 0.6 size, thinner and all green.
 			Unit.K_MONSTER:
-				_scum_cross(self, m, 1.0, 1.5, Palette.SCUM_HAZARD)
-				draw_circle(m, 0.9 * ICON_K, Palette.SCUM_GLOW)
+				_scum_cross(_live, m, 1.0, 1.5, Palette.SCUM_HAZARD)
+				_live.draw_circle(m, 0.9 * ICON_K, Palette.SCUM_GLOW)
 			Unit.K_SNUB:
-				_scum_cross(self, m, 0.6, 1.0, Palette.SCUM_GLOW)
+				_scum_cross(_live, m, 0.6, 1.0, Palette.SCUM_GLOW)
 	# S7A: the last-seen marks of enemy ships the fog now hides: the ship's disc, fainter than a live one, fading out (LastSeen).
 	if layer_fleet and fog_hides:
 		for mk: Dictionary in last_seen.marks(world.time):
 			var mti := 0 if int(mk["team"]) == Rules.HALCYON else (1 if int(mk["team"]) == Rules.CINDER else 2)
 			var mr: float = SHIP_DOT_R[clampi(int(mk["size_class"]), 0, 3)] * ICON_K
 			var mcol: Color = Palette.with_alpha(cols[mti], LAST_SEEN_ALPHA * float(mk["alpha"]))
-			TeamMarks.icon(self, TeamMarks.DISC, (mk["pos"] as Vector2) * k, mr * 2.0, mti, 1.0, false, mcol)
+			TeamMarks.icon(_live, TeamMarks.DISC, (mk["pos"] as Vector2) * k, mr * 2.0, mti, 1.0, false, mcol)
 	# Our own ship: a white ring with a line showing where its nose points.
 	if me != null and me.alive:
 		var m := to_map(me.global_position)
-		draw_arc(m, 5.0, 0.0, TAU, 16, Palette.ICE, 1.5, true)
-		draw_line(m, m + Vector2.from_angle(me.rotation) * 8.0, Palette.ICE, 1.5, true)
+		_live.draw_arc(m, 5.0, 0.0, TAU, 16, Palette.ICE, 1.5, true)
+		_live.draw_line(m, m + Vector2.from_angle(me.rotation) * 8.0, Palette.ICE, 1.5, true)
 
 
 ## Where the baseline of a site's word is, below the spot (pixels of the 300-pixel picture): under the turret squares
@@ -821,10 +1026,10 @@ func _mini_word(ci: CanvasItem, m: Vector2, text: String) -> void:
 func _diamond(m: Vector2, r: float, col: Color, filled: bool) -> void:
 	var pts := PackedVector2Array([m + Vector2(0, -r), m + Vector2(r, 0), m + Vector2(0, r), m + Vector2(-r, 0)])
 	if filled:
-		draw_colored_polygon(pts, col)
+		_live.draw_colored_polygon(pts, col)
 	else:
 		pts.append(pts[0])
-		draw_polyline(pts, col, 1.0, true)
+		_live.draw_polyline(pts, col, 1.0, true)
 
 
 ## A line width in the 300-pixel base picture: `w` times the icon scale, never under 1 pixel.
@@ -835,15 +1040,15 @@ func _w(w: float) -> float:
 ## Draw a plus at minimap spot `m`: two lines, each `arm` long to each side of the middle, `width` wide, in `col`.
 func _plus(m: Vector2, arm: float, width: float, col: Color) -> void:
 	var a := arm * ICON_K
-	draw_line(m + Vector2(-a, 0.0), m + Vector2(a, 0.0), col, _w(width))
-	draw_line(m + Vector2(0.0, -a), m + Vector2(0.0, a), col, _w(width))
+	_live.draw_line(m + Vector2(-a, 0.0), m + Vector2(a, 0.0), col, _w(width))
+	_live.draw_line(m + Vector2(0.0, -a), m + Vector2(0.0, a), col, _w(width))
 
 
 ## Draw an X at minimap spot `m`: two lines, each `arm` long to each side of the middle, `width` wide, in `col`.
 func _cross_x(m: Vector2, arm: float, width: float, col: Color) -> void:
 	var a := arm * ICON_K
-	draw_line(m + Vector2(-a, -a), m + Vector2(a, a), col, _w(width))
-	draw_line(m + Vector2(-a, a), m + Vector2(a, -a), col, _w(width))
+	_live.draw_line(m + Vector2(-a, -a), m + Vector2(a, a), col, _w(width))
+	_live.draw_line(m + Vector2(-a, a), m + Vector2(a, -a), col, _w(width))
 
 
 ## The Scum's lopsided cross from their hull art (ScumShapes.RAIDER_TAPE): a long arm 7 pixels and a short one 4 pixels,
@@ -880,7 +1085,7 @@ func _draw_post_sites(vt: int) -> void:
 ## Draw a chevron (a ">" or "<") at minimap spot `m` in colour `col`;
 ## `dir` is 1.0 for ">" (pointing right) and -1.0 for "<".
 func _chevron(m: Vector2, col: Color, dir: float) -> void:
-	draw_polyline(PackedVector2Array([m + Vector2(-3.0 * dir, -5.0), m + Vector2(3.0 * dir, 0.0), m + Vector2(-3.0 * dir, 5.0)]), col, 2.0, true)
+	_live.draw_polyline(PackedVector2Array([m + Vector2(-3.0 * dir, -5.0), m + Vector2(3.0 * dir, 0.0), m + Vector2(-3.0 * dir, 5.0)]), col, 2.0, true)
 
 
 ## Feature hook: the feature modules in World.features that have minimap_hides(u, vt) -> bool (BeaconsFeature, during a
@@ -916,9 +1121,9 @@ func _draw_feature_marks(vt: int) -> void:
 			var col: Color = mk["color"]
 			var r := float(mk.get("r", 4.0))
 			if str(mk.get("shape", "ring")) == "diamond":
-				draw_colored_polygon(PackedVector2Array([m + Vector2(0, -r), m + Vector2(r, 0), m + Vector2(0, r), m + Vector2(-r, 0)]), col)
+				_live.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -r), m + Vector2(r, 0), m + Vector2(0, r), m + Vector2(-r, 0)]), col)
 			else:
-				draw_arc(m, r, 0.0, TAU, 16, col, 1.5, true)
+				_live.draw_arc(m, r, 0.0, TAU, 16, col, 1.5, true)
 			# An optional text (the running bounty "+300") goes right of the mark in small type; a mark with no text key
 			# (the beacons, the epic neutral) is drawn as before.
 			if mk.has("text"):

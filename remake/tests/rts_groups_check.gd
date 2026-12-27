@@ -4,7 +4,8 @@ extends RtsUiCheckBase
 ## follows the ship), an empty group says so and leaves the selection alone, and while flying with the board closed a
 ## group is only picked, the camera staying where it is. Dead squadrons drop out of a group. RT7 7c adds the double tap's flash:
 ## in field mode a second tap flashes the group's squadrons on the minimap (once a double tap, at most one flash in 334 ms,
-## none for an empty group, the camera staying put); in mode 3 and docked the signal is emitted and no ring is drawn.
+## none for an empty group, the camera staying put); in mode 3 and docked the signal is emitted and no ring is drawn. A
+## squadron that docks stays in its group.
 ##
 ## HOW IT WORKS: the base fills both fleets and finds the HUD; each case selects squadrons through the overlay, sends keys
 ## through hud.router.handle() and reads Groups (hud.command_view.groups), the overlay's selection and the camera. The
@@ -137,6 +138,49 @@ func run() -> void:
 	# A click route for the same actions exists on the army row (checked by rts_army_check); here the data side:
 	g.set_group(1, [])
 	check("clear: a group set to nothing is empty again", g.members(1).is_empty())
+	_docked(g)
+
+
+## A squadron that docks stays in its group while it is aboard the mothership and is in it again when it comes out; one with no
+## ship left, in space or aboard, leaves the group at the next look. The dock and the launch are made by hand.
+func _docked(g: Groups) -> void:
+	var small: Array[Squad] = []
+	for rec: Squad in squads():
+		if rec.kind == "squadron" and not RtsHulls.is_capital(rec.hull_id):
+			small.append(rec)
+	check("docked: two squadrons that can dock", small.size() >= 2, "%d" % small.size())
+	if small.size() < 2:
+		return
+	var x := small[0]
+	var y := small[1]
+	for n in range(1, Groups.COUNT + 1):
+		g.set_group(n, [])
+	g.set_group(1, [x.id])
+	g.set_group(2, [y.id])
+	g.sync()
+	for ship: Ship in RtsSelect.ships_of(world, x):
+		DockRefit.dock_ship(world, x, ship)
+	DockRefit.complete_dock(world, x)
+	check("docked: every ship of the squadron is aboard", x.member_uids.is_empty() and x.aboard > 0, "%d in space, %d aboard" % [x.member_uids.size(), x.aboard])
+	g.sync()
+	check("docked: it is still in group 1", g.group_of(x.id) == 1, str(g.group_of(x.id)))
+	check("docked: while it is aboard F1 has nothing to select", g.members(1).is_empty())
+	check("docked: its group is not offered as the free one", g.first_free() == 3, str(g.first_free()))
+	var ov := hud.overlay
+	check("docked: F1 says the group is docked", not g.pick(1) and ov.result_text == "Group 1 is docked.", ov.result_text)
+	check("docked: a group never set says it is empty", not g.pick(3) and ov.result_text == "Group 3 is empty.", ov.result_text)
+	x.engine["docked_at"] = world.tick_count - RtsHulls.DOCK_TURNAROUND_TICKS
+	var out := DockRefit.relaunch(world, x, world.teams[x.team].production)
+	g.sync()
+	check("docked: out again, it is in group 1 as before", out and g.members(1) == [x.id], str(g.members(1)))
+	ov.clear_selection()
+	check("docked: out again, F1 selects it", g.pick(1) and ov.sel_squads == [x.id], str(ov.sel_squads))
+	ov.clear_selection()
+	# A record with no ship in space and none aboard is a lost squadron, or one merged into another.
+	y.member_uids.clear()
+	g.sync()
+	check("gone: a squadron with no ship left leaves its group", g.group_of(y.id) == 0, str(g.group_of(y.id)))
+	check("gone: the group of the lost squadron says it is empty", not g.pick(2) and ov.result_text == "Group 2 is empty.", ov.result_text)
 
 
 ## RT7 7c: a double tap of a group key flashes the group on the minimap in field mode only. The minimap spaces its flashes by the

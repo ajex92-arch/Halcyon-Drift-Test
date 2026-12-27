@@ -11,6 +11,7 @@ extends Node
 ## cases set the match clock by hand and call the feature's own once-a-second
 ## step (its tick hook with the second's timer at zero), so a vote opens,
 ## closes and cools down exactly as it does in play. The cases:
+##   the crews: a bought ship's crew counts neither as killer nor as victim in the vote's kill count;
 ##   the seats: a team's seats are its roster (pilot seats and the admiral's
 ##   seat), the number of yes votes needed is 80% of them rounded up (5 of 6
 ##   here, 4 of 5 and 11 of 13 for other roster sizes);
@@ -50,7 +51,7 @@ extends Node
 ##   the game's end handler; the signal is tested in the end cases);
 ##   the end: five yes votes of six end the match as a loss for the voting
 ##   team and, through Events.match_over, close the other team's open vote, four do
-##   not, and a human's "no" cannot stop five computer seats.
+##   not, and a lone human's "no" fails a vote five computer seats pass.
 ## The two cases that end the match come last, because a match that ends quits
 ## the game.
 ##
@@ -90,6 +91,7 @@ func _physics_process(_dt: float) -> void:
 		print("surrender_check: no surrender feature is installed (variant is %s)" % Game.variant("surrender"))
 	else:
 		_seats()
+		_crew_kills()
 		_timing()
 		_human_seat()
 		_keys()
@@ -99,6 +101,7 @@ func _physics_process(_dt: float) -> void:
 		await _real_keys()
 		_prompt()
 		_endings()
+		_edge_ticks()
 	print("surrender_check: %d failures" % _failures)
 	get_tree().quit()
 
@@ -151,6 +154,41 @@ func _seats() -> void:
 	_check("a crew profile is not a seat", sf.seats_of(0) == 6)
 	world.profiles.assign(saved)
 	_check("the roster is back as it was", sf.seats_of(0) == 6 and sf.seats_of(1) == 6)
+
+
+## A bought ship's crew is not a pilot: the kill count the computer seats vote on takes a crew neither as killer nor as victim. Four
+## real ships are launched for these cases and taken away after them; the module's own handler is called by hand.
+func _crew_kills() -> void:
+	var saved: Array[PilotProfile] = world.profiles.duplicate()
+	var pilot_a := _ship_for("KillA", 0, false)
+	var pilot_v := _ship_for("KillV", 1, false)
+	var crew_a := _ship_for("CrewA", 0, true)
+	var crew_v := _ship_for("CrewV", 1, true)
+	_check("crew: a pilot's kill of a pilot is counted", _counted(pilot_a, pilot_v) == 1)
+	_check("crew: a pilot's kill of a crew ship is not counted", _counted(pilot_a, crew_v) == 0)
+	_check("crew: a crew's kill of a pilot is not counted", _counted(crew_a, pilot_v) == 0)
+	_check("crew: a crew's kill of a crew ship is not counted", _counted(crew_a, crew_v) == 0)
+	for s: Ship in [pilot_a, pilot_v, crew_a, crew_v]:
+		world.combat.kill_silently(s)
+	world.profiles.assign(saved)
+	sf._kills.clear()
+
+
+## Launch a Fighter for a new profile of `team`; `crew` makes it a bought ship's crew.
+func _ship_for(callsign: String, team: int, crew: bool) -> Ship:
+	var p := PilotProfile.new(callsign, team, 40 + world.profiles.size(), false)
+	p.hull_id = "fighter"
+	world.profiles.append(p)
+	var s := world.launch(p)
+	p.is_crew = crew
+	return s
+
+
+## How many entries the vote's kill count gains when `killer` makes the last hit on `victim`.
+func _counted(killer: Ship, victim: Ship) -> int:
+	var before := sf._kills.size()
+	sf._on_unit_killed(victim, DamageInfo.from_unit(killer, 1.0, Rules.W_BOLT, victim.global_position))
+	return sf._kills.size() - before
 
 
 ## Run the feature's once-a-second step with the clock at `t` seconds.
@@ -674,6 +712,45 @@ func _prompt() -> void:
 	world.human = saved_human
 
 
+## The order inside a tick (the keys are read, then a due vote is counted, then one opens): a No
+## that goes down on the closing tick stops the vote, one that goes down on the opening tick casts
+## nothing and, held, still casts nothing. Run through the module's own tick with the fake keyboard.
+func _edge_ticks() -> void:
+	_clean()
+	var saved_probe := sf.key_probe
+	sf.key_probe = _fake_key
+	world.phase = "play"
+	world.winner = -1
+	world.human = _profile_of(1)
+	sf._yes_was = false
+	sf._no_was = false
+	# l2: the opening tick.
+	world.time = 6000.0
+	_stage_far_behind()
+	sf.next_vote = [INF, 6000.0]
+	_held = {SurrenderFeature.NO_KEY: true}
+	sf._t = 0.0
+	sf._tick(0.0)
+	_check("l2 the vote opens on this tick and the No pressed on it casts nothing", float(sf.vote_end[1]) > 0.0 and int(sf.human_vote[1]) == 0, "%s %s" % [str(sf.vote_end), str(sf.human_vote)])
+	sf._t = 5.0
+	sf._tick(0.0)
+	_check("l2 the No held on casts nothing", int(sf.human_vote[1]) == 0, str(sf.human_vote))
+	# l1: the closing tick, five computer yes votes that would pass without the No.
+	_held = {}
+	sf._t = 5.0
+	sf._tick(0.0)
+	sf.human_vote[1] = 0
+	world.time = float(sf.vote_end[1])
+	sf.ai_yes[1] = 5
+	_held = {SurrenderFeature.NO_KEY: true}
+	sf._t = 0.0
+	sf._tick(0.0)
+	_check("l1 a No on the closing tick stops the vote", float(sf.vote_end[1]) == 0.0 and world.phase == "play", "%s %s" % [str(sf.vote_end), world.phase])
+	sf.key_probe = saved_probe
+	_clean()
+	world.human = null
+
+
 ## The two cases that end the match.
 func _endings() -> void:
 	_clean()
@@ -689,7 +766,7 @@ func _endings() -> void:
 	_check("a passed vote closes the other team's open vote (the match_over connection)", float(sf.vote_end[0]) == 0.0, str(sf.vote_end))
 	_check("five yes votes of six end the match", world.phase == "end", world.phase)
 	_check("the other team wins", world.winner == 0, str(world.winner))
-	# A human's no cannot stop five computer seats.
+	# A lone human's no fails a vote five computer seats pass.
 	world.phase = "play"
 	world.winner = -1
 	_clean()
@@ -699,7 +776,7 @@ func _endings() -> void:
 	sf.ai_yes[1] = 5
 	sf.cast_vote(1, false)
 	sf._count(1)
-	_check("a human no cannot stop five computer yes votes of six", world.phase == "end" and world.winner == 0, "%s %d" % [world.phase, world.winner])
+	_check("a lone human's no fails a vote five computer seats pass", world.phase == "play", "%s %d" % [world.phase, world.winner])
 	world.human = null
 
 	# A human's yes is one of the seats counted: four computer seats fail alone and

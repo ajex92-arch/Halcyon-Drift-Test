@@ -113,6 +113,22 @@ func _wear(s: Ship, w: float) -> int:
 	return before - int(s.armour.a_hp[sec])
 
 
+## What a glancing shot of strength and size `w` wears from the whole front section of `s` with damage_model on: its
+## share of what the curve lets through, in whole 256ths.
+func _glance_wear(s: Ship, w: float) -> int:
+	var units := int(w * 256.0)
+	var keep := units * 256 / (units + s.armour.armour_value * 256)
+	return units * keep / 256 * CrewData.GLANCE_WEAR_PCT / 100
+
+
+## Hit ship `s` and give back the hull damage that got through. On a ship that dies by function (damage_model on) it is
+## what take_hit() answers, since the hull is then the meter's picture of the parts; on the others it is what the hull lost.
+func _took(s: Ship, amount: float, local: Vector2) -> float:
+	var before := s.hull
+	var got := s.take_hit(_note(amount, local), amount)
+	return got if s.by_function else before - s.hull
+
+
 ## The armour points of both items on every hull, and that two items add up.
 func _case_table() -> void:
 	var line := ""
@@ -135,18 +151,24 @@ func _case_table() -> void:
 ## share coarser, so the check allows five points either way. It reads the hulls where a 5.5
 ## shot does not glance (Flak Frigate A 25, Ion Frigate A 22, Logistics Corvette A 10): on the
 ## Destroyer (A 50) and the Battlecruiser (A 75) a 5.5 shot glances and wears nothing, ungeared or
-## geared, by design (the glancing rule), so their small-gun wear is checked to be zero.
+## geared, by design (the glancing rule), so their small-gun wear is checked to be zero. With damage_model on a glancing
+## hit wears CrewData.GLANCE_WEAR_PCT percent of what the curve lets through, so the geared ship still wears less.
 func _case_cut_wear() -> void:
 	for hid: String in ["destroyer", "battlecruiser"]:
 		for item: String in [SUIT, CHAIR]:
 			var plain := _ship(hid)
 			var geared := _ship(hid, [item])
+			var want_plain := _glance_wear(plain, 5.5)
+			var want_gear := _glance_wear(geared, 5.5)
 			var w_plain := _wear(plain, 5.5)
 			var w_gear := _wear(geared, 5.5)
-			_expect(w_plain == 0 and w_gear == 0, "%s with %s: a 5.5 shot wore %d ungeared and %d geared, wanted 0 (it glances)" % [hid, item, w_plain, w_gear])
+			if plain.by_function:
+				_expect(w_plain == want_plain and w_gear == want_gear and w_gear < w_plain, "%s with %s: a 5.5 shot wore %d ungeared and %d geared, wanted %d and %d (it glances)" % [hid, item, w_plain, w_gear, want_plain, want_gear])
+			else:
+				_expect(w_plain == 0 and w_gear == 0, "%s with %s: a 5.5 shot wore %d ungeared and %d geared, wanted 0 (it glances)" % [hid, item, w_plain, w_gear])
+			print("armour_gear_check: %s with %s, a glancing 5.5 shot wears %d units ungeared and %d geared" % [hid, item, w_plain, w_gear])
 			_put(plain)
 			_put(geared)
-	print("armour_gear_check: a 5.5 shot glances on the Destroyer and the Battlecruiser, geared or not (wear 0)")
 	for hid: String in ["flak", "ion", "logistics"]:
 		for item: String in [SUIT, CHAIR]:
 			var g := float(Items.ITEMS[item]["stats"]["hull_resist"])
@@ -166,12 +188,8 @@ func _case_cut_wear() -> void:
 func _case_fighter() -> void:
 	var plain := _ship("fighter")
 	var geared := _ship("fighter", [SUIT])
-	var h0 := plain.hull
-	plain.take_hit(_note(5.5, Vector2(300.0, 0.0)), 5.5)
-	var d_plain := h0 - plain.hull
-	var h1 := geared.hull
-	geared.take_hit(_note(5.5, Vector2(300.0, 0.0)), 5.5)
-	var d_gear := h1 - geared.hull
+	var d_plain := _took(plain, 5.5, Vector2(300.0, 0.0))
+	var d_gear := _took(geared, 5.5, Vector2(300.0, 0.0))
 	var ratio := d_gear / d_plain
 	_expect(d_gear < d_plain, "the geared Fighter took %.3f, no less than the ungeared %.3f" % [d_gear, d_plain])
 	_expect(absf(ratio - 0.92) < 0.07, "the geared Fighter's hull took %.3f of the ungeared hit, wanted about 0.92" % ratio)
@@ -189,12 +207,10 @@ func _case_black() -> void:
 		for s: Ship in [plain, geared]:
 			for i in s.armour.count:
 				s.armour.a_hp[i] = 0
-		var h0 := plain.hull
-		plain.take_hit(_note(amount, Vector2(300.0, 40.0)), amount)
-		var h1 := geared.hull
-		geared.take_hit(_note(amount, Vector2(300.0, 40.0)), amount)
-		_expect(absf((h0 - plain.hull) - amount) < 0.01, "a black section let %.3f of %.1f through" % [h0 - plain.hull, amount])
-		_expect(absf((h1 - geared.hull) - (h0 - plain.hull)) < 1.0e-4, "gear changed a hit on a black section: %.4f against %.4f" % [h1 - geared.hull, h0 - plain.hull])
+		var d_plain := _took(plain, amount, Vector2(300.0, 40.0))
+		var d_gear := _took(geared, amount, Vector2(300.0, 40.0))
+		_expect(absf(d_plain - amount) < 0.01, "a black section let %.3f of %.1f through" % [d_plain, amount])
+		_expect(absf(d_gear - d_plain) < 1.0e-4, "gear changed a hit on a black section: %.4f against %.4f" % [d_gear, d_plain])
 		_put(plain)
 		_put(geared)
 	print("armour_gear_check: gear does nothing on a black section")
@@ -212,9 +228,8 @@ func _case_no_gear() -> void:
 	var want := [34.0, 38.0, 45.0, 58.0, 70.0]
 	var at := Vector2(300.0, 40.0)
 	for n in 5:
-		var h0 := s.hull
-		s.take_hit(_note(70.0, at), 70.0)
-		_expect(absf((h0 - s.hull) - float(want[n])) <= 0.8, "torpedo %d took %.2f, wanted about %s" % [n + 1, h0 - s.hull, want[n]])
+		var took := _took(s, 70.0, at)
+		_expect(absf(took - float(want[n])) <= 0.8, "torpedo %d took %.2f, wanted about %s" % [n + 1, took, want[n]])
 	_put(s)
 	print("armour_gear_check: no gear gives the design example as before")
 
@@ -227,9 +242,8 @@ func _case_no_sections() -> void:
 	s.armour = null
 	s.recompute_stats(false)
 	_expect(absf(s.hull_resist - 0.13) < 1.0e-6, "a hull with no sections had a cut of %.4f, wanted 0.13" % s.hull_resist)
-	var h0 := s.hull
-	s.take_hit(_note(10.0, Vector2(300.0, 0.0)), 10.0)
-	_expect(absf((h0 - s.hull) - 8.7) < 1.0e-4, "a hull with no sections took %.4f, wanted 8.7" % (h0 - s.hull))
+	var took := _took(s, 10.0, Vector2(300.0, 0.0))
+	_expect(absf(took - 8.7) < 1.0e-4, "a hull with no sections took %.4f, wanted 8.7" % took)
 	print("armour_gear_check: a hull with no sections keeps the cut")
 	_put(s)
 

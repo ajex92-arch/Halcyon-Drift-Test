@@ -125,7 +125,7 @@ static func rows(tour: Node) -> void:
 	panel.refresh()
 	var sure := str(panel._rows[0].data.get("sure", ""))
 	if RtsUiCalls.CANCEL_STARTED_CONFIRM_S > 0.0:
-		tour.check("panel: Cancel of a started item asks first", tour.world.orders.next_id == before and sure.begins_with("sure? 40% of the build lost") and sure.contains("the ore comes back in full"), sure)
+		tour.check("panel: Cancel of a started item asks first", tour.world.orders.next_id == before and sure.begins_with("sure? 40% of the build lost") and sure.contains("the funds come back in full"), sure)
 		panel._cancel_row(0)
 		tour.check("panel: the second click cancels it", tour.world.orders.next_id == before + 1)
 	else:

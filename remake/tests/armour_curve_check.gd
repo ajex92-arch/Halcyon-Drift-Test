@@ -241,7 +241,7 @@ func _case_glance() -> void:
 	while not worn.is_black(0) and bolts < 200000:
 		worn.hit(0, 5.5, 5.5)
 		bolts += 1
-	_expect(worn.is_black(0), "Fighter bolts did not finish a section worn to 35% (%d left after %d)" % [worn.a_hp[0], bolts])
+	_expect(worn.is_black(0), "Fighter bolts did not finish a section worn to 35%% (%d left after %d)" % [worn.a_hp[0], bolts])
 	print("armour_curve_check: a section worn to 35%% by %d torpedoes (%d units left) was finished by %d Fighter bolts" % [torps, before, bolts])
 	# (h) Every hit that does not glance does today's arithmetic (e9340527's formula), and a glance wears 0 and does the floor.
 	var checked := 0

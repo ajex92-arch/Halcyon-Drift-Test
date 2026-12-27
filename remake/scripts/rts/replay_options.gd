@@ -18,13 +18,20 @@ extends RefCounted
 ## (difficulty, Unlock everything, the damage and flight switches); `opts=` (the test options
 ## that change the simulation, such as no-jungle); and the wings. Display-only switches (`screen=`,
 ## such as No fog) are not applied: they never change the match.
+## The header also names the map, as map=<id>, only for a match on a map other than the standard one; fill() gives it as the launch option map.
 ## parse_until() turns the text of --replay-until (seconds, or minutes and seconds as m:ss)
 ## into seconds.
 ##
-## WHO USES IT: Game._parse_options() (fill); OrderQueue.configure() (parse_until).
+## recorded_rules() gives the computer Admirals' replay (--admiral-replay) the preset and rule variants
+## of its recording, and nothing else.
+##
+## recorded_model() says which damage model a recording was made with, which a replay plays whatever today's default is.
+##
+## WHO USES IT: Game._parse_options() (fill, recorded_rules); Game._apply_recorded_model() (recorded_model);
+## OrderQueue.configure() (parse_until).
 
 ## The test options that change the simulation and that the header lists in `opts=`.
-const SIM_OPTIONS := ["no-pilots", "no-jungle", "no-admiral-ai", "no-admiral-field", "no-tail-gun", "skill-jitter", "admiral-ai", "admiral-profile", "admiral-set", "team-view-sees-all"]
+const SIM_OPTIONS := ["no-crew-captains", "no-pilots", "no-jungle", "no-admiral-ai", "no-admiral-field", "no-tail-gun", "skill-jitter", "admiral-ai", "admiral-profile", "admiral-set", "team-view-sees-all", "ai-level", "ai-set", "no-ms-memory", "no-siege-fleet", "parts"]
 ## The header words that name a team's own rule variants: this text plus the team (0 or 1), for
 ## example "variants_team0".
 const TEAM_KEY := "variants_team"
@@ -69,12 +76,52 @@ static func fill(options: Dictionary) -> Dictionary:
 		_give(options, "seed", str(head["seed"]))
 	if str(head.get("preset", "")) != "":
 		_give(options, "preset", str(head["preset"]))
+	if str(head.get("map", "")) != "":
+		_give(options, "map", str(head["map"]))
 	_team_variant_options(options, head)
 	_play_options(options, str(head.get("play", "")))
 	_sim_options(options, str(head.get("opts", "")))
 	_wing_options(options, str(head.get("wings", "off")), str(head.get("cwings", "0")))
 	var variants = JSON.parse_string(str(head.get("variants", "")))
 	return variants if typeof(variants) == TYPE_DICTIONARY else {}
+
+
+## For --admiral-replay=<file> (and no --replay): the rules the computer Admirals' recording was
+## made with. Adds the header's preset to `options` unless one was typed, and returns the header's
+## rule variants; {} when there is no such replay or the file cannot be read. The seed, the map and
+## the seat are typed by hand as before.
+static func recorded_rules(options: Dictionary) -> Dictionary:
+	var file: Variant = options.get("admiral-replay")
+	if options.get("replay") is String or not (file is String):
+		return {}
+	var head := header_of(file as String)
+	if head.is_empty():
+		return {}
+	if str(head.get("preset", "")) != "":
+		_give(options, "preset", str(head["preset"]))
+	var variants = JSON.parse_string(str(head.get("variants", "")))
+	return variants if typeof(variants) == TYPE_DICTIONARY else {}
+
+
+## The damage model the recording of --replay (or, without one, of --admiral-replay) was made with: its header's
+## damage_model, "off" when the header names none (it was made before the standard rules had it on); "" when no
+## recording is played or it cannot be read.
+static func recorded_model(options: Dictionary) -> String:
+	return recorded_key(options, "damage_model")
+
+
+## recorded_model() for any rule `key` that a recording made before it plays "off" (damage_model, order_hold,
+## cpu_templates, move_free, move_dot, move_net, drone_stay, deputy_hand).
+static func recorded_key(options: Dictionary, key: String) -> String:
+	var file: Variant = options.get("replay")
+	if not (file is String) or (file as String) == "":
+		file = options.get("admiral-replay")
+	if not (file is String) or (file as String) == "":
+		return ""
+	var head := header_of(file as String)
+	if head.is_empty():
+		return ""
+	return str(_read_variants(str(head.get("variants", ""))).get(key, "off"))
 
 
 ## `--replay-until`'s text as seconds of match time: "150" or "2:30" is 150. Returns -1.0 when the

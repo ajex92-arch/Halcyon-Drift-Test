@@ -66,6 +66,8 @@ var need_press := false
 ## How many holds have begun. A new number marks a new run (the HUD shows an
 ## alarm once for each).
 var serial := 0
+## Why cancel() last ended this run ("rock", "overload" or "part"), "" for a run it has not ended.
+var ended_by := ""
 
 
 ## Read the weapon's run numbers from its entry `def` in Weapons.
@@ -120,6 +122,7 @@ func pre(m: WeaponMount, trigger: bool, cancel_input: bool, energy: EnergyPool) 
 		wind = 0
 		ready = 0
 		serial += 1
+		ended_by = ""
 		Game.count_usage("torpedo_runs_started")
 	m.cd = float(reload) / 60.0
 
@@ -163,6 +166,7 @@ func tick(m: WeaponMount, trigger: bool, fire_mult: float, dmg_mult: float, rang
 func cancel(trigger: bool, reason: String = "rock") -> void:
 	if not on:
 		return
+	ended_by = reason
 	Game.count_usage("torpedo_runs_cancelled")
 	Game.count_usage("torpedo_runs_cancel_" + reason)
 	_end(trigger)

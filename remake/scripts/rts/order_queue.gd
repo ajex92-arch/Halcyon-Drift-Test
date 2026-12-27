@@ -27,7 +27,8 @@ extends RefCounted
 ## flight controls (record_controls) and the commands the human gives on a screen (record_command)
 ## are written to the log as `c` and `b` lines. A replay of the human (--replay) puts the recorded
 ## controls into the pilot's ship (replay_controls), runs the recorded commands between two ticks
-## (run_commands, through HumanCmd) and stops at --replay-until or at the end of the recording.
+## (run_commands, through HumanCmd; a key's answer to the surrender vote is played inside the tick, run_commands_inside) and
+## stops at --replay-until or at the end of the recording.
 ## A match played in lockstep with another copy (NetLockstep) files every order of both teams in `remote`
 ## (RemoteOrders); run_due takes them in right after the replay's, so both copies carry out the same orders.
 ##
@@ -77,6 +78,8 @@ var applied := 0
 ## The last record submit() was given, whether it was accepted or not (a test reads it
 ## to see exactly what a screen sent).
 var last_submitted: Dictionary = {}
+## The seat of the order whose Events.admiral_result is being heard now, else Rules.ADMIRAL_SEAT (the HUD reads it).
+var seat_told := Rules.ADMIRAL_SEAT
 ## Counters: "t0" / "t1" -> kind -> {"submitted", "ok", "refused": {code: n}}.
 var _counts := {}
 ## True once the first tick has started (the header and the replay's header check).
@@ -162,11 +165,18 @@ func record_command(kind: String, args: Array, result: String) -> void:
 		log.command(world.tick_count, world.human.slot if world.human != null else 0, kind, args, result)
 
 
+## Is a replay of the human still playing: asked for, and not yet stopped (at --replay-until or at the
+## end of the recording)? Once it has stopped the person who plays on flies the ship and answers the
+## surrender vote as in a live match.
+func playing_back() -> bool:
+	return replaying and not _replay_stopped
+
+
 ## Replay 1: put the recorded flight controls of this tick into `ship` (the human pilot's) in place
 ## of the keys and the mouse. Returns false, and changes nothing, when no replay plays the human or
 ## the recording has no controls for that seat yet.
 func replay_controls(ship: Ship) -> bool:
-	if not replaying or _replay_stopped:
+	if not playing_back():
 		return false
 	var vec := replay.controls_at(world.tick_count, ship.profile.slot)
 	if vec.is_empty():
@@ -183,6 +193,15 @@ func run_commands() -> void:
 	if not replaying or _replay_stopped:
 		return
 	for cmd: Dictionary in replay.commands_due(world.tick_count):
+		replay.note_command(cmd, HumanCmd.run(world, str(cmd["kind"]), cmd["args"], true))
+
+
+## Replay 1: run the vote answers the recording gave inside this tick by a key (SurrenderFeature calls this
+## where it reads the keys in play, so the answer is in before the vote is counted or opened).
+func run_commands_inside() -> void:
+	if not replaying or _replay_stopped:
+		return
+	for cmd: Dictionary in replay.commands_inside(world.tick_count):
 		replay.note_command(cmd, HumanCmd.run(world, str(cmd["kind"]), cmd["args"], true))
 
 
@@ -253,19 +272,25 @@ func run_due() -> void:
 		if log != null:
 			log.header()
 		if replay != null and not replay.check_header(world):
-			world.get_tree().quit()
+			_refuse_replay(DisplayServer.get_name() != "headless")
 			return
 	if tc % HASH_EVERY == 0 and (log != null or replay != null):
 		if log != null:
 			log.hash_line(tc)
 		if replay != null:
 			replay.compare(tc, OrderLog.fingerprint_pair(world))
-	if replaying and _replay_should_stop(tc):
+	if replaying and _replay_stopped:
 		return
 	if replaying:
 		for o: Dictionary in replay.due(tc):
 			count_submitted(o)
-			_insert(o)
+			if o.has("refused"):
+				_file_refusal(o, str(o["refused"]))
+			elif str(o["kind"]) == OrderKinds.GAME_SPEED:
+				# The person's speed change: the same happening on the same tick (the Deputy's clock reads it), the pace stays.
+				report(o, "")
+			else:
+				_insert(o)
 	if remote != null:
 		for o: Dictionary in remote.due(tc):
 			o["id"] = take_id()
@@ -277,16 +302,19 @@ func run_due() -> void:
 
 
 ## Replay 1: has the replay reached the match time given by --replay-until, or the end of the
-## recording? If so it stops: it says where, prints its closing lines (close()) and, in a run with no
-## window, ends the program; in a window the game is paused so that the last picture stays. Returns
-## true from then on, so that no order is played any more.
-func _replay_should_stop(tc: int) -> bool:
-	if _replay_stopped:
-		return true
+## recording? World asks at the top of a tick, before the clock moves, so the match stays on the
+## last recorded tick. If so it stops: it says where, prints its closing lines (close()) and, in a
+## run with no window, ends the program; in a window the game is paused so that the last picture
+## stays. Returns true that one time (World takes no tick then), false otherwise; no order is played
+## after it (run_due).
+func stop_replay_if_due() -> bool:
+	if not replaying or _replay_stopped:
+		return false
+	var tc := world.tick_count
 	var why := ""
 	if replay.until >= 0.0 and world.time >= replay.until:
 		why = "at t=%.2f tick=%d (--replay-until %s)" % [world.time, tc, Util.clock(replay.until)]
-	elif replay.stop_tick > 0 and tc > replay.stop_tick:
+	elif replay.stop_tick > 0 and tc >= replay.stop_tick:
 		why = "at the end of the recording (tick %d)" % replay.stop_tick
 	if why == "":
 		return false
@@ -299,6 +327,22 @@ func _replay_should_stop(tc: int) -> bool:
 		world.get_tree().paused = true
 		Events.toast.emit("Replay stopped %s" % why)
 	return true
+
+
+## A recording whose header does not fit this run is not played. With no window the program ends (the lines printed say
+## why); with a window (`screen`) the game is paused with the reason on the screen, and the recording is let go: no line
+## of it is carried out, the match that is resumed is a live one, and the run's next match does not read it.
+func _refuse_replay(screen: bool) -> void:
+	if not screen:
+		world.get_tree().quit()
+		return
+	_replay_stopped = true
+	world.get_tree().paused = true
+	Events.toast.emit(replay.refusal)
+	replaying = false
+	replaying_ai = false
+	replay = null
+	Game.forget_replay()
 
 
 ## Replay 2: the computer Admirals' logged orders for this tick, in the logged order,
@@ -370,7 +414,14 @@ func report(o: Dictionary, msg: String) -> void:
 	log_and_count(o, msg)
 	var word := OrderKinds.action_word(str(o["kind"]), int(o["seat"]))
 	if word != "none":
-		Events.admiral_result.emit(int(o["team"]), word, msg == "", msg)
+		tell(o, word, msg)
+
+
+## Send Events.admiral_result for record `o`, with its seat in `seat_told` while the signal is heard.
+func tell(o: Dictionary, word: String, msg: String) -> void:
+	seat_told = int(o.get("seat", 0))
+	Events.admiral_result.emit(int(o["team"]), word, msg == "", msg)
+	seat_told = Rules.ADMIRAL_SEAT
 
 
 ## Log the order `o` with its result text `msg` (one line), count it, and file the
@@ -441,7 +492,7 @@ func close(w: World) -> void:
 	if log != null:
 		log.close(w)
 	if replay != null:
-		replay.finish(w.tick_count, OrderLog.fingerprint_pair(w))
+		replay.finish(w.tick_count, OrderLog.fingerprint_pair(w), w.phase != "play")
 
 
 ## Put record `o` into the queue, keeping (apply_tick, seat, id) order.
@@ -461,24 +512,41 @@ func _before(a: Dictionary, b: Dictionary) -> bool:
 	return int(a["id"]) < int(b["id"])
 
 
+## Is record `o` given by the person watching a replay? Such an order changes nothing of the match and files
+## nothing: the replay plays the recorded person's happenings from the log. Once the replay has stopped, the person
+## who plays on is a player again (playing_back()).
+func _of_viewer(o: Dictionary) -> bool:
+	return playing_back() and bool(o.get("human", false))
+
+
 ## A game speed order: set the speed now, log it, file the events. Returns "" or the reason.
 func _apply_speed(o: Dictionary) -> String:
 	var h := int(o["settings"]["hundredths"])
 	var msg := "" if world.speed.set_hundredths(h) else OrderKinds.TEXT_SPEED
+	if _of_viewer(o):
+		return msg
 	report(o, msg)
 	if msg == "" and world.events_rts != null:
 		world.events_rts.push({"kind": "game_speed", "team": int(o["team"]), "data": {"hundredths": h, "seat": int(o["seat"])}})
 	return msg
 
 
-## A refusal at submit: count it, file the event, tell the screens. Not logged.
-func _refuse_at_submit(o: Dictionary, msg: String) -> void:
-	var code := OrderKinds.reason_code(msg)
+## Count and file a refusal at submit, and write a person's one into the log (an `i` line): it counted as input
+## to the Deputy's clock, so a replay has to file it too.
+func _file_refusal(o: Dictionary, code: String) -> void:
 	_bump(o, code)
+	if log != null and bool(o.get("human", false)):
+		log.refusal(world.tick_count, o, code)
 	OrderApply.file_event(world, o, code, "submit")
+
+
+## A refusal at submit: count it, file the event, tell the screens.
+func _refuse_at_submit(o: Dictionary, msg: String) -> void:
+	if not _of_viewer(o):
+		_file_refusal(o, OrderKinds.reason_code(msg))
 	var word := OrderKinds.action_word(str(o.get("kind", "")), int(o.get("seat", 0)))
 	if word != "none":
-		Events.admiral_result.emit(int(o["team"]), word, false, msg)
+		tell(o, word, msg)
 
 
 ## The counters row of record `o`'s team and kind (made when first needed).

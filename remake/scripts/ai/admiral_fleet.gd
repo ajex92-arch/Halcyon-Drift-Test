@@ -30,18 +30,30 @@ extends RefCounted
 ## next think), the helper group left out of our strength in the fight area, a squadron that something else ordered (RT5's
 ## reactions, the stand-in brain) held from this layer's orders for the resend gap (_note_orders), the waypoint and the "lane"
 ## rally following the goal lane, and the talk lines on the team feed (at most one every fleet_talk_gap_s, none while the
-## base alarm is on: "Pushing <lane>", "Fall back to our turrets", "Going back in", "Help coming to <lane>").
+## base alarm is on: "Pushing <lane>", "Fall back to our turrets", "Going back in", "Help coming to <lane>"; the two posture
+## lines only while there is a free squadron, and "Going back in" only after a "Fall back" that was said).
 ## Replay of the goal lane: every change of influence.goal is written to the match log as an `f` line "goal" (_note_goal), and
 ## --admiral-replay, which runs no think, sets the goal lane from it (replay_goal), so the "lane" rally reads the same goal there.
 ## The unpark step (profile row fleet_unpark_s, 0 = off): a free squadron parked on its Move's target for that many seconds with an
 ## enemy ship or minion in reach (profile row fleet_unpark_reach) gets an Attack order on the nearest of either kind. Apart from that
-## this layer sends Moves only, the merge step's Merge and the send-home step's Retreat.
+## this layer sends Moves only, the merge step's Merge and the Retreat of the send-home and broken-squadron steps.
+## The broken-squadron step (only with damage_model on for the team, see _send_broken): a bought squadron or ship, never a
+## capital one, at least half of whose living ships HurtRule would send home (and none that could not get there) is sent
+## home with one Retreat to dock, where it comes out new. It is left out of the rest of that think and out of
+## free_squads while it flies (for HOME_LIMIT_S, while a ship of it is aboard, or while the assault is on). If it docks
+## short of a ship and the yard has not begun its refit after BROKEN_REFIT_WAIT_TICKS, the refit is cancelled and it
+## launches short. None is sent while the assault is on, never one of a human Admiral's team.
 ## The merge step (profile row fleet_merge, 0 = off): when two free squadrons of one ship type have both lost ships (one ship alive or
 ## more, fewer than the squadron's maximum), stand in one group (fleet_group_join) and no enemy ship or minion the team sees now is within
 ## fleet_unpark_reach of the group's centre, the one with fewer living ships is merged into the other (the lower id is the host on a tie):
 ## one Merge order a think, the first pair in squadron-id order. A squadron in the helper group of the last think, on an unpark job or
 ## ordered less than react_resend_gap_s ago is left alone; the pair gets no Move or Attack from this layer in the think that merged it.
 ## Ships that do not fit stay in the donor's squadron. Called after the retreat branch of _play; no random number is used.
+## The siege step (TeamState.siege_fleet, --no-siege-fleet turns it off; computer Admirals only): while an assault on the enemy
+## mothership is on and the mothership is not lost, every free squadron of frigates or capital ships is taken out of help and
+## the goal lane: it gets an Attack on the mothership while the team sees it, else a Move to where it is remembered
+## (SIEGE_NEAR). It obeys the base alarm and the fall-back like any squadron. When the assault ends it is sent to its rally
+## point once, and the goal lane takes it back after the resend gap. No random number is used.
 ## The send-home step (profile row fleet_sendhome, 0 = off; it needs fleet_merge): when a merge this layer sent has landed (the host has more living ships than when the MERGE was sent) and both squadrons were below half strength before it (living ships x 2 below the maximum), the host is ordered home with one Retreat order (PRI_RETREAT, which "sendhome"), at most once in react_resend_gap_s, so it docks and refills (DockRefit). A squadron on its way home under that Retreat is left out of free_squads for HOME_LIMIT_S seconds from the think that saw the merge land; then it is free again. Never for a human Admiral's team. No random number is used.
 ##
 ## WHO USES IT: AdmiralAI makes one when fleet_play is on (AdmiralAI.fleet) and calls think() after step 8;
@@ -53,6 +65,15 @@ const LANE_BAND := 3000.0
 const HELP_KEEP := 0.5
 ## Seconds a merged squadron may stay on its way home, counted from the think that saw its merge land; then this layer treats it as free again (a stand-in, the AI week tunes it).
 const HOME_LIMIT_S := 240.0
+## Ticks the refit of a squadron sent home as broken may wait unstarted before this layer cancels it, and the squadron
+## launches short (30 s; DRAFT).
+const BROKEN_REFIT_WAIT_TICKS := 30 * 60
+## How near to the remembered mothership a squadron of the siege step must be ordered before its Move counts as standing
+## (world units; a jammed frigate sees only about 675).
+const SIEGE_NEAR := 500.0
+## The two posture lines of the talk.
+const FALL_BACK_LINE := "Fall back to our turrets"
+const GOING_IN_LINE := "Going back in"
 
 ## The game world.
 var world: World
@@ -82,14 +103,27 @@ var _unordered := {}
 ## line was spoken (a long time ago to start with).
 var _lines: Array = []
 var _said_at := -1000000.0  # the match second the last line was spoken
+## The posture line spoken last (FALL_BACK_LINE or GOING_IN_LINE), "" for none yet. Talk only: not hashed, recorded or saved.
+var _posture_said := ""
 ## Squad id -> the match second this layer first saw the squadron parked on its Move's target (the unpark step; empty while the row is 0).
 var _parked_since := {}
 ## Host squad id -> [the host's living ships when the MERGE was sent, the match second it was sent], for a merge of two squadrons that were each below half strength (the send-home step; empty while the row fleet_sendhome is 0).
 var _merge_marks := {}
 ## Squad id -> [the match second its merge was seen to land, the match second its Retreat was last sent (-1000000.0 for none yet)] (the send-home step).
 var _home := {}
+## The send-home numbers: half a squadron's size and HOME_LIMIT_S, or a test's own.
+var _home_share := 0.5
+var _home_limit := HOME_LIMIT_S
+## Squad id -> [the match second its Retreat as a broken squadron was last sent, true once it was seen under it, the tick
+## it was sent].
+var _broken := {}
+## Squad id -> the entry of _broken a Retreat of the think now going replaced (put back when the order is dropped).
+var _broken_before := {}
 ## The helper group: {"lane": String, "ids": Array, "point": Vector2}; empty for none.
 var _help := {}
+## Squad id -> the point (as an order holds it) of the last Move the siege step sent it, or null for an Attack: the
+## squadrons to call off when the assault ends.
+var _siege_ids := {}
 ## The last groups, Array of {"ids": Array, "centre": Vector2}.
 var groups: Array = []
 ## Counters by name (see stats()).
@@ -123,6 +157,8 @@ func _init(w: World, t: int, l: AdmiralLanes, r: AdmiralReactions, p: AdmiralPro
 	influence = LaneInfluence.new(w, t, l, p)
 	posture = AdmiralPosture.new(w, t, l, p)
 	outbox = AdmiralOutbox.new(w, t, p)
+	_home_share = AiSet.value(t, "sendhome_share", 0.5)
+	_home_limit = AiSet.value(t, "sendhome_limit_s", HOME_LIMIT_S)
 
 
 ## One think, called after step 8 of AdmiralAI's list.
@@ -142,11 +178,15 @@ func think(ts: TeamState) -> void:
 	var goal_text := goal_line(goal_before, influence.goal)
 	if goal_text != "":
 		_line(1, goal_text)
+	# First, in an alarm too: an assault that is over lets its squadrons go.
+	_release_siege(ts, now)
 	if alarm:
 		# Base defence first: RT5's reaction calls the squadrons within reach; this layer declares no push and orders nobody.
 		_bump("alarm_thinks")
 	else:
 		_play(now)
+	# (In an alarm too: a docked squadron waits for nobody.)
+	_cancel_broken_refits()
 	# The waiting list goes out now (the cap, the delay and the priorities are the outbox's); a squadron whose order was
 	# dropped may be ordered again at the next think, not only after the resend gap.
 	var s0 := Time.get_ticks_usec()
@@ -154,6 +194,13 @@ func think(ts: TeamState) -> void:
 	_send_us += Time.get_ticks_usec() - s0
 	for id: int in dropped:
 		_sent.erase(id)
+		# (A Retreat home that was dropped is asked for again. A dropped renewal leaves the old one standing: its entry
+		# comes back.)
+		if _broken.has(id) and float((_broken[id] as Array)[0]) == now:
+			if _broken_before.has(id):
+				_broken[id] = _broken_before[id]
+			else:
+				_broken.erase(id)
 	if outbox.last_refused > 0:
 		_bump("refused", outbox.last_refused)
 	# One talk line at most, the lowest rank of the think; none while the base alarm is on (RT5 speaks its own then).
@@ -200,6 +247,11 @@ func _note_orders(now: float) -> void:
 
 ## The squadrons this layer may order, in id order: our bought squadrons and ships with a ship alive that RT5 has not
 ## called home and has not sent to fill in.
+## On a human Admiral's team (the deputy plays it while the human is away) a squadron whose standing order is a Retreat, the
+## pull-back rule's or the human's own, is not free either: a Move from this layer would replace the Retreat, and the rule
+## would read that as the Admiral's cancel. A computer team's squadron under a Retreat stays free (its own send-home
+## squadrons are left out by _going_home). Nor, while SquadronRules.DEPUTY_LEAVES_ORDERED is true, is one under a
+## person's Move, Hold, Attack or Stop free to the deputy, running or waiting behind another order.
 func free_squads() -> Array[Squad]:
 	var out: Array[Squad] = []
 	var ids: Array = world.squads.keys()
@@ -210,7 +262,14 @@ func free_squads() -> Array[Squad]:
 			continue
 		if react != null and (react._called.has(rec.id) or react._filler_id == rec.id):
 			continue
+		if str(world.teams[team].admiral) == "human" and str(rec.order.get("kind", "")) == OrderKinds.RETREAT:
+			continue
 		if _going_home(rec):
+			continue
+		# The deputy leaves what the person placed: their Move, Hold, Attack or Stop, running or waiting (the mark "person",
+		# which no computer team's order carries).
+		if SquadronRules.DEPUTY_LEAVES_ORDERED and Deputy.computer_seat(world, team) == OrderKinds.DEPUTY_SEAT \
+				and SquadronThink.person_rules(world, team) and SquadronThink.has_persons_order(rec):
 			continue
 		out.append(rec)
 	return out
@@ -248,13 +307,18 @@ func make_groups(recs: Array[Squad]) -> Array:
 ## Our side's strength for the posture: every ship of the free squadrons `free` wherever it is (it is ours to bring), and every
 ## other ship of ours in the fight area around `area`. The helper group that is out now (_help["ids"] as the last think left
 ## it; none when _help is empty) is not in the fight area: its ships add no power, and are marked so the second loop does not
-## count them either.
-func own_strength(free: Array[Squad], area: Vector2) -> float:
+## count them either. So are the ships of the broken squadrons: those being sent home now (`leaving`) and those on the way.
+func own_strength(free: Array[Squad], area: Vector2, leaving: Array = []) -> float:
 	var r := prof.f("fleet_area_radius")
 	var helping := {}
 	for hid: int in _help.get("ids", []):
 		helping[hid] = true
 	var members := {}
+	for id: int in world.squads:
+		var gone: Squad = world.squads[id]
+		if leaving.has(id) or _broken_home(gone):
+			for s: Ship in _ships_of(gone):
+				members[s.uid] = true
 	var own := 0.0
 	for rec: Squad in free:
 		var away := helping.has(rec.id)
@@ -271,14 +335,25 @@ func own_strength(free: Array[Squad], area: Vector2) -> float:
 ## The play of a quiet think (no base alarm): posture, then retreat or help and attack.
 func _play(now: float) -> void:
 	var free := free_squads()
+	# Broken squadrons go home first: the rest of the play is made without them, the helper group too.
+	var broken := _send_broken(free, now)
+	if not broken.is_empty():
+		free = free.filter(func(rec: Squad) -> bool: return not broken.has(rec.id))
+		if not _help.is_empty():
+			var helping: Array = (_help["ids"] as Array).filter(func(id: int) -> bool: return not broken.has(id))
+			if helping.is_empty():
+				_help = {}
+			else:
+				_help["ids"] = helping
 	groups = make_groups(free)
 	var goal := influence.goal
 	var area: Vector2 = influence.areas[goal] if influence.areas.has(goal) else influence.area_point(goal)
-	var own := own_strength(free, area)
+	var own := own_strength(free, area, broken)
 	var enemy := posture.enemy_power(area)
 	var switches_before := posture.switches
 	var state := posture.think(now, own, enemy)
-	if posture.switches != switches_before:
+	# The line is about the fleet falling back or going in, so with no free squadron there is nothing to say.
+	if posture.switches != switches_before and not free.is_empty():
 		_talk_posture(now)
 	_bump(state + "_thinks")
 	if free.is_empty():
@@ -294,16 +369,23 @@ func _play(now: float) -> void:
 	for rec: Squad in free:
 		if not merged.has(rec.id):
 			left.append(rec)
-	if not merged.is_empty():
-		# The helper group is picked from the groups: the squadrons that were just merged leave them for this think.
+	var sieging := _siege_bigs(left, now)
+	if not sieging.is_empty():
+		left = left.filter(func(rec: Squad) -> bool: return not sieging.has(rec.id))
+	if not merged.is_empty() or not sieging.is_empty():
+		# The helper group is picked from the groups: the squadrons that were just merged, and the siege's, leave them for this think.
 		groups = make_groups(left)
 	var helpers := _help_think(left, now)
 	var rest: Array[Squad] = []
+	var jobs: Array[Squad] = []
 	for rec: Squad in free:
-		if not helpers.has(rec.id) and not _on_unpark_job(rec) and not merged.has(rec.id):
+		if not helpers.has(rec.id) and not _on_unpark_job(rec) and not merged.has(rec.id) and not sieging.has(rec.id):
 			rest.append(rec)
-	_attack(rest, goal, now)
+		elif SquadronThink.is_unpark_job(rec.order):
+			jobs.append(rec)
+	_attack(rest, goal, now, jobs)
 	_unpark(rest, now)
+	_end_jobs_under_turret(jobs, now)
 	# The idle count: a free squadron that has had no standing order for a whole think (see _note_orders).
 	for rec: Squad in free:
 		if _unordered.has(rec.id):
@@ -331,21 +413,27 @@ func _retreat(free: Array[Squad], now: float) -> void:
 			"our fleet is %d%% of the strength in the fight area, under the %d%% line" % [roundi(posture.ratio * 100.0), roundi(prof.f("fleet_retreat_below") * 100.0)])
 
 
-## Go in: the squadrons `rest` all go to the attack point of the goal lane.
-func _attack(rest: Array[Squad], goal: String, now: float) -> void:
+## Go in: the squadrons `rest` all go to the attack point of the goal lane. The squadrons `jobs`, away on an unpark job, are
+## not ordered but count with them for "together", each at the place where its job began (the engine's note unpark_from), so
+## that sending one does not call the others back.
+func _attack(rest: Array[Squad], goal: String, now: float, jobs: Array[Squad] = []) -> void:
 	if rest.is_empty() or goal == "":
 		return
 	var centres: Array = []
 	var strengths: Array = []
 	var ids: Array = []
-	for rec: Squad in rest:
+	for rec: Squad in rest + jobs:
 		var ships := _ships_of(rec)
 		var strength := 0.0
 		for s: Ship in ships:
 			strength += _power(s)
-		centres.append(_centre_of(ships))
+		var at := _centre_of(ships)
+		if rest.has(rec):
+			ids.append(rec.id)
+		elif int(rec.engine.get("unpark_tick", -1)) == int(rec.order.get("tick", -1)):
+			at = rec.engine["unpark_from"]
+		centres.append(at)
 		strengths.append(strength)
-		ids.append(rec.id)
 	var together := AdmiralPosture.gathered(centres, strengths, prof.f("fleet_together_dist"))
 	var dest := posture.attack_point(goal, influence.front_of(goal), together, view.enemy_turret_points(), _minion_points())
 	_dispatch(AdmiralOutbox.PRI_ATTACK, "attack", dest, ids, now,
@@ -356,8 +444,8 @@ func _attack(rest: Array[Squad], goal: String, now: float) -> void:
 ## The unpark step (profile row fleet_unpark_s; 0 = off): a free squadron that has stood parked on its Move's target (the centre
 ## of its ships within react_resend_dist of the point) for fleet_unpark_s seconds or more, while an enemy ship or minion the team
 ## sees now is within fleet_unpark_reach of its centre, gets a standing Attack order on the nearest of either kind (the lower
-## instance id on a tie; TeamView.nearest_seen_enemy_unit). An enemy turret is never the target (the turret rule of the attack
-## point stays); a squadron ordered less than react_resend_gap_s ago waits. `rest` holds only free squadrons, so one the reactions
+## instance id on a tie; TeamView.nearest_seen_enemy_unit). An enemy turret is never the target, and a foe that stands in an
+## uncovered turret's reach is passed over (AdmiralPosture.in_reach, as the attack point asks); a squadron ordered less than react_resend_gap_s ago waits. `rest` holds only free squadrons, so one the reactions
 ## called or sent to fill in is never ordered here.
 func _unpark(rest: Array[Squad], now: float) -> void:
 	var wait := prof.f("fleet_unpark_s")
@@ -368,6 +456,10 @@ func _unpark(rest: Array[Squad], now: float) -> void:
 	var gap := prof.f("react_resend_gap_s")
 	var reach := prof.f("fleet_unpark_reach")
 	var live := {}
+	# A foe under an enemy turret is passed over: the goal lane's own question (the chase asks it again, SquadronThink).
+	var turrets := view.enemy_turret_points()
+	var turret_reach := prof.f("fleet_turret_reach")
+	var clear := func(p: Vector2) -> bool: return not AdmiralPosture.in_reach(p, turrets, _minion_points(), turret_reach)
 	for rec: Squad in rest:
 		var centre := _centre_of(_ships_of(rec))
 		if str(rec.order.get("kind", "")) != OrderKinds.MOVE or not (rec.order.get("target") is Vector2i):
@@ -379,12 +471,13 @@ func _unpark(rest: Array[Squad], now: float) -> void:
 			_parked_since[rec.id] = now
 		if now - float(_parked_since[rec.id]) < wait or now - float(_sent.get(rec.id, -1000000.0)) < gap:
 			continue
-		var foe := view.nearest_seen_enemy_unit(centre, reach)
+		var foe := view.nearest_seen_enemy_unit(centre, reach, true, true, clear)
 		if foe == null:
 			continue
 		AdmiralLog.of(world).expect(team, "ATTACK", "fleet.unpark", "sends squadron %d at an enemy unit in reach" % rec.id, "standing parked",
 			"parked %d s with an enemy ship or minion in reach" % roundi(now - float(_parked_since[rec.id])))
-		outbox.send(AdmiralOutbox.PRI_MOVE, "unpark", OrderKinds.ATTACK, {}, [rec.id], "unit", foe.uid)
+		# The setting marks the job as this step's own: the squadron engine ends its chase (SquadronThink.is_unpark_job).
+		outbox.send(AdmiralOutbox.PRI_MOVE, "unpark", OrderKinds.ATTACK, {"unpark": 1}, [rec.id], "unit", foe.uid)
 		_sent[rec.id] = now
 		_parked_since.erase(rec.id)
 		live.erase(rec.id)
@@ -395,10 +488,120 @@ func _unpark(rest: Array[Squad], now: float) -> void:
 			_parked_since.erase(id)
 
 
+## The turret end of an unpark job, asked at this layer's think while the job runs: a target the team sees in the reach of an
+## uncovered enemy turret (the attack point's own question, AdmiralPosture.in_reach) ends the job with a Stop order of this
+## layer. The order is logged, so a playback without Admiral thinks plays the same Stop. `jobs` are the free squadrons on a job.
+## A squadron with a standing goal or a list of waiting orders gets no Stop, which would erase them (a person's orders on a
+## deputy-covered team): the other two ends of the job are enough for it.
+func _end_jobs_under_turret(jobs: Array[Squad], now: float) -> void:
+	if jobs.is_empty():
+		return
+	var turrets := view.enemy_turret_points()
+	var turret_reach := prof.f("fleet_turret_reach")
+	for rec: Squad in jobs:
+		if not rec.goal.is_empty() or not rec.order_list.is_empty():
+			continue
+		var foe := world.orders.unit_by_uid(int(rec.order.get("target", 0)))
+		if foe == null or not foe.alive or not view.sees_unit(foe) or not AdmiralPosture.in_reach(foe.global_position, turrets, _minion_points(), turret_reach):
+			continue
+		AdmiralLog.of(world).expect(team, "STOP", "fleet.unpark", "stops squadron %d" % rec.id, "letting it chase on", "its target is in an enemy turret's reach")
+		outbox.send(AdmiralOutbox.PRI_MOVE, "unpark_stop", OrderKinds.STOP, {}, [rec.id], "none", 0)
+		_sent[rec.id] = now
+		_bump("unpark_stops")
+
+
 ## Is squadron `rec` on the job the unpark step gave it (a standing Attack order while the row fleet_unpark_s is above 0)? The attack
-## point's Move leaves it alone until the target is gone and the stand-in turns the order into a Stop.
+## point's Move leaves it alone until the target is gone, or the chase of the step's own job is over (unseen 3 s, or 4,000 from
+## where it began: SquadronThink._chase_over, where the squadron engine turns the order into a Stop; the target under an enemy
+## turret: _end_jobs_under_turret). A computer Admiral's Attack
+## on the mothership is the siege step's, not an unpark job (while TeamState.siege_fleet is on).
 func _on_unpark_job(rec: Squad) -> bool:
-	return prof.f("fleet_unpark_s") > 0.0 and str(rec.order.get("kind", "")) == OrderKinds.ATTACK
+	if prof.f("fleet_unpark_s") <= 0.0 or str(rec.order.get("kind", "")) != OrderKinds.ATTACK:
+		return false
+	var ts := world.teams[team]
+	return not (ts.siege_fleet and str(ts.admiral) != "human" and _on_mothership(rec))
+
+
+## Does squadron `rec` stand an Attack on a mothership?
+func _on_mothership(rec: Squad) -> bool:
+	return str(rec.order.get("kind", "")) == OrderKinds.ATTACK and world.orders.unit_by_uid(int(rec.order.get("target", 0))) is Mothership
+
+
+# --- the siege --------------------------------------------------------------------------------------------------------
+
+## The siege step (see the top): take every squadron of `left` whose first living ship is a frigate or a capital ship and
+## order it at the enemy mothership. Only for a computer Admiral, in the assault phase, while the mothership is not lost
+## (TeamState.known_ems). Seen: one Attack for those not already under it and not ordered within the resend gap. Not
+## seen: those already under an Attack on it are left to it, the others get a Move to where it is remembered. Returns the
+## ids taken, which the helper group and the goal lane leave alone.
+func _siege_bigs(left: Array[Squad], now: float) -> Array:
+	var taken: Array = []
+	var ts := world.teams[team]
+	if not ts.siege_fleet or str(ts.admiral) == "human" or ts.siege_lane == "" or ts.siege_phase != "assault":
+		return taken
+	if view.enabled() and bool(ts.known_ems()["lost"]):
+		return taken
+	for rec: Squad in left:
+		if _ships_of(rec)[0].size_class >= Rules.SIZE_LARGE:
+			taken.append(rec.id)
+	if taken.is_empty():
+		return taken
+	var uid := view.enemy_ms_uid_if_seen()
+	if uid != 0:
+		var gap := prof.f("react_resend_gap_s")
+		var need: Array = []
+		for id: int in taken:
+			var rec: Squad = world.squads[id]
+			if _on_mothership(rec):
+				_siege_ids[id] = null
+			elif now - float(_sent.get(id, -1000000.0)) >= gap:
+				need.append(id)
+		if not need.is_empty():
+			AdmiralLog.of(world).expect(team, "ATTACK", "fleet.siege", "sends %d squadrons of big ships at the enemy mothership" % need.size(), "leaving them on the lane",
+				"the assault is on and the team sees the mothership")
+			outbox.send(AdmiralOutbox.PRI_ATTACK, "siege", OrderKinds.ATTACK, {}, need, "unit", uid)
+			for id: int in need:
+				_sent[id] = now
+				_siege_ids[id] = null
+			_bump("siege_orders")
+		return taken
+	var away: Array = []
+	for id: int in taken:
+		if _on_mothership(world.squads[id] as Squad):
+			_siege_ids[id] = null
+		else:
+			away.append(id)
+	var dest := view.enemy_ms_pos()
+	_dispatch(AdmiralOutbox.PRI_ATTACK, "siege", dest, away, now,
+		"sends %d squadrons of big ships to where the enemy mothership is remembered" % away.size(), "leaving them on the lane",
+		"the assault is on and the team does not see the mothership", SIEGE_NEAR)
+	for id: int in away:
+		if float(_sent.get(id, -1000000.0)) == now:
+			_siege_ids[id] = Order.point(dest)
+	return taken
+
+
+## When the assault is no longer on: each squadron the siege step still has on it (under an Attack on a mothership, or
+## under the step's Move) gets one Move to its own rally point, whatever the resend gap, and the list is emptied. A person
+## who has taken the Admiral's seat meanwhile is sent nothing: the squadrons are theirs.
+func _release_siege(ts: TeamState, now: float) -> void:
+	if str(ts.admiral) == "human":
+		_siege_ids.clear()
+	if _siege_ids.is_empty() or (ts.siege_lane != "" and ts.siege_phase == "assault"):
+		return
+	var ids: Array = _siege_ids.keys()
+	ids.sort()
+	for id: int in ids:
+		var rec: Squad = world.squads.get(id) as Squad
+		if rec == null or _ships_of(rec).is_empty():
+			continue
+		var moving: bool = _siege_ids[id] != null and str(rec.order.get("kind", "")) == OrderKinds.MOVE and rec.order.get("target") == _siege_ids[id]
+		if not moving and not _on_mothership(rec):
+			continue
+		AdmiralLog.of(world).expect(team, "MOVE", "fleet.siege_off", "sends squadron %d back to its rally point" % id, "leaving it at the mothership", "the assault is over")
+		outbox.send(AdmiralOutbox.PRI_RETREAT, "siege_off", OrderKinds.MOVE, {}, [id], "point", Order.point(Vector2(rec.rally)))
+		_sent[id] = now
+	_siege_ids.clear()
 
 
 ## The merge step (profile row fleet_merge; 0 = off): of the free squadrons `free`, two of one ship type that have both lost ships
@@ -454,13 +657,18 @@ func _merge_short(free: Array[Squad], now: float) -> Array:
 			outbox.send(AdmiralOutbox.PRI_MOVE, "merge", OrderKinds.MERGE, {}, [donor.id], "squadron", host.id)
 			_sent[donor.id] = now
 			_sent[host.id] = now
-			if prof.on("fleet_sendhome") and _ships_of(host).size() * 2 < host.max_members and _ships_of(donor).size() * 2 < donor.max_members:
+			if prof.on("fleet_sendhome") and _below_home_share(host) and _below_home_share(donor):
 				_merge_marks[host.id] = [_ships_of(host).size(), now]
 			_bump("merge_orders")
 			ordered.append(donor.id)
 			ordered.append(host.id)
 			return ordered
 	return ordered
+
+
+## Is squadron `rec` below the send-home share of its size (half unless a test set another)?
+func _below_home_share(rec: Squad) -> bool:
+	return float(_ships_of(rec).size()) < float(rec.max_members) * _home_share
 
 
 ## The send-home step (profile row fleet_sendhome; 0 = off): of the merges this layer sent between two squadrons that were each below
@@ -498,7 +706,7 @@ func _send_home(free: Array[Squad], now: float) -> Array:
 		var entry: Array = _home[id]
 		var rec: Squad = world.squads.get(id) as Squad
 		var living := 0 if rec == null else _ships_of(rec).size()
-		if rec == null or now - float(entry[0]) >= HOME_LIMIT_S or living < 1 or (free_ids.has(id) and living >= rec.max_members):
+		if rec == null or now - float(entry[0]) >= _home_limit or living < 1 or (free_ids.has(id) and living >= rec.max_members):
 			_home.erase(id)
 			continue
 		if not free_ids.has(id) or rec.kind != "squadron" or rec.aboard > 0 or helping.has(id) or _on_unpark_job(rec):
@@ -518,10 +726,125 @@ func _send_home(free: Array[Squad], now: float) -> Array:
 	return ordered
 
 
-## Is squadron `rec` on its way home under this layer's Retreat (profile row fleet_sendhome on, `rec` on the way-home list, a Retreat
-## standing, and less than HOME_LIMIT_S seconds since its merge was seen to land)? free_squads leaves such a squadron out.
+## The broken-squadron step (see the top): every squadron of `free` that is due gets one Retreat order, one for them all
+## (PRI_RETREAT, "broken"). Due: no capital ship, none aboard, not ordered within react_resend_gap_s, and at least half of
+## its living ships hurt (HurtRule has a reason to go home, and the ship could get there). Returns the ids it ordered.
+func _send_broken(free: Array[Squad], now: float) -> Array:
+	var ordered: Array = []
+	if Game.variant_for(team, "damage_model") != "on":
+		return ordered
+	var ids: Array = _broken.keys()
+	ids.sort()
+	for id: int in ids:
+		var held: Squad = world.squads.get(id) as Squad
+		# (A docked squadron stays listed: its refit may have to be cancelled.)
+		if held == null or (_ships_of(held).is_empty() and held.aboard <= 0):
+			_broken.erase(id)
+			continue
+		var entry: Array = _broken[id]
+		var under := str(held.order.get("kind", "")) == OrderKinds.RETREAT
+		# (An order from before this send is the old Retreat: a refused renewal leaves it standing.)
+		if under and not bool(entry[1]) and int(held.order.get("tick", -1)) >= int(entry[2]):
+			entry[1] = true
+			_bump("broken_applied")
+		elif not under and held.aboard <= 0 and (bool(entry[1]) or now - float(entry[0]) >= _home_limit):
+			_broken.erase(id)  # (Out again, or ordered elsewhere: the trip is over.)
+	if Deputy.computer_seat(world, team) != Rules.ADMIRAL_SEAT:
+		_broken.clear()
+		return ordered
+	var ts: TeamState = world.teams[team]
+	var ms := view.own_ms()
+	if ms == null or (ts.siege_lane != "" and ts.siege_phase == "assault"):
+		return ordered
+	var gap := prof.f("react_resend_gap_s")
+	# Reason -> the squadrons it sends (a squadron counts under its first hurt ship's reason).
+	var reasons := {}
+	for rec: Squad in free:
+		# (A capital never docks; one id with a ship aboard would get the whole order refused.)
+		if RtsHulls.is_capital(rec.hull_id) or rec.aboard > 0 or now - float(_sent.get(rec.id, -1000000.0)) < gap:
+			continue
+		var ships := _ships_of(rec)
+		var hurt := 0
+		var left := ships.size()
+		var first := ""
+		for s: Ship in ships:
+			# (Half is reached, or the ships not looked at cannot reach it: the answer is known.)
+			if (hurt > 0 and hurt * 2 >= ships.size()) or (hurt + left) * 2 < ships.size():
+				break
+			left -= 1
+			# (A mended ship has no reason to go: spare it the rest of the questions.)
+			if not HurtRule.on(s) or HurtRule.mended(s):
+				continue
+			var way := HurtRule.way_home(s, ms)
+			# (One that cannot get home fights on. A Retreat flies to no bay.)
+			if HurtRule.doomed(s, way, -1):
+				continue
+			var why := HurtRule.why(s, way, -1, false)
+			if why != "":
+				hurt += 1
+				if first == "":
+					first = why
+		if hurt > 0 and hurt * 2 >= ships.size():
+			ordered.append(rec.id)
+			reasons[first] = int(reasons.get(first, 0)) + 1
+	if ordered.is_empty():
+		return ordered
+	AdmiralLog.of(world).expect(team, "RETREAT", "fleet.broken", "sends %d broken squadrons home to dock" % ordered.size(), "keeping them on the lane",
+		"at least half of their ships are holed, short of crew, or without an engine or a gun")
+	outbox.send(AdmiralOutbox.PRI_RETREAT, "broken", OrderKinds.RETREAT, {}, ordered, "none", 0)
+	for id: int in ordered:
+		_sent[id] = now
+		if _broken.has(id):
+			_broken_before[id] = _broken[id]
+		else:
+			_broken_before.erase(id)
+		_broken[id] = [now, false, world.tick_count]
+	_bump("broken_orders")
+	_bump("broken_squads", ordered.size())
+	for why: String in reasons:
+		_bump("broken_" + why, int(reasons[why]))
+	return ordered
+
+
+## A squadron sent home as broken and docked, whose refit the yard has not begun after BROKEN_REFIT_WAIT_TICKS: the refit
+## is cancelled through the queue's own CANCEL, and the squadron launches with the ships it has (DockRefit.tick).
+func _cancel_broken_refits() -> void:
+	if _broken.is_empty() or Deputy.computer_seat(world, team) != Rules.ADMIRAL_SEAT:
+		return
+	var ts: TeamState = world.teams[team]
+	var prod: Production = ts.production
+	var ids: Array = _broken.keys()
+	ids.sort()
+	for id: int in ids:
+		var rec: Squad = world.squads.get(id) as Squad
+		if prod == null or rec == null or rec.aboard <= 0 or rec.refit_item == "":
+			continue
+		var item := prod.find(rec.refit_item)
+		if item.is_empty() or bool(item["started"]) or world.tick_count - int(item["queued"]) < BROKEN_REFIT_WAIT_TICKS:
+			continue
+		outbox.send(AdmiralOutbox.PRI_RETREAT, "refit", OrderKinds.CANCEL, {}, [], "item", rec.refit_item)
+		_bump("broken_refits_cancelled")
+
+
+## Is squadron `rec` on its way home under this layer's Retreat as a broken one: a Retreat standing, and sent less than
+## the way-home limit ago or with a ship of it aboard already (half docked is not free)? While the assault is on the limit
+## frees nobody: those on the way fly on.
+func _broken_home(rec: Squad) -> bool:
+	if not _broken.has(rec.id) or str(rec.order.get("kind", "")) != OrderKinds.RETREAT:
+		return false
+	var ts: TeamState = world.teams[team]
+	if ts.siege_lane != "" and ts.siege_phase == "assault":
+		return true
+	return rec.aboard > 0 or world.time - float((_broken[rec.id] as Array)[0]) < _home_limit
+
+
+## Is squadron `rec` on its way home under this layer's Retreat: as a broken one (_broken_home), or (profile row
+## fleet_sendhome on) on the way-home list, a Retreat standing, and less than HOME_LIMIT_S seconds since its merge was
+## seen to land? free_squads leaves such a squadron out.
 func _going_home(rec: Squad) -> bool:
-	return prof.on("fleet_sendhome") and _home.has(rec.id) and str(rec.order.get("kind", "")) == OrderKinds.RETREAT and world.time - float((_home[rec.id] as Array)[0]) < HOME_LIMIT_S
+	if _broken_home(rec):
+		return true
+	return prof.on("fleet_sendhome") and _home.has(rec.id) and str(rec.order.get("kind", "")) == OrderKinds.RETREAT and world.time - float((_home[rec.id] as Array)[0]) < _home_limit
 
 
 # --- help before being asked ------------------------------------------------------------------------------------------
@@ -645,7 +968,7 @@ func _help_think(free: Array[Squad], now: float, given: Dictionary = {}) -> Dict
 		for i in mini(near.size(), most):
 			ids.append(near[i][1])
 		_bump("help_groups")
-		_line(2, "Help coming to " + lane)
+		_line(2, help_line(lane))
 	_help = {"lane": lane, "ids": ids, "point": dest}
 	_dispatch(AdmiralOutbox.PRI_HELP, "help", dest, ids, now,
 		"sends %d squadrons to help our pilots on the %s lane" % [ids.size(), lane], "keeping them with the fleet",
@@ -658,20 +981,33 @@ func _help_think(free: Array[Squad], now: float, given: Dictionary = {}) -> Dict
 
 # --- the talk lines ----------------------------------------------------------------------------------------------------------
 
-## The posture switched (called by _play): the line for the state now (retreat "Fall back to our turrets", attack "Going back
-## in") goes on the think's candidates with rank 0, the first to be spoken. Returns the text.
+## The posture switched (called by _play while there is a free squadron): the line for the state now (retreat "Fall back to our
+## turrets", attack "Going back in") goes on the think's candidates with rank 0, the first to be spoken. "Going back in" is only
+## an answer: it is queued when the last posture line said was the fall back. Returns the text queued, "" for none.
 func _talk_posture(_now: float) -> String:
-	var text := "Fall back to our turrets" if posture.state == AdmiralPosture.RETREAT else "Going back in"
+	var text := FALL_BACK_LINE if posture.state == AdmiralPosture.RETREAT else GOING_IN_LINE
+	if text == GOING_IN_LINE and _posture_said != FALL_BACK_LINE:
+		return ""
 	_line(0, text)
 	return text
 
 
-## The goal lane's talk line: "Pushing <now>" when the goal lane `now` is not "" and differs from `before` (the first pick from
+## The goal lane's talk line: "Pushing <lane word>" when the goal lane `now` is not "" and differs from `before` (the first pick from
 ## "" counts), else "" (no line: a goal that went back to no lane says nothing).
 static func goal_line(before: String, now: String) -> String:
 	if now != "" and now != before:
-		return "Pushing " + now
+		return "Pushing " + lane_word(now)
 	return ""
+
+
+## A lane id in the words the talk lines say: "bottom" for "bot", else the id itself.
+static func lane_word(lane: String) -> String:
+	return "bottom" if lane == "bot" else lane
+
+
+## The talk line of a help group sent to lane `lane`.
+static func help_line(lane: String) -> String:
+	return "Help coming to " + lane_word(lane)
 
 
 ## Write a change of the goal lane to the match log (an `f` line "goal" with the lane, OrderQueue.record_field), so that a
@@ -710,17 +1046,19 @@ func _say(text: String, now: float) -> void:
 	if now - _said_at < prof.f("fleet_talk_gap_s"):
 		return
 	_said_at = now
+	if text == FALL_BACK_LINE or text == GOING_IN_LINE:
+		_posture_said = text
 	_bump("talk_lines")
 	AdmiralLog.feed(world, team, text)
 
 
 # --- the orders --------------------------------------------------------------------------------------------------------------
 
-## Send a Move of the squadrons `ids` to `dest` unless each already stands that order (within react_resend_dist) or was
-## ordered less than react_resend_gap_s ago. One order names every squadron that needs it. `chose`, `over` and `why` are
-## the decision log's words.
-func _dispatch(priority: int, which: String, dest: Vector2, ids: Array, now: float, chose: String, over: String, why: String) -> void:
-	var tolerance := prof.f("react_resend_dist")
+## Send a Move of the squadrons `ids` to `dest` unless each already stands that order (within react_resend_dist, or within
+## `near` when that is given) or was ordered less than react_resend_gap_s ago. One order names every squadron that needs it.
+## `chose`, `over` and `why` are the decision log's words.
+func _dispatch(priority: int, which: String, dest: Vector2, ids: Array, now: float, chose: String, over: String, why: String, near: float = -1.0) -> void:
+	var tolerance := near if near >= 0.0 else prof.f("react_resend_dist")
 	var gap := prof.f("react_resend_gap_s")
 	var want := Order.point(dest)
 	var need: Array = []

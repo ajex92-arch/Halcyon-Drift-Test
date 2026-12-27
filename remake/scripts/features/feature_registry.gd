@@ -90,6 +90,7 @@ extends RefCounted
 ## empty, with "VARIANT UNKNOWN: ...", when a --variant pair is not a known
 ## name:value (Rules.VARIANT_DEFAULTS), and,
 ## with "DIFFICULTY UNKNOWN: ...", when --difficulty names no level (Difficulty),
+## with "AI LEVEL UNKNOWN: ...", when --ai-level cannot be read (Game.read_ai_levels()),
 ## and with "TEAM UNKNOWN: ...", when --team names no team the human can play for.
 ##
 ## PER-TEAM SWITCHES (for tests of an AI change): --variant-team0=<pairs> and
@@ -286,6 +287,21 @@ static func install(world: World) -> void:
 	if Game.admiral_profile_error != "":
 		print("ADMIRAL PROFILE UNKNOWN: " + Game.admiral_profile_error)
 		push_error("ADMIRAL PROFILE UNKNOWN: " + Game.admiral_profile_error)
+		(Engine.get_main_loop() as SceneTree).quit(3)
+		return
+	# Step 0a6: refuse a match whose --tune cannot be used (Game.tune_error) the same way: a pair that is not
+	# name:number, an unknown name, a number out of range, or any --tune beside the variant econ:play (Game.tune_clash()),
+	# so a mistyped number never plays the default and a tuned number is never quietly written over.
+	if Game.tune_error != "":
+		print("TUNE UNKNOWN: " + Game.tune_error)
+		push_error("TUNE UNKNOWN: " + Game.tune_error)
+		(Engine.get_main_loop() as SceneTree).quit(3)
+		return
+	# Step 0a7: refuse a match whose --ai-level cannot be used (Game.ai_level_error) the same way, so a mistyped
+	# level or team never plays Medium by mistake.
+	if Game.ai_level_error != "":
+		print("AI LEVEL UNKNOWN: " + Game.ai_level_error)
+		push_error("AI LEVEL UNKNOWN: " + Game.ai_level_error)
 		(Engine.get_main_loop() as SceneTree).quit(3)
 		return
 	# Step 0b: refuse a combination that FUN_PLAN 4.5 rules out (CONFLICTS):

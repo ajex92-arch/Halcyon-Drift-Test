@@ -58,6 +58,12 @@ var capacity: Capacity
 var items: Array = []
 ## Hull id -> 1 for the hulls that are bought again when an item of them is done.
 var repeat := {}
+## Hull id -> 1 or 0: what a person last set the repeat to; empty until one did. A deputy that leaves puts the repeat
+## back to it.
+var repeat_person := {}
+## Hull id -> true: a person turned this repeat off beside a working deputy. The deputy leaves it off until the person
+## turns it on again, or switches the deputy off and on.
+var repeat_barred := {}
 ## Ticks this part has run.
 var ticks := 0
 ## The arrival pictures: Dictionaries Arrivals fills and RtsFx draws.
@@ -73,6 +79,8 @@ var _next_n := 1
 var _cap_blocked := false
 ## The lane helper for the "lane" rally (made when first needed).
 var _lanes: AdmiralLanes
+## The living ships as the ore turn that runs counted them (-1 = not counted in this turn yet).
+var _living := -1
 
 
 ## Make the list of the team `owner`. TeamState makes this once.
@@ -281,7 +289,7 @@ func ore_short() -> int:
 
 
 ## The item's text for its state: "building 40%", "on hold", "launching", or
-## "waiting: ore (needs 120)" / "waiting: fleet full" / "waiting: line" / "waiting: unlock
+## "waiting: funds (needs 120)" / "waiting: fleet full" / "waiting: line" / "waiting: unlock
 ## (needs X)" / "waiting: mothership" / "waiting: turn" / "waiting: minimum stay" (a finished refit
 ## until the docked squadron has stayed inside long enough).
 func state_text(it: Dictionary) -> String:
@@ -298,7 +306,7 @@ func state_text(it: Dictionary) -> String:
 		return "building %d%%" % percent(it)
 	match str(it["why"]):
 		"ore":
-			return "waiting: ore (needs %d)" % int(it["need"])
+			return "waiting: funds (needs %d)" % int(it["need"])
 		"room":
 			return "waiting: fleet full"
 		"line":
@@ -427,11 +435,15 @@ func _finish_ship(it: Dictionary) -> void:
 
 ## Repeat: queue the same item again at the end if the list has room for another ship item
 ## and the fleet has room for its ships at this moment. Otherwise nothing is queued and
-## the hull stays on repeat for the next time.
+## the hull stays on repeat for the next time. A first order that was carried out goes with it
+## (a refused one was taken off the item at the launch, Arrivals.arrive()), but only when the repeat is the person's own:
+## under a repeat the deputy turned on, the next ships would all go to the one point and stay there, led by nobody.
 func _requeue(old: Dictionary) -> void:
 	if ship_items() >= RtsHulls.DEPTH_SHIPS or not capacity.room_for(int(old["count"])):
 		return
-	add_ship(str(old["what"]), int(old["count"]), int(old["seat"]), str(old["rally"]), int(old["rx"]), int(old["ry"]), int(old["fire"]), int(old["move"]))
+	var item := add_ship(str(old["what"]), int(old["count"]), int(old["seat"]), str(old["rally"]), int(old["rx"]), int(old["ry"]), int(old["fire"]), int(old["move"]))
+	if old.has("first") and int(repeat_person.get(str(old["what"]), 0)) == 1:
+		item["first"] = (old["first"] as Dictionary).duplicate()
 	requeued.append({"hull": str(old["what"]), "count": int(old["count"]), "price": int(old["price"])})
 	if requeued.size() > 50:
 		requeued.pop_front()
@@ -441,6 +453,9 @@ func _requeue(old: Dictionary) -> void:
 func _ore_turn() -> void:
 	var holding := false
 	var blocked_by_cap := false
+	# Speed: the living ships are counted once a turn, at the first item that asks (Capacity.alive() walks every
+	# record). Starting an item, resuming one and the events they file change no record's ships.
+	_living = -1
 	for it: Dictionary in items:
 		if it["running"] or it["held"]:
 			continue
@@ -482,7 +497,9 @@ func _blocker(it: Dictionary) -> String:
 			if not UnlockAll.is_unlocked(ts) and not ts.ship_unlocked(hull):
 				it["need_text"] = Tech.ship_unlock_label(hull)
 				return "unlock"
-			if not capacity.room_for(int(it["count"])):
+			if _living < 0:
+				_living = capacity.alive()
+			if not capacity.room_beside(_living, int(it["count"])):
 				return "room"
 		RESEARCH:
 			var b := "" if UnlockAll.is_unlocked(ts) else Tech.tech_blocker(str(it["what"]), ts.facilities, ts.done)
@@ -561,6 +578,8 @@ func _start(it: Dictionary) -> void:
 		DRONE:
 			ts.drone_queue.append(str(it["what"]))
 			ts.drone_t = float(Structures.MINING_DRONE["build"])
+			if int(it["paid"]) > 0:
+				ts.drones_paid += 1
 	_push("build_started", it)
 
 
@@ -594,12 +613,13 @@ func _make_squad(it: Dictionary) -> void:
 	s.brain = SquadronRules.BRAIN_SQUAD if SquadronRules.use_squad_brain else SquadronRules.BRAIN_STANDIN
 	s.created_tick = world.tick_count
 	world.squads[s.id] = s
+	world.squad_changes += 1
 	it["squad"] = s.id
 
 
 # --- changing the list (the order handlers call these) ---------------------------------
 
-## Cancel item `id`. A waiting item just leaves; one that has started gives back all it paid
+## Cancel item `id`. A waiting item just leaves; one that has started gives back all it paid (Ledger.refund of an unflown purchase)
 ## and its place in the fleet. Returns "" or the refusal text.
 func cancel(id: String) -> String:
 	var it := find(id)
@@ -608,13 +628,17 @@ func cancel(id: String) -> String:
 	var refund := 0
 	var refit := bool(it.get("refit", false))
 	if it["started"]:
-		refund = int(it["paid"])
+		refund = Ledger.refund(int(it["paid"]), false)
 		_leave_line(it)
 		if it["kind"] == SHIP:
 			capacity.release(int(it["count"]))
 			if not refit:
 				world.squads.erase(int(it["squad"]))
+				world.squad_changes += 1
 		ts.treasury += float(refund)
+		# A drone given up before the bay finished it was not paid for after all.
+		if it["kind"] == DRONE and refund > 0:
+			ts.drones_paid -= 1
 	items.erase(it)
 	if refit:
 		# Launch now: the rebuild is given up and the ore comes back; the docked squadron stays (it launches after the minimum

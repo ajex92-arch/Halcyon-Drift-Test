@@ -3,7 +3,8 @@ extends Node
 ## every pilot hull flies: top speed, how long it takes to reach it, how long
 ## and how far it takes to stop from top speed, how long the nose takes to
 ## swing 90 and 180 degrees from a stop and at cruise speed, the width of the
-## tightest circle at top speed, and how hard the side thrusters push. For the
+## tightest circle at top speed, how hard the side thrusters push, and how long
+## flight assist takes to take away half of a sideways slide. For the
 ## four big classes it also prints the engine swivel time end to end. It
 ## asserts nothing: its numbers are put side by side for two builds of the
 ## game.
@@ -36,6 +37,9 @@ extends Node
 ##                still: how many degrees the nose swung in that second, and then,
 ##                the key let go, the seconds until the nose is back within 2
 ##                degrees of the heading for good.
+##   slide_run    moving straight sideways with no key held, the nose told to
+##                hold still, flight assist on: the seconds until half of the
+##                sideways speed is gone (the hull's grip).
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the
 ## folder that holds remake/):
@@ -43,9 +47,10 @@ extends Node
 ##
 ## HOW TO READ THE OUTPUT: one "FLIGHT <hull> ..." line per hull, then one
 ## "PROBE_JSON {...}" line with the same numbers (time in seconds, distance in
-## world units, angles in degrees, speed in world units per second). The last two
-## numbers of a line, kick_deg and kick_back_s, are the kick_run's (0.0 for a hull
-## that is not a ship of the line).
+## world units, angles in degrees, speed in world units per second). The numbers
+## kick_deg and kick_back_s are the kick_run's (0.0 for a hull that is not a ship
+## of the line); the last one, slide_half, is the slide_run's. The twelve hulls of
+## the hangar's list are measured.
 ##
 ## WHO USES IT: main.gd loads it for --test=flight_table_probe. It only reads
 ## the game and draws no random numbers (the ships it makes are launched into
@@ -65,6 +70,8 @@ const CRUISE := 0.6
 const CIRCLE_SETTLE := 4.0
 ## How long the circle is measured for (game seconds).
 const CIRCLE_SPAN := 8.0
+## The sideways speed the slide measure starts with (world units a second).
+const SLIDE_SPEED := 100.0
 
 ## The running match (set by setup()).
 var world: World
@@ -90,14 +97,14 @@ func _run() -> void:
 	for _i in 5:
 		await get_tree().process_frame
 	var out := {}
-	for hid: String in Ships.ORDER:
+	for hid: String in Ships.HANGAR_LIST:
 		var s := _launch(hid)
 		var row := _measure(s)
 		out[hid] = row
-		print("FLIGHT %s top %.1f t95 %.2f d95 %.0f stop_t %.2f stop_d %.0f slide %.0f turn90 %.2f turn180 %.2f over180 %.1f settle180 %.2f cruise90 %.2f cruise180 %.2f circle_d %.0f circle_v %.0f strafe_v %.1f nose_swing %.1f kick_deg %.1f kick_back_s %.2f" % [
+		print("FLIGHT %s top %.1f t95 %.2f d95 %.0f stop_t %.2f stop_d %.0f slide %.0f turn90 %.2f turn180 %.2f over180 %.1f settle180 %.2f cruise90 %.2f cruise180 %.2f circle_d %.0f circle_v %.0f strafe_v %.1f nose_swing %.1f kick_deg %.1f kick_back_s %.2f slide_half %.2f" % [
 			hid, row["top"], row["t95"], row["d95"], row["stop_t"], row["stop_d"], row["stop_slide"], row["turn90"], row["turn180"],
 			row["over180"], row["settle180"], row["cruise90"], row["cruise180"], row["circle_d"], row["circle_v"], row["strafe_v"], row["strafe_nose"],
-			row["kick_deg"], row["kick_back_s"]])
+			row["kick_deg"], row["kick_back_s"], row["slide_half_s"]])
 		# A hull with ship parts (the parts switch on): the same measures with one engine pod forced
 		# OFF and with both (no rows with the switch off, so the old rows are unchanged).
 		var pods := _pod_rows(s)
@@ -138,6 +145,7 @@ func _measure(s: Ship) -> Dictionary:
 	var sr := _strafe_run(s)
 	row["strafe_v"] = sr["v"]
 	row["strafe_nose"] = sr["nose"]
+	row["slide_half_s"] = _slide_run(s)
 	# A ship of the line: the stern kick (the other hulls have none: 0.0).
 	row["kick_deg"] = 0.0
 	row["kick_back_s"] = 0.0
@@ -351,6 +359,18 @@ func _strafe_run(s: Ship) -> Dictionary:
 		swing = maxf(swing, absf(rad_to_deg(Util.wrap_angle(s.rotation))))
 	var v := s.velocity.dot(Util.port_of(s.rotation))
 	return {"v": v, "nose": swing}
+
+
+## Moving straight to starboard at SLIDE_SPEED with no key held and the nose told to hold still, flight assist on: the seconds
+## until the sideways speed is half of it or less (-1: not in MAX_SECS).
+func _slide_run(s: Ship) -> float:
+	_reset(s, 0.0)
+	s.velocity = Util.starboard_of(s.rotation) * SLIDE_SPEED
+	for i in int(MAX_SECS / DT):
+		_step(s)
+		if absf(s.velocity.dot(Util.starboard_of(s.rotation))) <= 0.5 * SLIDE_SPEED:
+			return float(i + 1) * DT
+	return -1.0
 
 ## A ship of the line, from rest, the strafe key held for 1 s as a stern kick
 ## (Ship.kick_keys on) with the nose told to hold still: "deg" is how many

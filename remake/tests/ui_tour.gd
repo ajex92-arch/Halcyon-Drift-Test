@@ -21,7 +21,7 @@ extends Node
 ## takes over 60 seconds of real time (60 for each window size of a
 ## --ui-size list), it prints "ui_tour: timeout" and quits.
 ## The tour covers the screens a player really meets, each in its busiest
-## state: the hangar (all four tabs, and opened in flight), the docked
+## state: the hangar (all five tabs, the Wing tab with its switch put on for a moment, and opened in flight), the docked
 ## message, the flying HUD with a full kill feed, earnings log and pop-up
 ## help pages (the Keys page too) and the Controls page, the scoreboard, the pause menu (its buttons, the
 ## question before a restart and Look around), both
@@ -150,8 +150,8 @@ const PAGES := {
 	"dead": {"seats": ["pilot"], "opens": "Combat.kill() on the human's ship (the dead screen)"},
 	"board": {"seats": ["admiral"], "opens": "Hud._toggle_board() then AdmiralBoard._set_tab(variant)"},
 }
-## The variants of page "hangar" (the hangar's four tabs).
-const HANGAR_TABS := ["Ships", "Gear", "Parts", "Kits"]
+## The variants of page "hangar" (the hangar's five tabs; the Wing tab shows only with --variant=wing_shop:on).
+const HANGAR_TABS := ["Ships", "Gear", "Parts", "Kits", "Wing"]
 ## The variants of page "board": the tabs AdmiralBoard._set_tab() builds (its Build and Mothership buttons are hidden, the tabs are
 ## still reachable by name). The variants of page "help" are the keys of HelpPanel.PAGES and "Keys".
 const BOARD_TABS := ["Research", "Build", "Mothership", "Pilots"]
@@ -507,9 +507,11 @@ func _check_scoreboard(sb: Scoreboard, what: String) -> void:
 		var admirals := 0
 		for r in rows:
 			var who := (g.get_child((r + 1) * g.columns) as Label).text
-			var status := (g.get_child((r + 1) * g.columns + g.columns - 1) as Label).text
-			names[who.replace(" (you)", "")] = true
-			if who.ends_with("(you)"):
+			# The status column by its place: a rule may add a column after it (the running bounty).
+			var status := (g.get_child((r + 1) * g.columns + Scoreboard.BASE_COLUMNS - 1) as Label).text
+			var tagged := who_of(who)
+			names[str(tagged[0])] = true
+			if bool(tagged[1]):
 				you += 1
 			if status.begins_with("Admiral"):
 				admirals += 1
@@ -523,8 +525,17 @@ func _check_scoreboard(sb: Scoreboard, what: String) -> void:
 		fails += 1
 
 
-## Check the words the player reads about the teams: the help pages (data in
-## HelpPanel.PAGES) say 5 pilots and strain at 2 respawns, and the start
+## A scoreboard row's name cell as [the callsign, is it the human's row]: the tag is " (you)", or " (you, deputy)" while
+## the deputy flies the human's ship (Scoreboard.name_tag).
+static func who_of(cell: String) -> Array:
+	for tag: String in [" (you)", " (you, deputy)"]:
+		if cell.ends_with(tag):
+			return [cell.trim_suffix(tag), true]
+	return [cell, false]
+
+
+## Check the words the player reads about the teams: the help page The match
+## says five pilots and strain at two respawns, and the start
 ## screen (once it is on top, see the pilot tour) says 6 against 6 and has
 ## no leftover "12 pilots" (its short texts name no number of pilots).
 func _check_texts(what: String, text: String, wanted: Array, unwanted: Array) -> void:
@@ -616,7 +627,8 @@ func _pilot_steps() -> Array:
 	return [
 		# The hangar's Ships tab, then its Gear tab.
 		[1.0, func() -> void:
-			_check_texts("help pages", str(HelpPanel.PAGES), ["5 pilots and 1 Admiral", "2 or more pilots respawn within 30"], ["4 or more pilots", "12 pilots"])
+			var page := " ".join(HelpPanel.page_entries("The match").map(func(e: Array) -> String: return str(e[1])))
+			_check_texts("help pages", page, ["five pilots and one Admiral", "two pilots respawn within 30s"], ["4 or more pilots", "12 pilots"])
 			await _shot("p01_hangar_ships")],
 		[1.5, func() -> void:
 			hud.hangar._set_tab("Gear")],
@@ -630,6 +642,15 @@ func _pilot_steps() -> Array:
 		[3.2, func() -> void:
 			hud.hangar._set_tab("Kits")],
 		[3.4, func() -> void: await _shot("p03a_hangar_kits")],
+		# The Wing tab (the wing_shop switch is put on for these two steps only).
+		[3.42, func() -> void:
+			Game.variants["wing_shop"] = "on"
+			hud.hangar._set_tab("Wing")
+			_check_texts("wing tab cards", str(hud.hangar._cards.keys()), ["place:0", "wing:scout", "wing:fighter"], [])],
+		[3.46, func() -> void:
+			await _shot("p03c_hangar_wing")
+			Game.variants["wing_shop"] = "off"
+			hud.hangar._set_tab("Kits")],
 		# Close the hangar while still docked: the "Docked at the mothership"
 		# message, then launch and take a picture in flight.
 		[3.5, func() -> void: hud.hangar.visible = false],
@@ -648,12 +669,14 @@ func _pilot_steps() -> Array:
 		[8.6, func() -> void: await _shot("p05_help")],
 		[8.8, func() -> void: hud.help._show("Admiral")],
 		[9.0, func() -> void: await _shot("p05a_help_admiral")],
-		# The help section about the jungle and the Scum (the sixth entry of the page "The match", scrolled to the top of the list).
+		# The help section about the jungle and the Scum (the entry "The jungle" of the page "The match", scrolled to the top of the list).
 		[9.005, func() -> void: hud.help._show("The match")],
 		[9.01, func() -> void:
 			await get_tree().process_frame
 			var scroll := hud.help.get_node("Col/Scroll") as ScrollContainer
-			scroll.scroll_vertical = int((hud.help._body.get_child(5) as Control).position.y)
+			for row: Node in hud.help._body.get_children():
+				if row.get_child_count() > 0 and row.get_child(0) is Label and (row.get_child(0) as Label).text == "The jungle":
+					scroll.scroll_vertical = int((row as Control).position.y)
 			await get_tree().process_frame
 			await _shot("p05a1_help_jungle")],
 		# The help's Keys page, then the Controls page that its button opens (which hides the help).
@@ -712,7 +735,7 @@ func _pilot_steps() -> Array:
 		# (Hud._on_match_over). The match itself goes on: a real ending
 		# closes headless test runs at once (main.gd), before the picture.
 		[17.7, func() -> void:
-			Events.toast.emit("Rally waypoint set.")
+			Events.toast.emit("Waypoint set.")
 			hud._on_match_over(Rules.HALCYON, "The Cinder mothership was destroyed.")],
 		[18.7, func() -> void: await _shot("p09_end")],
 		# The start screen on top of everything, for one last picture (--auto
@@ -767,17 +790,25 @@ func _admiral_steps() -> Array:
 			var back := h.ship != null and world.try_dock(h.ship)
 			print("ui_tour: admiral docks: ", back, " chair full: ", world.teams[0].admiral_docked)],
 		# Close the board, allow repair bays, pick the "place a bay" tool on
-		# the map, and look at the spot 9000 along the mid lane.
+		# the map, and look at the tour spot (_tour_spot: our side, open ground).
 		[6.5, func() -> void:
 			hud._toggle_board()
 			world.teams[world.human_team].repair_bays = true
 			hud.overlay.arm("bay")
-			world.camera.look_at_point(_my_side(Vector2(9000, MapLayout.CY)))],
+			var spot: Vector2 = _my_side(_tour_spot())
+			if MapLayout.SYMMETRY == "half_turn":
+				var gap: float = _rock_gap(spot)
+				if world.asteroids.blocked(spot, 60.0):
+					fails += 1
+					print("FAIL ui_tour: the bay spot %s lies in rock (%.0f from the nearest rock's edge)" % [str(spot), gap])
+				else:
+					print("PASS ui_tour: the bay spot is open ground (%s, %.0f from the nearest rock's edge, the tool says '%s')" % [str(spot), gap, hud.overlay.blocker_at(spot)])
+			world.camera.look_at_point(spot)],
 		[8.0, func() -> void: await _shot("a07_tool_bay")],
 		# Place the bay there, put the tool away, and look at the middle
 		# of the map (the centre line, the middle line).
 		[8.5, func() -> void:
-			hud.overlay.apply_at(_my_side(Vector2(9000, MapLayout.CY)))
+			hud.overlay.apply_at(_my_side(_tour_spot()))
 			hud.overlay.disarm()
 			world.camera.look_at_point(Vector2(MapLayout.CX, MapLayout.CY))],
 		[11.0, func() -> void: await _shot("a08_map_mid")],
@@ -822,9 +853,33 @@ func _admiral_steps() -> Array:
 
 
 ## A map point written for Aurelian's side of the map, as the human's side has it:
-## the same point for Aurelian, its mirror image across the centre line for Vhorr.
+## the same point for Aurelian, its partner under the map's symmetry for Vhorr (MapLayout.partner:
+## the mirror image on the standard map, the half-turn image on a half-turn map).
 func _my_side(p: Vector2) -> Vector2:
-	return p if world.human_team == Rules.HALCYON else MapLayout.mirror(p)
+	return p if world.human_team == Rules.HALCYON else MapLayout.partner(p)
+
+
+## The spot the admiral tour places its repair bay on, written for Aurelian's side
+## (_my_side turns it for Vhorr): 9000 along the middle line on the standard map, as
+## always. On a half-turn map that point lies in a rock field, so the tour takes the
+## same x on Aurelian's bottom lane, which runs straight there (its points 1 and 2).
+func _tour_spot() -> Vector2:
+	if MapLayout.SYMMETRY != "half_turn":
+		return Vector2(9000, MapLayout.CY)
+	var bot: PackedVector2Array = MapLayout.lane_points("bot", Rules.HALCYON)
+	return Vector2(9000, bot[1].y)
+
+
+## The gap from point p to the edge of the nearest live rock of the match, in world
+## units (below 0 inside a rock; the rocks read the way tests/map_picture.gd reads
+## them). Report only: the check is the bay's own rule, world.asteroids.blocked(p, 60.0).
+func _rock_gap(p: Vector2) -> float:
+	var field := world.asteroids
+	var gap: float = INF
+	for i: int in field.pos.size():
+		if field.alive[i] == 1:
+			gap = minf(gap, field.pos[i].distance_to(p) - field.rad[i])
+	return gap
 
 
 ## The admiral tour's order step: for each command order that a feature

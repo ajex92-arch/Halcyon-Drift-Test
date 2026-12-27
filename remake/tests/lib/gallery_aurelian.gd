@@ -26,7 +26,7 @@ extends RefCounted
 ##     turning gun of every hull has a weapon class in TurretShapes.
 ## The option hulls of the options sheet (OptionHulls, tests/lib/option_hulls.gd)
 ## go through the same hull checks, each against the hull of ships.gd it is an
-## option for, so a direction the user picks later is already sound.
+## option for, so a direction the designer picks later is already sound.
 ##
 ## WHO USES IT: tests/hull_gallery.gd calls run() at the start of every run (with
 ## --check that is the whole run).

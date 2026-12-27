@@ -23,7 +23,9 @@ extends Node
 ##      numbers from the sequence for every dot it starts (that is why the streams are
 ##      made by moving the one point) and the area does not. A CPUParticles2D takes one
 ##      number when it is made, the same for all six;
-##   4. the ships: it launches every hull for both teams, lets the painters run a few
+##   4. the ships: it holds the camera still and close, launches every hull for both teams,
+##      stands them in rows inside the camera's view (a painter far from the view, or at a
+##      far zoom, makes no flames), lets the painters run a few
 ##      frames, and checks each ship's flames: still three emitters (none was added),
 ##      the main one starting its dots from one point, holding 24 dots for a ship with one
 ##      stream and EngineStreams.dots() dots for a big hull, and its starting point visiting
@@ -48,6 +50,13 @@ const DICE_WAYS := [
 	["plain", true], ["plain again", true], ["more dots", true], ["one point moved every frame", true],
 	["a list of starting points", false], ["an area to start from", false],
 ]
+## The camera's zoom while the ships are checked: over ShipVisual.FAR_FLAMES_ZOOM, so there
+## are flames, and over DrawCache.CLOSE_ZOOM, so they have all their dots.
+const LOOK_ZOOM := 1.0
+## The ships stand in rows of this many, this far apart (world units), round the middle of
+## the camera's view.
+const LOOK_ROW := 5
+const LOOK_GAP := 260.0
 
 ## The running match (set by setup()).
 var world: World
@@ -209,6 +218,13 @@ func _dice_run(way: String) -> Array:
 
 ## Check 4: real ships of every hull and both teams.
 func _ships() -> void:
+	# Hold the camera still and close: a ship makes flames only while it is near the camera's view
+	# (ViewCull) and the zoom is not a far one.
+	world.camera.free = true
+	world.camera.set_process(false)
+	world.camera.target_zoom = LOOK_ZOOM
+	world.camera.zoom = Vector2(LOOK_ZOOM, LOOK_ZOOM)
+	var middle := world.camera.global_position + world.camera.offset
 	var ships: Array[Ship] = []
 	for team in [Rules.HALCYON, Rules.CINDER]:
 		for hid: String in Ships.ORDER:
@@ -218,6 +234,8 @@ func _ships() -> void:
 			var s := world.launch(p)
 			s.controller = null
 			s.thrust_main = 0.7
+			var row := floorf(float(ships.size()) / float(LOOK_ROW))
+			s.global_position = middle + Vector2(float(ships.size() % LOOK_ROW) - 2.0, row - 1.5) * LOOK_GAP
 			ships.append(s)
 	for _i in 5:
 		await get_tree().process_frame

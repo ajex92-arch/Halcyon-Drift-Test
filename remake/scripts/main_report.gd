@@ -68,7 +68,7 @@ func count_tick(world: World) -> void:
 ## by their number (the admiral's seat is left out of it, but its kills and
 ## deaths are in K/D), ms and sh = the mothership's hull
 ## and shields in percent, flying = hull id -> how many ships of it are out.
-## With --profile there is one more line: ms per sim-s for each part of the
+## Then one line for both fleets (fleet_line()). With --profile there is one more line: ms per sim-s for each part of the
 ## tick (World.prof), which is then emptied.
 func print_minute(world: World) -> void:
 	# Step 1: the overall line. Sim-seconds = ticks / 60 (at least 1).
@@ -105,6 +105,8 @@ func print_minute(world: World) -> void:
 		print("  %s tr=%d ore=%d fac=%d tech=%d turrets=%d killed_turrets=%d K/D=%d/%d avg_cr=%d ms=%d%% sh=%d%% flying=%s" % [
 			Rules.TEAM_NAMES[t], int(ts.treasury), int(ts.ore_delivered), ts.facilities.size(), ts.done.size(), turrets,
 			ts.turrets_destroyed, k, d, int(credits / float(maxi(1, pilots))), int(ms.hull_frac() * 100.0), int(ms.shields.fraction() * 100.0), hulls])
+	# The Admirals' fleets (tools/fleet_floor.py reads this line).
+	print(fleet_line(world))
 	# Step 3: --profile: the cost of each part of the tick, then reset it.
 	if world.profiling:
 		var parts := []
@@ -116,6 +118,13 @@ func print_minute(world: World) -> void:
 	_frames = 0
 	_usec = 0
 	_worst = 0
+
+
+## The report line with both fleets' sizes: the match time (whole seconds) and, for each team, the Admiral's ships alive,
+## in space and docked (Capacity.alive(): pilots' ships and wingmen are not counted). For example
+## `FLEET {"s":600,"fleet":[12,30]}`.
+static func fleet_line(world: World) -> String:
+	return "FLEET {\"s\":%d,\"fleet\":[%d,%d]}" % [roundi(world.time), world.teams[0].production.capacity.alive(), world.teams[1].production.capacity.alive()]
 
 
 ## How many of team `ts`'s drone losses happened before match time `secs`, counted

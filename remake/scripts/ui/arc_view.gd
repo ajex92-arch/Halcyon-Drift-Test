@@ -46,7 +46,7 @@ static func wedges(ship: Ship, ctrl_down: bool) -> Array:
 	for m: WeaponMount in ship.mounts:
 		if m.mount_type != WeaponMount.TURRET:
 			continue
-		out.append({"id": m.id, "centre": ship.rotation + m.face, "half": m.arc, "reach": m.reach * ship.range_mult})
+		out.append({"id": m.id, "centre": CameraRig.rot(ship) + m.face, "half": m.arc, "reach": m.reach * ship.range_mult})
 	return out
 
 
@@ -55,7 +55,7 @@ static func mark(ship: Ship, aim: Vector2) -> Dictionary:
 	var side := ship.side_of(aim)
 	var n := 0
 	for m: WeaponMount in ship.mounts:
-		if m.battery and int(signf(m.offset.y)) == side and _bears(ship, m, aim):
+		if m.battery and int(signf(m.offset.y)) == side and live(ship, m, aim):
 			n += 1
 	return {"side": side, "bearing": n, "dim": n == 0}
 
@@ -79,6 +79,12 @@ static func cue_tick(ship: Ship, aim: Vector2, prev: int) -> int:
 	return n
 
 
+## Does battery gun `m` of `ship` count at `aim`: not knocked out, the systems on and the point inside its arc. A turret still turning
+## toward the point counts; the ship's energy is not looked at.
+static func live(ship: Ship, m: WeaponMount, aim: Vector2) -> bool:
+	return not ship.gun_is_out(m) and not ship.systems_off() and _bears(ship, m, aim)
+
+
 ## Can battery gun `m` of `ship` turn to the point `aim` (inside its arc plus the firing slack)?
 static func _bears(ship: Ship, m: WeaponMount, aim: Vector2) -> bool:
 	var desired := Util.ang_diff(ship.rotation, (aim - m.world_pos()).angle())
@@ -92,12 +98,12 @@ static func draw(ci: CanvasItem, ship: Ship, px: float) -> void:
 	if not bool(ship.def.get("side_battery", false)):
 		return
 	var col := Palette.team(ship.team)
-	var origin := ship.global_position
+	var origin := CameraRig.pos(ship)
 	for w: Dictionary in wedges(ship, Input.is_physical_key_pressed(KEY_CTRL)):
 		var m := _mount_of(ship, String(w["id"]))
 		if m == null:
 			continue
-		var at := m.world_pos() - origin
+		var at := CameraRig.pos(ship) + m.offset.rotated(CameraRig.rot(ship)) - origin
 		var pts := PackedVector2Array([at])
 		var steps := 12
 		for i in steps + 1:
@@ -113,7 +119,7 @@ static func draw(ci: CanvasItem, ship: Ship, px: float) -> void:
 	var alpha := MARK_DIM_ALPHA if bool(mk["dim"]) else MARK_ALPHA
 	var mc := Palette.with_alpha(Palette.ICE, alpha)
 	var p := aim - origin
-	var side_dir := Vector2.from_angle(ship.rotation + float(mk["side"]) * PI * 0.5)
+	var side_dir := Vector2.from_angle(CameraRig.rot(ship) + float(mk["side"]) * PI * 0.5)
 	# A short tick on the side that will fire, and one pip for each gun that bears.
 	ci.draw_line(p + side_dir * 14.0 * px, p + side_dir * 26.0 * px, mc, 2.0 * px)
 	var along := side_dir.rotated(PI * 0.5)

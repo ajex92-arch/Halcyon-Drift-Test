@@ -5,7 +5,7 @@ extends Control
 ## here" ping where the pointer was. Hold it and the wheel opens under the mouse with eight slices,
 ## clockwise from the top: Attack here, Defend here, On my way, Can't (refuse), Retreat or regroup, Need
 ## repair, Need support, Danger. Let go over a slice and it is sent; let go in the middle, or press Esc,
-## and nothing is. The two Need slices come with a later stage: they are drawn dim and send nothing.
+## and nothing is. The two Need slices are unavailable: they are drawn dim and send nothing.
 ## An Admiral who presses over one of their own pilots sees the Attack and Defend slices reworded
 ## ("Order pilot N: attack here") and they order that pilot.
 ##
@@ -54,6 +54,10 @@ var _down := -1
 var _down_pos := Vector2.ZERO
 ## The world point under the pointer when the key went down.
 var _down_aim := Vector2.ZERO
+## Where open_at() was asked to open (pixels, before the wheel is kept inside the window).
+var _opened_at := Vector2.ZERO
+## True once the pointer has been HudInput.TAP_PX from that point: until then the wheel gives nothing.
+var _left_start := false
 
 
 ## Called by Hud.setup(): remember the HUD; the wheel starts hidden and covers the whole HUD when shown.
@@ -143,6 +147,8 @@ func open_at(at: Vector2, aim: Vector2) -> void:
 	var vp := hud.get_viewport_rect().size
 	var lo := RING_R + MARGIN
 	center = Vector2(clampf(at.x, lo, maxf(lo, vp.x - lo)), clampf(at.y, lo, maxf(lo, vp.y - lo)))
+	_opened_at = at
+	_left_start = false
 	press_aim = aim
 	press_pilot = pick_pilot(aim)
 	is_open = true
@@ -181,9 +187,13 @@ func close_and_apply() -> void:
 	_send(i, aim, pilot)
 
 
-## The slice under the mouse, or -1 for the dead zone and the outside.
+## The slice under the mouse, or -1 for the dead zone and the outside, and while the pointer has not left the point
+## the wheel was opened at.
 func hovered() -> int:
-	return slice_at(get_local_mouse_position())
+	var p := get_local_mouse_position()
+	if not _left_start and p.distance_to(_opened_at) < HudInput.TAP_PX:
+		return -1
+	return slice_at(p)
 
 
 ## The slice at point `p` (pixels, the HUD's space), or -1.
@@ -283,10 +293,12 @@ func _process(_dt: float) -> void:
 	if not hud.team_ready():
 		cancel()
 		return
+	if get_local_mouse_position().distance_to(_opened_at) >= HudInput.TAP_PX:
+		_left_start = true
 	queue_redraw()
 
 
-## The text lines of slice `i`: its label broken into lines, and "later stage" under a dim one.
+## The text lines of slice `i`: its label broken into lines, and "unavailable" under a dim one.
 func _lines(i: int, label: String) -> Array:
 	var lines: Array = []
 	var line := ""
@@ -298,7 +310,7 @@ func _lines(i: int, label: String) -> Array:
 			line = word if line == "" else line + " " + word
 	lines.append(line)
 	if PingData.slice_dim(i):
-		lines.append("later stage")
+		lines.append("unavailable")
 	return lines
 
 

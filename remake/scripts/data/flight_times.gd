@@ -36,7 +36,7 @@ const TIMES := {
 	"flak": {"turn180": 4.7, "stop": 2.8},
 	"ion": {"turn180": 4.4, "stop": 2.7},
 	"destroyer": {"turn180": 8.2, "stop": 3.5},
-	"battlecruiser": {"turn180": 11.3, "stop": 4.0},
+	"battlecruiser": {"turn180": 11.6, "stop": 4.0},
 }
 
 

@@ -6,7 +6,7 @@ extends RefCounted
 ## structure keeps the last-known picture the minimap already draws for it. It draws nothing itself and changes nothing in the game
 ## (no field of a Unit or the World is written).
 ##
-## HOW IT WORKS: the minimap calls update() each time it redraws (5 times a second, 10 while the pointer drags the camera; update()
+## HOW IT WORKS: the minimap calls update() on each beat of its redrawing (5 times a second, 10 while the pointer drags the camera; update()
 ## itself ignores a call less than MIN_GAP_S after the last one) and marks() when it draws. update() walks the units once. A living
 ## ship of another team that the viewer can see now is remembered at its place (one entry for each ship, keyed by its instance id; a
 ## ship seen again replaces its old place); one the viewer cannot see keeps its last place and starts to fade; a ship that died or

@@ -30,6 +30,10 @@ extends RefCounted
 ##      is made even where a rock lies on it; the route graph and the map checks
 ##      report that. Each road also gets a size level in MapInfo.jungle_path_levels
 ##      (3 for the road to a node the plan lists in level3_roads, else 1).
+##      A node that carries "via" (see MapPlan) gets a bent road instead: its points are the
+##      gate's inside point, the via points in order and the node's centre, and the partner
+##      copy runs through the partner points. The route step puts its dots along it as along
+##      any other road.
 ##   4. Keep-clear circles: each circle of the plan's keep_clear list is added
 ##      to the builder's keep-out list.
 ##   5. Gate walls (half-turn plans only): each record of MapLayout.GATE_WALLS is
@@ -108,7 +112,13 @@ func run() -> void:
 			# A node named in the plan's level3_roads has a level 3 road (the node
 			# list entry carries its id), every other road is level 1.
 			var level := 3 if MapLayout.LEVEL3_ROADS.has(str(nd["id"])) else 1
-			_add_path(PackedVector2Array([from, (from + to) * 0.5, to]), level)
+			var road := PackedVector2Array([from, (from + to) * 0.5, to])
+			if nd.has("via"):
+				road = PackedVector2Array([from])
+				for vp: Vector2 in nd["via"]:
+					road.append(vp)
+				road.append(to)
+			_add_path(road, level)
 	for cd: Dictionary in camp_list:
 		var near := _nearest_inside(str(cd["quad"]), cd["pos"])
 		if near.x >= 0.0:

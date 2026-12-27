@@ -65,8 +65,9 @@ static func fade_lines(box: Container, life: float) -> void:
 
 ## Add one line of `text` in colour `col`, right-aligned with a dark
 ## outline so it reads over the game. Drops the oldest lines past MAX_LINES.
+## Every word goes through Rules.display_label(), so no caller has to.
 func add_line(text: String, col: Color) -> void:
-	var l := UiKit.label(text, 13, col, true)
+	var l := UiKit.label(Rules.display_label(text), 13, col, true)
 	l.custom_minimum_size = Vector2(330, 0)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	l.add_theme_color_override("font_outline_color", Palette.VOID)
@@ -75,7 +76,14 @@ func add_line(text: String, col: Color) -> void:
 	# News that is bad for us is in the danger colour and always carries the danger triangle (colour is never the only sign).
 	if col == Palette.DANGER:
 		var m := DangerMark.new(12.0)
-		m.position = Vector2(0.0, 1.0)
+		# The line is right-aligned and may wrap: the triangle stands directly before the first letter of its first line,
+		# found again whenever the line gets another size.
+		l.resized.connect(func() -> void:
+			var para := TextParagraph.new()
+			para.width = l.size.x
+			para.add_string(l.text, l.get_theme_font("font"), 13)
+			# (One word wider than the box must not push the triangle out of its column.)
+			m.position = Vector2(l.size.x - minf(para.get_line_width(0), l.size.x) - m.custom_minimum_size.x, 1.0))
 		l.add_child(m)
 	add_child(l)
 	while get_child_count() > MAX_LINES:
@@ -91,7 +99,8 @@ func add_line(text: String, col: Color) -> void:
 ## ace colour (only a kill by a pilot of the other team that ended a streak carries one, see with_figure()); it adds " plus 300 credits" to the spoken words.
 ## Without a mark it is the plain add_line(). With marks the line is a row that wraps like the
 ## plain one (a flow container 330 px wide, right-aligned) of one label per WORD and one mark per team, each label with the
-## plain line's look; the danger triangle (bad news) stands at the column's left edge, as in the plain line. A Dictionary is
+## plain line's look; the danger triangle (bad news) stands before the first word, as in the plain line (on a plate at the
+## column's left edge, inside the frame). A Dictionary is
 ## a piece of T-126b: {"icon": glyph, "streak": bool} puts a kill icon (KillIcons.View) here, in the line's colour, framed
 ## when "streak" is true; {"name": text, "ace": bool} puts a name, framed when "ace" is true (its text counts in the line's
 ## text; an icon adds none). A row's "text" meta is those words with one space between the pieces (_speak()); the plain line's
@@ -99,6 +108,8 @@ func add_line(text: String, col: Color) -> void:
 ## always a row, a bit narrower, inside a plate (a PanelContainer of the void colour at OWN_PLATE_ALPHA with a 1 px mist edge)
 ## that carries the "born", "text" and "life" (OWN_LIFE) metadata, so the column is still 330 px wide.
 func add_parts(parts: Array, col: Color, own := false) -> void:
+	# Every piece of words says the player's team names, whoever wrote it.
+	parts = parts.map(func(p: Variant) -> Variant: return Rules.display_label(p) if p is String else p)
 	var text := ""
 	var spoken := ""
 	var marks := 0
@@ -168,8 +179,9 @@ func add_parts(parts: Array, col: Color, own := false) -> void:
 				gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				gap.add_child(fl)
 				row.add_child(gap)
-	# The line is the row; news that is bad for us puts the danger triangle at the column's left edge, as add_line() does (a
-	# layer of its own over the row, so the flow does not move it).
+	# The line is the row; news that is bad for us puts the danger triangle before the row's first word, as add_line() does (a
+	# layer of its own over the row, so the flow does not move it). On a plate it stays at the column's left edge, inside
+	# the frame.
 	var line: Control = row
 	if col == Palette.DANGER:
 		var wrap := MarginContainer.new()
@@ -180,6 +192,10 @@ func add_parts(parts: Array, col: Color, own := false) -> void:
 		var m := DangerMark.new(12.0)
 		m.position = Vector2(0.0, 1.0)
 		layer.add_child(m)
+		if not own:
+			row.sort_children.connect(func() -> void:
+				if row.get_child_count() > 0:
+					m.position.x = (row.get_child(0) as Control).position.x - m.custom_minimum_size.x)
 		wrap.add_child(layer)
 		line = wrap
 	if own:
@@ -300,14 +316,18 @@ func _good_bad(team: int) -> Color:
 ## `team` is whose news it is (-1 = everyone's). We hide the enemy's own
 ## good and bad news, and also their "free mining drone" info lines. The
 ## feature modules build their messages from the internal team labels
-## (Rules.TEAM_NAMES, and place names such as "Halcyon Mid"), so the line
-## goes through Rules.display_label() to show the player-facing names.
+## (Rules.TEAM_NAMES, and place names such as "Halcyon Mid"); add_line() and
+## add_parts() show the player-facing names.
 func on_feed(text: String, tone: String, team: int) -> void:
 	if team >= 0 and _vt() >= 0 and team != _vt() and tone != "info":
 		return
 	if team >= 0 and _vt() >= 0 and team != _vt() and text.contains("free mining drone"):
 		return
-	add_line(Rules.display_label(text), Palette.MIST if tone == "info" else Palette.ICE)
+	# The jungle's growth is easy to miss among the fights: it stands on the feed's own plate.
+	if text == JungleScaleFeature.GROWTH_LINE:
+		add_parts([text], Palette.MIST, true)
+		return
+	add_line(text, Palette.MIST if tone == "info" else Palette.ICE)
 
 
 ## Something died (Events.unit_killed). `info` is the DamageInfo of the
@@ -325,13 +345,14 @@ func on_unit_killed(u: Node, info: RefCounted) -> void:
 			# killer's side (good for us if an enemy ship died).
 			var s := unit as Ship
 			var victim := s.profile
-			var cause := _ship_cause(s, d, killer)
+			# A wreck's end (ShipWreck) is a kill for its killer and no death: no cause sentence, no run of the captain's lost.
+			var cause := "" if d.wreck else _ship_cause(s, d, killer)
 			# T-126b: the feed's own count of kills in a row (UI only), read before this death clears the victim's.
-			var tally := tally_kill(victim, killer, s.team)
+			var tally := tally_kill(null if d.wreck else victim, killer, s.team)
 			# T-125: a line is about the human when they killed or died (never when there is no human pilot).
 			var mine := world.human != null and (killer == world.human or victim == world.human)
 			add_parts(with_figure(_ship_line(s, d, killer, tally["streak"], tally["ace"]), figure_for(victim) if tally["streak"] and killer != null and killer.team != s.team else 0), _good_bad(1 - s.team) if _vt() >= 0 else Palette.team(1 - s.team), mine)
-			if victim != null and victim == world.human:
+			if victim != null and victim == world.human and not d.wreck:
 				last_cause = cause
 		Unit.K_BAY:
 			add_parts([{"icon": KillIcons.BAY_LOST}] + _mk(unit.team) + ["%s repair bay at %s destroyed" % [Rules.TEAM_DISPLAY[unit.team], Rules.display_label(world.place_name(unit.global_position))]], _good_bad(1 - unit.team))
@@ -404,7 +425,20 @@ func _ship_line(s: Ship, d: DamageInfo, killer: PilotProfile, streak_ended: bool
 	elif d.kind != Rules.W_COLLISION and d.source_uid >= 0 and d.source_team != Rules.NEUTRAL:
 		# The firing unit is gone (a minion's round landed after it died): the note kept its team.
 		who = _mk(d.source_team) + [Rules.TEAM_DISPLAY[d.source_team]]
-	return who + [{"icon": KillIcons.glyph_for(d), "streak": streak_ended}] + _mk(vteam) + ["%s (%s)" % [vname, hull]]
+	# A slow death (the drain took the last of the crew) has no blow to picture: it says so after the victim.
+	var tail := " · wreck" if d.wreck else (" · crew lost" if d.slow else "")
+	return who + [{"icon": KillIcons.OTHER if d.slow or d.wreck else KillIcons.glyph_for(d), "streak": streak_ended}] + _mk(vteam) \
+			+ ["%s (%s)%s" % [vname, hull, tail]]
+
+
+## A captain left their ship (Events.ship_abandoned): "Wren abandoned a Destroyer" ("an Ion Frigate"), in the colour of the
+## other side's gain.
+func on_ship_abandoned(u: Node) -> void:
+	var s := u as Ship
+	if s == null or s.profile == null:
+		return
+	var color := _good_bad(1 - s.team) if _vt() >= 0 else Palette.team(1 - s.team)
+	add_parts(_mk(s.team) + ["%s abandoned %s" % [s.profile.callsign, PilotLog._with_article(String(Ships.HULLS[s.hull_id]["label"]))]], color, s.profile == world.human)
 
 
 ## The sentence for ship `s` being destroyed by the blow `d` (fired by
@@ -436,7 +470,11 @@ func _ship_parts(s: Ship, d: DamageInfo, killer: PilotProfile) -> Array:
 	if victim != null and victim.is_crew:
 		vname = Rules.TEAM_DISPLAY[s.team]
 	var parts: Array = []
-	if killer != null:
+	if d.slow and killer != null:
+		parts = _mk(killer.team) + [killer.callsign + " breached "] + _mk(vteam) + ["%s's %s: its crew is lost" % [vname, hull]]
+	elif d.slow:
+		parts = _mk(vteam) + ["%s's %s lost its crew" % [vname, hull]]
+	elif killer != null:
 		parts = _mk(killer.team) + [killer.callsign + " shot down "] + _mk(vteam) + ["%s's %s" % [vname, hull]]
 	elif d.kind == Rules.W_COLLISION:
 		parts = _mk(vteam) + ["%s's %s crashed into an asteroid" % [vname, hull]]
@@ -470,18 +508,19 @@ func on_turret_destroyed(t: Node, by_team: int) -> void:
 
 
 ## Team `team` finished research `id` (Events.research_done). Only our
-## own team's research is shown. If it unlocked a ship that can now be
-## bought, the line says so.
+## own team's research is shown. Every ship of the hangar list that this
+## research opens and the team can now buy is named.
 func on_research_done(team: int, id: String) -> void:
 	if _vt() >= 0 and team != _vt():
 		return
 	var d: Dictionary = Tech.TECHS[id]
 	var extra := ""
-	var eff: Dictionary = d["effect"]
-	if eff.has("unlock_ship"):
-		var sid: String = eff["unlock_ship"]
+	var names: Array[String] = []
+	for sid: String in TechEffects.hulls_unlocked_by(id):
 		if world.teams[team].ship_unlocked(sid):
-			extra = " %s can now be bought in the hangar." % Ships.HULLS[sid]["label"]
+			names.append(TechEffects.hull_label(sid))
+	if not names.is_empty():
+		extra = " %s can now be bought in the hangar." % TechEffects.name_list(names)
 	add_line("Research complete: %s.%s" % [d["label"], extra], Palette.REPAIR)
 
 

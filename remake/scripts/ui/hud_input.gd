@@ -156,7 +156,8 @@ func handle(event: InputEvent) -> void:
 		_handled()
 		return
 	# Step 2c: while the pause menu holds the game, the other keys stay quiet. H
-	# shows the help pages over the menu; Esc closes an open order wheel first, else steps back; the rest do nothing.
+	# shows the help pages over the menu; Esc closes an open order wheel first, else steps back; in Look around the wing's
+	# preset keys give their orders; the rest do nothing.
 	if hud._pause_menu_active():
 		if k.pressed and event.is_action("help"):
 			hud._toggle_help()
@@ -172,6 +173,9 @@ func handle(event: InputEvent) -> void:
 			else:
 				hud.pause_menu.back()
 			_handled()
+		elif k.pressed and hud.pause_menu.looking:
+			# Look around: the pilot's wing orders work while paused, so preset B's keys do too (the card up: none).
+			_wing_preset_key(event)
 		return
 	# Step 3: Tab. The Admiral docked toggles their board on each press; an Admiral flying toggles the command
 	# view (mode 3: the ship coasts, the camera is free, map clicks select) and Tab closes the board too; a pilot
@@ -306,10 +310,13 @@ func _dock_key() -> bool:
 ## held paused is the Menu button in Look around (the pause menu's card is hidden, and the button brings it
 ## back, as Esc does). Ship actions (energy, shield zones, kit, assist, dock in flight) go to WorldSpeed.tap(),
 ## so the next tick runs PlayerController's own lines for them; menu actions run the key's branch of handle().
+## In a pilot's own pause (P) a click does nothing: it can only be the end of a press made before the pause.
 ## A pilot's Scores click is not wired in this build (the table closes only when Tab is let go).
 func click(action: String) -> void:
 	var world := hud.world
 	if world == null or world.phase != "play" or hud._note_is_open():
+		return
+	if hud.panels.command_paused and world.human_role == "pilot" and not world.orders.playing_back():
 		return
 	if hud.get_tree().paused and not hud.panels.command_paused:
 		if action == "pause" and hud._pause_menu_active() and hud.pause_menu.looking:

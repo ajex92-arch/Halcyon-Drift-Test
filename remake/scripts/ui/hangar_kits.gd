@@ -23,7 +23,7 @@ extends RefCounted
 static func build(h: Hangar) -> void:
 	var w := h._card_width(2)
 	var g := h._grid(2)
-	h._make_card(g, "kit", String(Items.KIT["label"]), "%s\nStacks of %d share one gear slot." % [Items.KIT["blurb"], int(Items.KIT["stack"])], w, func() -> void: buy(h))
+	h._make_card(g, "kit", String(Items.KIT["label"]), "%s\nStacks of %d share one gear slot." % [Items.kit_blurb(Game.variant_for(Game.human_team, "damage_model") == "on"), int(Items.KIT["stack"])], w, func() -> void: buy(h))
 
 
 ## Write the footer of the kit card `c` on hangar `h`: "N credits · you

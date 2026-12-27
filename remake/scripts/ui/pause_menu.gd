@@ -595,11 +595,8 @@ func _card_text() -> String:
 
 ## The words of part `id`'s switch: its name and On or Off.
 func _part_text(id: String) -> String:
-	var label := id
-	for p: Dictionary in ShipRingParts.PARTS:
-		if String(p["id"]) == id:
-			label = String(p["label"])
-	return "%s: %s" % [label, "On" if ShipRingParts.shown(id) else "Off"]
+	var label := ShipRingParts.label_of(id, Game.variant_for(Game.human_team, "damage_model") == "on")
+	return "%s: %s" % [label if label != "" else id, "On" if ShipRingParts.shown(id) else "Off"]
 
 
 ## The two buttons of a question view.
@@ -622,9 +619,9 @@ func _gap() -> Control:
 func _question_text() -> String:
 	match _view:
 		VIEW_RESTART:
-			return "A new match starts at once, in the same seat (%s) on the same rules. This match is lost." % _seat_text()
+			return "A new match starts at once, in the same role (%s) on the same rules. This match is lost." % _seat_text()
 		VIEW_START:
-			return "You go back to the start screen, where you pick a seat, a team and a difficulty again. This match is lost."
+			return "You go back to the start screen, where you pick a role, a team and a difficulty again. This match is lost."
 	return "The game closes. This match is lost."
 
 

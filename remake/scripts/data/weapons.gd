@@ -166,6 +166,9 @@ const WEAPONS := {
 	"lance_beam": {"label": "Lance bolt", "kind": "lance", "beam": true, "dmg": 63.0, "delay": 0.1, "recharge": 1.5, "strength": 17.0, "pierce": PIERCE_BEAM, "range": 800.0, "width": 3.0, "energy": 22.0},
 	"torpedo": {"label": "Fusion torpedo", "kind": "torp", "rate": 1.0, "dmg": 100.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 520.0, "life": 2.3, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 15.0, "torp_hp": 20.0, "homing": 0.0, "windup": 1.5, "ready": 1.5, "reload": 1.0, "lanes": 3, "lane_gap": 12.0, "fan_wide": 18.0, "fan_tight": 3.0, "fan_points": 360, "arm": 200.0},
 	"tail_gun": {"label": "Tail gun", "kind": "bolt", "rate": 5.0, "dmg": 3.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1300.0, "life": 0.45, "spread": 0.07, "radius": 2.4, "pellets": 1, "energy": 0.0, "turn": 4.0, "prefer": "small"},
+	# lancet: Light Bomber. heavy_salvo: Heavy Bomber (both built ahead of their sale, CS5 slice 1; copies of the torpedo row with their own lanes).
+	"lancet": {"label": "Lancet", "kind": "torp", "rate": 1.0, "dmg": 90.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 640.0, "life": 2.0, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 12.0, "torp_hp": 16.0, "homing": 0.0, "windup": 0.9, "ready": 1.2, "reload": 1.0, "lanes": 1, "lane_gap": 12.0, "fan_wide": 18.0, "fan_tight": 3.0, "fan_points": 360, "arm": 200.0},
+	"heavy_salvo": {"label": "Heavy salvo", "kind": "torp", "rate": 1.0, "dmg": 80.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 480.0, "life": 2.6, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 25.0, "torp_hp": 24.0, "homing": 0.0, "windup": 2.2, "ready": 1.5, "reload": 1.6, "lanes": 5, "lane_gap": 12.0, "fan_wide": 24.0, "fan_tight": 6.0, "fan_points": 360, "arm": 200.0},
 	"light_turret": {"label": "Light turret", "kind": "bolt", "rate": 3.0, "dmg": 7.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1050.0, "life": 0.7, "spread": 0.04, "radius": 3.0, "pellets": 1, "energy": 3.0, "turn": 3.0},
 	"flak_battery": {"label": "Flak battery", "kind": "flak", "rate": 1.3, "dmg": 8.0, "pierce": PIERCE_BURST, "blast_size": 16, "blast_speed": 600, "blast_curve": 1, "speed": 900.0, "life": 0.8, "spread": 0.22, "radius": 3.4, "pellets": 6, "burst": 75.0, "energy": 6.0, "turn": 1.6},
 	"flak_auto": {"label": "Flak mount", "kind": "flak", "rate": 0.9, "dmg": 7.0, "pierce": PIERCE_BURST, "blast_size": 16, "blast_speed": 600, "blast_curve": 1, "speed": 900.0, "life": 0.75, "spread": 0.22, "radius": 3.4, "pellets": 5, "burst": 70.0, "energy": 0.0, "turn": 2.0, "prefer": "small"},
@@ -178,15 +181,16 @@ const WEAPONS := {
 	# m_bolt: the Snub-Fighter's gun. m_torp: the Light Bomber's torpedo.
 	# m_cannon and m_pd: the Patrol Leader's guns.
 	"m_bolt": {"label": "Snub-Fighter gun", "kind": "bolt", "rate": 1.75, "dmg": 12.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1050.0, "life": 0.6, "spread": 0.1, "radius": 2.6, "pellets": 1, "energy": 0.0},
-	"m_torp": {"label": "Light Bomber torpedo", "kind": "torp", "rate": 0.4, "dmg": 28.0, "pierce": PIERCE_TORPEDO_SOAKED, "blast_size": 50, "blast_speed": 300, "blast_curve": 0, "speed": 480.0, "life": 2.2, "spread": 0.02, "radius": 6.0, "pellets": 1, "energy": 0.0, "torp_hp": 12.0},
+	"m_torp": {"label": "Skiff torpedo", "kind": "torp", "rate": 0.4, "dmg": 28.0, "pierce": PIERCE_TORPEDO_SOAKED, "blast_size": 50, "blast_speed": 300, "blast_curve": 0, "speed": 480.0, "life": 2.2, "spread": 0.02, "radius": 6.0, "pellets": 1, "energy": 0.0, "torp_hp": 12.0},
 	"m_cannon": {"label": "Patrol cannon", "kind": "bolt", "rate": 1.0, "dmg": 18.0, "pierce": PIERCE_SLUG_MEDIUM, "speed": 1000.0, "life": 1.25, "spread": 0.03, "radius": 4.0, "pellets": 1, "energy": 0.0, "turn": 1.5},
 	"m_pd": {"label": "Patrol PD", "kind": "pd", "rate": 5.0, "dmg": 3.0, "pierce": PIERCE_BURST, "speed": 1600.0, "life": 0.3, "spread": 0.06, "radius": 2.5, "pellets": 1, "energy": 0.0, "turn": 5.0, "prefer": "torp_small"},
 
 	# --- turrets, bays, monsters ------------------------------------------------------------
-	# turret_pd_gun: PD turret. turret_torp: torpedo turret (its torpedoes
+	# turret_pd_gun: PD turret (its round counts as "strength" 18 against armour, though it
+	# does 9 damage: it wears thick armour down). turret_torp: torpedo turret (its torpedoes
 	# home in at 0.6 rad/s). bay_pd: a repair bay with Bay Defenses.
 	# monster_gun: the derelict monsters. snub_gun: snub fighters.
-	"turret_pd_gun": {"label": "PD turret", "kind": "pd", "rate": 6.0, "dmg": 9.0, "pierce": PIERCE_BURST, "speed": 1700.0, "life": 0.9, "spread": 0.03, "radius": 3.0, "pellets": 1, "energy": 0.0, "turn": 3.0, "prefer": "torp_small"},
+	"turret_pd_gun": {"label": "PD turret", "kind": "pd", "rate": 6.0, "dmg": 9.0, "strength": 18.0, "pierce": PIERCE_BURST, "speed": 1700.0, "life": 0.9, "spread": 0.03, "radius": 3.0, "pellets": 1, "energy": 0.0, "turn": 3.0, "prefer": "torp_small"},
 	"turret_torp": {"label": "Torpedo turret", "kind": "torp", "rate": 0.45, "dmg": 110.0, "pierce": PIERCE_TORPEDO_SOAKED, "blast_size": 65, "blast_speed": 350, "blast_curve": 0, "speed": 560.0, "life": 4.2, "spread": 0.0, "radius": 8.0, "pellets": 1, "energy": 0.0, "torp_hp": 40.0, "homing": 0.6, "turn": 2.0},
 	"bay_pd": {"label": "Bay PD", "kind": "pd", "rate": 6.0, "dmg": 4.0, "pierce": PIERCE_BURST, "speed": 1600.0, "life": 0.44, "spread": 0.05, "radius": 2.5, "pellets": 1, "energy": 0.0, "turn": 5.0, "prefer": "torp_small"},
 	"monster_gun": {"label": "Derelict gun", "kind": "bolt", "rate": 1.2, "dmg": 6.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1000.0, "life": 0.9, "spread": 0.05, "radius": 3.5, "pellets": 1, "energy": 0.0, "turn": 2.0},
