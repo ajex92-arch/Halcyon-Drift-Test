@@ -139,7 +139,7 @@ func update(n: ResourceNode, tick: int) -> void:
 				break
 			next = BUILDING
 	# Step 2: no turret: the rebuild lock, or open.
-	if next == OPEN and n.world.time < n.lock_until():
+	if next == OPEN and n.world.time < n.rebuild_lock_until:
 		next = LOCKED
 	# Step 3: a shared jungle site that is still open: who is inside its circle.
 	if next == OPEN and kind == "jungle_shared":

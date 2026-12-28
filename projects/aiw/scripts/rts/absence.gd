@@ -14,7 +14,7 @@ extends RefCounted
 ##     last tick's. The aim point is left out: it is a point of the world under the mouse, so it moves with
 ##     the camera (a drifting ship, a hit that shakes the view) and cannot be told from a camera move. While
 ##     the command view or the Admiral board is open the ship coasts by itself and its controls are not the
-##     player's (CoastController), so they are ignored then.
+##     player's (CoastController), so they are ignored then, all but a pick or a click on the energy pools.
 ## A camera move, the mouse moving over the map, a pause and the hangar keys never count. The stopwatch
 ## draws no random number and reads no keyboard or mouse: it reads the order stream and the controls
 ## the order queue hands it, and a replay of the human puts the same orders and controls in, so it counts
@@ -72,6 +72,11 @@ func read_orders() -> void:
 ## change of a held control since the last tick is an input. The aim point is not looked at (see the top). Nothing is
 ## counted while the ship coasts.
 func note_controls(c: ShipControls) -> void:
+	# A pick or a click on the energy pools is the player's own doing, also while their ship coasts. A Vent press writes
+	# the priorities by itself (PlayerController): while the ship coasts that word alone is no pick.
+	if (c.priority_request != -1 and not (c.vent and CoastController.coasted(world, c))) or c.over_request != -1:
+		last_input = world.tick_count
+		last_why = "one-off request"
 	if CoastController.coasted(world, c):
 		_last = []
 		return

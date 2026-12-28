@@ -423,14 +423,24 @@ func key(event: InputEvent) -> bool:
 	var k := event as InputEventKey
 	if not k.pressed or k.echo:
 		return false
+	var own := owner_of(k)
+	if own.is_empty():
+		return false
+	var digit: bool = own["page"] == "build" and str(own["row"]).begins_with("hull_")
+	CardActions.run(self, str(own["page"]), str(own["id"]), digit and k.shift_pressed, digit and k.alt_pressed)
+	return true
+
+
+## What the page in force would do with key press `k`, without doing it: {row (its key row), page, id}, {} when the
+## card does not own it. The key hints ask this too (KeyMapText.does()).
+func owner_of(k: InputEventKey) -> Dictionary:
 	# The digits: row hull_1 .. hull_10 queue the ten hulls on every page; Shift = to the cap, Alt = repeat.
 	for i in 10:
 		var keys := KeyMap.effective_keys("home", "hull_%d" % (i + 1))
 		for text in keys:
 			var p := KeyCodes.parse(String(text))
 			if bool(p["ok"]) and not bool(p["mouse"]) and k.physical_keycode == int(p["code"]) and not k.ctrl_pressed and not k.meta_pressed:
-				CardActions.run(self, "build", str(Ships.ORDER[i]), k.shift_pressed, k.alt_pressed)
-				return true
+				return {"row": "hull_%d" % (i + 1), "page": "build", "id": str(Ships.ORDER[i])}
 	# The cells of the page in force, by their key rows.
 	for id: String in CardPages.all_ids(_preset(), page):
 		var row := str(CardPages.cell(page, id).get("row", ""))
@@ -438,7 +448,6 @@ func key(event: InputEvent) -> bool:
 			continue
 		for text in KeyMap.effective_keys("home", row):
 			var ev := KeyCodes.make_event(String(text))
-			if ev != null and ev.is_match(event, true):
-				CardActions.run(self, page, id, false, false)
-				return true
-	return false
+			if ev != null and ev.is_match(k, true):
+				return {"row": row, "page": page, "id": id}
+	return {}

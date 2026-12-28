@@ -24,9 +24,6 @@ static func snap(w: World, p: Vector2) -> Vector2i:
 	var best_d := SNAP_RADIUS
 	if w != null and w.map != null:
 		for nd: Variant in w.map.nodes:
-			# (Not a home field: it lies beside the mothership, where a click means the place itself.)
-			if str((nd as Dictionary).get("home", "")) != "":
-				continue
 			var np: Vector2 = (nd as Dictionary)["pos"]
 			var d := p.distance_to(np)
 			if d <= best_d:
@@ -95,17 +92,8 @@ static func lane_anchor(w: World, team: int, lane: String) -> Vector2:
 			best_s = s
 			best = p
 	if best != Vector2.INF:
-		return _between_pair(w, team, lane, best)
+		return best
 	return Util.polyline_at(lane_line(team, lane), 500.0)
-
-
-## A pair of turrets (the switch TurretData.PAIR) is not held at one of its two, by the wall: when `p` is one of our
-## pair's places on `lane` and both stand, the lane line's point between them; else `p`.
-static func _between_pair(w: World, team: int, lane: String, p: Vector2) -> Vector2:
-	for node in w.nodes:
-		if node.side == team and node.lane == lane and node.is_pair() and node.turret_count(team) == 2 and p in node.slot_pos:
-			return (node.slot_pos[0] + node.slot_pos[1]) * 0.5
-	return p
 
 
 ## How far along `lane` the front of `team`'s minion wave has got (world units from its own end; only minions
@@ -136,11 +124,13 @@ static func minion_places(w: World, team: int, lane: String) -> Array:
 ## (AdmiralPosture.clear_of_reach, the fleet's own rule). With no wave out it is our foremost turret or post on
 ## the lane (the squadron waits for a wave); with no enemy structure left on the lane it is the lane's far
 ## end, kept SquadronRules.MOTHERSHIP_KEEP clear of where the team knows the enemy mothership (TeamState.known_ems).
-static func push_point(w: World, team: int, lane: String) -> Vector2:
+## `seen_foes`, when given, is taken for the places of the enemy's turrets and post instead of the live ones: only the order
+## previews give it (StructureMemory.lane_foes), so that they show what the screen remembers; the squadrons use the live ones.
+static func push_point(w: World, team: int, lane: String, seen_foes: Variant = null) -> Vector2:
 	var enemy := Rules.enemy_of(team)
 	var pts := lane_line(team, lane)
 	var total := Util.polyline_length(pts)
-	var foes := lane_structures(w, enemy, lane)
+	var foes: Array = lane_structures(w, enemy, lane) if seen_foes == null else seen_foes
 	var fs := front_s(w, team, lane)
 	if fs < 0.0:
 		return lane_anchor(w, team, lane)

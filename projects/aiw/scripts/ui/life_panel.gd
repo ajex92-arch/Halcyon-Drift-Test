@@ -185,7 +185,7 @@ static func leak_lines(ship: Ship, centre: Vector2) -> PackedVector2Array:
 ## replay or for a spectator.
 static func streaks_shown(ship: Ship) -> bool:
 	var w := ship.world
-	return w != null and w.human_role != "spectator" and not w.orders.replaying and not w.orders.replaying_ai \
+	return w != null and w.human_role != "spectator" and not w.orders.playing_back() and not w.orders.replaying_ai \
 			and PartRings.known_to(Game.human_team, ship)
 
 

@@ -65,7 +65,7 @@ const CELLS := {
 	"build/destroyer": {"name": "Destroyer", "row": "build_destroyer", "kind": "", "tip": ""},
 	"build/battlecruiser": {"name": "Battlecruiser", "row": "build_battlecruiser", "kind": "", "tip": ""},
 	"build/capitals": {"name": "Capitals", "row": "build_capitals", "kind": "", "tip": "Capital ships: opens the Destroyer and the Battlecruiser."},
-	"build/drone": {"name": "Drone", "row": "build_drone", "kind": "", "tip": "Build a mining drone. Without your order it mines where the way is safe."},
+	"build/drone": {"name": "Drone", "row": "build_drone", "kind": "", "tip": "Build a mining drone. It flies to a safe resource node, stays there and mines ore."},
 	"build/size": {"name": "Size", "row": "", "kind": "", "tip": "Ships in a squadron (1 to 3): click to change. Small hulls only."},
 	"build/repeat": {"name": "Repeat", "row": "", "kind": "", "tip": "Repeat: when a build of the hull you buy is done, the same order is queued again if the queue and the fleet have room."},
 	"base/research": {"name": "Research", "row": "base_research", "kind": "", "tip": "Open the research board."},

@@ -54,7 +54,7 @@ static func build(b: AdmiralBoard) -> void:
 	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dr.add_child(dl)
 	b._cards["drones"] = dl
-	var db := UiKit.button("Build a mining drone (%d)" % int(Rules.drone_price()), func() -> void:
+	var db := UiKit.button("Build a mining drone (%d)" % int(Structures.MINING_DRONE["cost"]), func() -> void:
 		if b._ok():
 			b.world.orders.submit(Order.make(OrderKinds.DRONE, b.team, Rules.ADMIRAL_SEAT, true, {"node": ""}))
 			b._refresh(), 34)
@@ -151,9 +151,6 @@ static func _node_row(b: AdmiralBoard, n: ResourceNode, w: float) -> void:
 	# Step 2: a buy button per turret type: PD everywhere, torpedo only at
 	# inner nodes (which, here, are always ours).
 	for ttype: String in ["pd", "torp"]:
-		# A home field has no turret slot, so no button.
-		if n.home != "":
-			continue
 		if ttype == "torp" and n.node_kind not in TurretData.TORP_SITE_KINDS:
 			continue
 		var td: Dictionary = TurretData.TURRETS[ttype]
@@ -178,10 +175,7 @@ static func refresh(b: AdmiralBoard) -> void:
 	# Step 1: drones: working / most allowed, being built, lost, ore delivered.
 	if b._cards.has("drones"):
 		var dl: Label = b._cards["drones"]
-		var working := b.world.mining_drone_count(b.team)
-		# With "drone_fleet" on there is no limit of 14 to show.
-		var count := "%d drones working" % working if Rules.drone_fleet() else "%d / %d drones working" % [working, int(Structures.MINING_DRONE["max"])]
-		dl.text = "%s  ·  %d being built  ·  %d lost  ·  %s ore delivered" % [count, ts.drone_queue.size(), ts.drones_lost, Util.money(ts.ore_delivered)]
+		dl.text = "%d / %d drones working  ·  %d being built  ·  %d lost  ·  %s ore delivered" % [b.world.mining_drone_count(b.team), int(Structures.MINING_DRONE["max"]), ts.drone_queue.size(), ts.drones_lost, Util.money(ts.ore_delivered)]
 		var waiting := ts.production.idle_count(Production.DRONE)
 		if waiting > 0:
 			dl.text += "  ·  %d waiting" % waiting
@@ -223,8 +217,8 @@ static func refresh(b: AdmiralBoard) -> void:
 
 ## Node `node_id`'s line `l`: name, who holds it ("ours", "ENEMY",
 ## "unclaimed"), turrets out of its slots (the bigger of the two teams'
-## counts) and the share of its ore left. The danger colour with its triangle when the
-## enemy holds it.
+## counts) and the share of its ore left (while b.team does not see the node, as it last saw it: StructureMemory). The
+## danger colour with its triangle when the enemy holds it.
 static func _refresh_node_line(b: AdmiralBoard, node_id: String, l: Label) -> void:
 	var n := b.world.node_by_id(node_id)
 	# Step 1: who holds it (owner_team is -1 for nobody).
@@ -235,8 +229,7 @@ static func _refresh_node_line(b: AdmiralBoard, node_id: String, l: Label) -> vo
 	elif holder >= 0:
 		who = "ENEMY"
 	# Step 2: the line and its colour.
-	var turrets := "" if n.home != "" else "  ·  turrets %d/%d" % [maxi(n.turret_count(0), n.turret_count(1)), n.slots.size()]
-	l.text = "%s  ·  %s%s  ·  ore %d%%" % [Rules.display_label(n.node_name), who, turrets, int(100.0 * n.total_ore() / maxf(1.0, n.total_ore_max()))]
+	l.text = "%s  ·  %s  ·  turrets %d/%d  ·  ore %d%%" % [Rules.display_label(n.node_name), who, maxi(n.turret_count(0), n.turret_count(1)), n.slots.size(), int(100.0 * StructureMemory.ore_left(b.world, b.team, n))]
 	# A shared jungle site, and any site being built or locked, adds its state
 	# word (the same word the map shows: SiteMarks).
 	var word := SiteMarks.word(SiteMarks.view(b.world, n, b.team))

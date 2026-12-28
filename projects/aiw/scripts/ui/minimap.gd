@@ -46,8 +46,8 @@ extends Control
 ## jump chain are faint), and three layer buttons on the top edge (Fleet, Alerts, Lines, all on): a left click on one toggles it,
 ## and a click that misses between or round them does nothing (chips_area()).
 ## S7A adds last-seen marks: an enemy ship that the fog now hides stays on the map as a faint disc at the place our team last saw it,
-## fading out over LastSeen.LAST_SEEN_FADE_S seconds (ships only; a structure keeps the last-known picture it always had; with No fog
-## on none are made). LastSeen holds them; they are drawn in the same 5 Hz redraw, so nothing is timed.
+## fading out over LastSeen.LAST_SEEN_FADE_S seconds (ships only; an enemy turret, post or bay keeps the mark last seen of it, and
+## a node its turret squares, StructureMemory; with No fog on none are made). LastSeen holds them; they are drawn in the same 5 Hz redraw, so nothing is timed.
 ## RT7 adds a group flash: in field mode (FieldMode) a double tap of a group's key (Groups.double_tapped) draws one steady ring round the
 ## dot of each squadron of the group for 0.3 s, at most one flash every 334 ms, on the same 5 Hz redraw (no tween, no timer node).
 ## Ping marks (for the human's team, a pilot or the Admiral): a small white symbol at each live ping's spot, drawn above the fog in the same
@@ -69,8 +69,6 @@ const SHIP_DOT_R := [3.3, 4.0, 4.7, 5.4]
 ## The radius of the ring round a resource node, and its line (pixels at 100%).
 const NODE_RING_R := 7.0
 const NODE_RING_W := 1.5
-## A home field's ring is this share of a node's: the fields are small.
-const HOME_RING_K := 0.6
 ## A turret click takes the site within this many pixels of the 300-pixel picture.
 const SITE_PICK_PX := 9.0
 ## Seconds between two redraws: 5 a second. A ship moves under one pixel of the 300-pixel map in this time.
@@ -96,6 +94,8 @@ var k := 1.0
 var _s := 1.0
 ## Seconds until the next redraw (counts down from REDRAW_S).
 var _t := 0.0
+## While the minimap is hidden: seconds until the last-seen memory is next fed (_process()).
+var _unseen_t := 0.0
 ## The fog-of-war picture from the world's FogView, or null if the fog is
 ## not shown.
 var _fog_tex: Texture2D = null
@@ -136,6 +136,8 @@ var first_shown := {}  # the mark of a picked row's first order as last drawn (a
 var fog_drawn := false  # did the last drawing of the moving layer paint the fog picture (a test reads it)
 var marks_drawn := 0  # how many units got their mark in the last drawing of the moving layer (a test reads it)
 var ms_drawn := 0  # how many mothership hulls the last drawing of the moving layer painted (a test reads it)
+var structure_marks := {}  # uid -> world place of each turret, post and bay mark in that drawing (a test reads it)
+var node_squares := {}  # node id -> how many turret squares the node was drawn with (a test reads it)
 var _groups_hooked: Groups = null  # the Groups this minimap listens to (null until found)
 ## S7A: where each enemy ship was when our team last saw it (LastSeen). The beat feeds it, _draw_units() draws its faint marks.
 var last_seen := LastSeen.new()
@@ -321,9 +323,16 @@ func forget_still() -> void:
 ## was fitted to the old one.
 func _process(dt: float) -> void:
 	_t -= dt
-	if is_visible_in_tree() and (size != _fit_size or _screen_xf() != _fit_xf or get_viewport().get_oversampling() != _fit_over):
+	# Hidden (a panel over it), the last-seen memory is still fed, on a beat of its own: the wing's brackets read it.
+	if not is_visible_in_tree():
+		_unseen_t -= dt
+		if _unseen_t <= 0.0 and world != null:
+			_unseen_t = REDRAW_S
+			update_last_seen(world.viewer_team)
+		return
+	if size != _fit_size or _screen_xf() != _fit_xf or get_viewport().get_oversampling() != _fit_over:
 		queue_redraw()
-	if _t <= 0.0 and is_visible_in_tree():
+	if _t <= 0.0:
 		_t = REDRAW_S
 		if world != null:
 			if _groups_hooked == null:
@@ -365,14 +374,14 @@ func _still_signature(part: int) -> Array:
 	key.append(v["progress"])
 	key.append(v["p0"])
 	key.append(v["p1"])
-	key.append(maxi(n.turret_count(0), n.turret_count(1)))
+	key.append(StructureMemory.turrets_on(world, n))
 	key.append(n.site.build_radius)
 	return key
 
 ## Which team's colour resource node `n` is drawn in on the minimap (-1: grey, when nobody holds it, or when it is the
 ## enemy's and we haven't explored it).
 func _node_colour_team(n: ResourceNode, vt: int, fog_off: bool) -> int:
-	var holder := n.owner_team()
+	var holder := StructureMemory.holder_of(world, n)
 	if holder >= 0 and (holder == vt or vt < 0 or fog_off or world.vision.is_explored(vt, n.global_position)):
 		return holder
 	return -1
@@ -662,14 +671,27 @@ func _queued_points() -> Dictionary:
 	var out := {}
 	if world.orders == null:
 		return out
+	var prior := {}  # the orders the squadrons will have after the ones seen so far (MovePlaces.note())
 	for o: Dictionary in world.orders.queue:
-		if str(o.get("target_kind", "")) != "point" or not bool(o.get("human", false)):
+		if not bool(o.get("human", false)):
 			continue
 		var t: Variant = o.get("target")
-		if not (t is Vector2i or t is Vector2):
+		var point := str(o.get("target_kind", "")) == "point" and (t is Vector2i or t is Vector2)
+		# A Move that gives each squadron its own place (MovePlaces) shows those places.
+		var group := {}
+		if point and str(o.get("kind", "")) == OrderKinds.MOVE and int(o.get("seat", -1)) == Rules.ADMIRAL_SEAT:
+			# (Through the overlay's kept answers: a pause redraws this many times on one tick.)
+			var mass := int((o.get("settings", {}) as Dictionary).get("mass", 0)) == 1
+			var queued := str(o.get("mode", "replace")) == "append"
+			if overlay != null:
+				group = OrderFeedback.for_overlay(overlay).group_places(world, int(o.get("team", -1)), o.get("subjects", []), t, mass, queued, prior)
+			else:
+				group = MovePlaces.preview(world, int(o.get("team", -1)), o.get("subjects", []), t, mass, queued, prior)
+		MovePlaces.note(world, prior, o, group)
+		if not point:
 			continue
 		for id: Variant in o.get("subjects", []):
-			out[int(id)] = Vector2(t)
+			out[int(id)] = Vector2(group[int(id)]["target"]) if group.has(int(id)) else Vector2(t)
 	return out
 
 
@@ -798,7 +820,7 @@ func _draw_node(ci: CanvasItem, n: ResourceNode, vt: int, fog_off: bool) -> void
 		if holder >= 0:
 			SiteMarks.draw_ring(ci, m, NODE_RING_R * ICON_K, SiteMarks.held_view(holder), _w(NODE_RING_W), ICON_K, false)
 		else:
-			ci.draw_arc(m, NODE_RING_R * ICON_K * (HOME_RING_K if n.home != "" else 1.0), 0.0, TAU, 24, col, _w(NODE_RING_W), true)
+			ci.draw_arc(m, NODE_RING_R * ICON_K, 0.0, TAU, 24, col, _w(NODE_RING_W), true)
 	else:
 		SiteMarks.draw_ring(ci, m, NODE_RING_R * ICON_K, v, _w(NODE_RING_W), ICON_K, false)
 		# The real build circle only while something is going on there (not
@@ -807,7 +829,8 @@ func _draw_node(ci: CanvasItem, n: ResourceNode, vt: int, fog_off: bool) -> void
 			if String(v["state"]) != TurretSite.OPEN and String(v["state"]) != TurretSite.HELD:
 				SiteMarks.dashed_circle(ci, m, n.site.build_radius * k, Palette.with_alpha(Palette.ICE, 0.6), 1.0)
 			_mini_word(ci, m, SiteMarks.word(v))
-	var nt := maxi(n.turret_count(0), n.turret_count(1))
+	var nt := StructureMemory.turrets_on(world, n)
+	node_squares[n.node_id] = nt
 	for i in nt:
 		ci.draw_rect(Rect2(m + Vector2(-4.0 + float(i) * 3.5, 9.5), Vector2(2.5, 2.5)), col)
 
@@ -926,9 +949,8 @@ func update_last_seen(vt: int, now: float = -1.0) -> void:
 ## Draw every live unit our team (`vt`) can see, as a small mark in its
 ## team colour (a different shape per kind), then our own ship on top.
 ## S7A: then the faint last-seen discs of the enemy ships the fog hides (LastSeen).
-## Enemy structures we saw once stay drawn even when out of sight now
-## (seen_mask is a row of on/off switches, one per team: bit 1 << vt is on
-## once team vt has seen it).
+## An enemy turret, post or bay out of sight now is marked from what was last seen of it (StructureMemory.unseen()),
+## first, so the live marks lie on top.
 func _draw_units(vt: int) -> void:
 	var me: Ship = null
 	if world.human != null and world.human.ship != null and is_instance_valid(world.human.ship):
@@ -942,16 +964,25 @@ func _draw_units(vt: int) -> void:
 	var hiders := _contact_hiders()
 	var cols := [Palette.team(Rules.HALCYON), Palette.team(Rules.CINDER), Palette.DERELICT]
 	var minion_cols := [Palette.with_alpha(cols[0], 0.85), Palette.with_alpha(cols[1], 0.85), Palette.with_alpha(cols[2], 0.85)]
+	structure_marks.clear()
+	if fog_hides:
+		for r: Dictionary in StructureMemory.unseen(world, vt):
+			var there: Variant = world.by_uid.get(r["uid"])
+			if not hiders.is_empty() and there != null and is_instance_valid(there) and _feature_hides(hiders, there, vt):
+				continue
+			marks_drawn += 1
+			var rt := 0 if int(r["team"]) == Rules.HALCYON else 1
+			_structure_mark(r["kind"], (r["pos"] as Vector2) * k, rt, cols[rt])
+			structure_marks[r["uid"]] = r["pos"]
 	for u: Unit in world.units:
 		if not u.alive or u.kind == Unit.K_MOTHERSHIP:
 			continue
 		# The Fleet layer button: with it off the ship and minion discs are not drawn (our own ship's ring below still is).
 		if not layer_fleet and (u.kind == Unit.K_SHIP or u.kind == Unit.K_MINION):
 			continue
-		# Skip enemies we can't see now (except structures seen before; with No fog on, FogOff, none are skipped).
+		# Skip enemies we can't see now (with No fog on, FogOff, none are skipped).
 		if fog_hides and u.team != vt and (u.visible_mask & (1 << vt)) == 0:
-			if not (u.is_structure() and (u.seen_mask & (1 << vt)) != 0):
-				continue
+			continue
 		# A feature module may black a contact out (the beacons variant).
 		if not hiders.is_empty() and _feature_hides(hiders, u, vt):
 			continue
@@ -972,14 +1003,9 @@ func _draw_units(vt: int) -> void:
 			# Minions and drones are too small to be hollow: they take the team marks themselves (a disc, a wedge), filled.
 			Unit.K_MINION:
 				TeamMarks.fill(_live, m, 5.0 * ICON_K, ti, minion_cols[ti])
-			Unit.K_TURRET:
-				TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.0 * ICON_K, ti, 1.0, true, col)
-			Unit.K_POST:
-				# A defense post: a diamond (a turret is a square, a repair bay a square with a plus).
-				TeamMarks.icon(_live, TeamMarks.DIAMOND, m, 8.4 * ICON_K, ti, 1.0, true, col)
-			Unit.K_BAY:
-				TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.5 * ICON_K, ti, 1.0, true, col)
-				_plus(m, 2.2, 1.2, Palette.REPAIR)
+			Unit.K_TURRET, Unit.K_POST, Unit.K_BAY:
+				_structure_mark(u.kind, m, ti, col)
+				structure_marks[u.uid] = u.global_position
 			Unit.K_WARD:
 				TeamMarks.fill(_live, m, 4.0 * ICON_K, ti, Palette.VEIL)
 			Unit.K_MINING_DRONE:
@@ -1003,6 +1029,19 @@ func _draw_units(vt: int) -> void:
 		var m := to_map(me.global_position)
 		_live.draw_arc(m, 5.0, 0.0, TAU, 16, Palette.ICE, 1.5, true)
 		_live.draw_line(m, m + Vector2.from_angle(me.rotation) * 8.0, Palette.ICE, 1.5, true)
+
+
+## The mark of a turret (a square), a defense post (a diamond) or a repair bay (a square with a plus) at minimap spot `m`,
+## in team fill `ti` and colour `col`.
+func _structure_mark(kind: int, m: Vector2, ti: int, col: Color) -> void:
+	match kind:
+		Unit.K_TURRET:
+			TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.0 * ICON_K, ti, 1.0, true, col)
+		Unit.K_POST:
+			TeamMarks.icon(_live, TeamMarks.DIAMOND, m, 8.4 * ICON_K, ti, 1.0, true, col)
+		Unit.K_BAY:
+			TeamMarks.icon(_live, TeamMarks.SQUARE, m, 6.5 * ICON_K, ti, 1.0, true, col)
+			_plus(m, 2.2, 1.2, Palette.REPAIR)
 
 
 ## Where the baseline of a site's word is, below the spot (pixels of the 300-pixel picture): under the turret squares

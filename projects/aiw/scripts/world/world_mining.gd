@@ -24,13 +24,9 @@ extends RefCounted
 ##   - 120 if the enemy holds the node (has a live turret there)
 ##   - 45 for each of our drones lost there in the last 150 s
 ##   - the distance from the drone x 0.001 (a tiny tie-breaker)
-## The enemy's own nodes (lane turret sites, jungle-team nodes and home fields)
-## and nodes with under 80 ore left are skipped, and so is a home field where as
-## many OTHER drones of ours as its room already work. `asker` is the drone that
-## asks (null for none): it is not counted against the room.
-## The rule "drone_safe" (DroneSafe) also gives `skip` (node ids not to take) and `held` (the node ids where the team
-## remembers an enemy turret, in place of the live look).
-static func best_node_for_drone(w: World, team: int, from: Vector2, asker: MiningDrone = null, skip: Dictionary = {}, held: Variant = null) -> String:
+## The enemy's own nodes (lane turret sites and jungle-team nodes) and nodes
+## with under 80 ore left are skipped.
+static func best_node_for_drone(w: World, team: int, from: Vector2) -> String:
 	var best := ""
 	var score := -INF
 	for n in w.nodes:
@@ -39,24 +35,15 @@ static func best_node_for_drone(w: World, team: int, from: Vector2, asker: Minin
 		if MapLayout.is_team_kind(n.node_kind) and n.side != team:
 			continue
 		var ore := n.total_ore()
-		if ore < 80.0 or skip.has(n.node_id):
+		if ore < 80.0:
 			continue
 		# Is it enemy-held, and how many of our drones already work it?
-		var taken: bool = (held as Array).has(n.node_id) if held is Array else n.owner_team() == Rules.enemy_of(team)
-		var hostile := 1.0 if taken else 0.0
+		var holder := n.owner_team()
+		var hostile := 1.0 if holder == Rules.enemy_of(team) else 0.0
 		var working := 0
 		for d in w.mining_drones:
 			if d.team == team and d.node_id == n.node_id:
 				working += 1
-		# A home field takes only so many free drones (the one asking does not count itself).
-		if n.home != "":
-			var others := working - (1 if asker != null and asker.team == team and asker.node_id == n.node_id else 0)
-			# A drone that waits at home (the rule "drone_safe": no node, the field kept) still has its place there.
-			for d in w.mining_drones:
-				if d != asker and d.alive and d.team == team and d.assign == "" and d.node_id == "" and d.kept == n.node_id:
-					others += 1
-			if others >= n.room():
-				continue
 		# How far each load has to travel home.
 		var haul := drop_off_point(w, team, n.global_position).distance_to(n.global_position)
 		# Recent drone losses there count heavily (playtest: one team lost 30

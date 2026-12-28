@@ -4,8 +4,8 @@ extends RefCounted
 ## ship modules of today written again as eight part rows, with the same ids,
 ## the same numbers, the same words and the same price and fit rules. Fit (fit.gd)
 ## reads this table for a ship's guns, stats, boost and price (Parts.price_for), and
-## the tests read it; it stands beside the module list, which the shop and hangar
-## screens still use, and a check proves the two agree.
+## the shop, the hangar screens and the tests read it; it stands beside the module list
+## (Modules), and a check proves the two agree on the eight.
 ##
 ## HOW IT WORKS: ROWS is a dictionary (a lookup table): part id -> its facts.
 ## Stats use the same keys as pilot gear (items.gd). The real price scales with
@@ -39,7 +39,7 @@ extends RefCounted
 ## WHO USES IT: tests/parts_table_check.gd, which compares every row, price and fit
 ## answer of the eight module rows with the module list; data/fit.gd, which
 ## checks and adds up a build, and through it Ship, ShipStats and PilotProfile (guns,
-## stats, boost, value); and tests/fit_check.gd. The shop still uses the module list.
+## stats, boost, value); the shop (PilotProfileShop), the Parts tab and tests/fit_check.gd.
 ## The row "standard" is the stock drive of every hull; it is not in ORDER.
 ## The rows "standard_reactor", "standard_shield" and "standard_armour" are the stock
 ## parts of the three core slots of every hull (ships.gd); like "standard" they add nothing, are not
@@ -121,16 +121,32 @@ const RETURNING_REFUSAL := "Being redesigned"
 const HIDDEN := ["standard", "standard_reactor", "standard_shield", "standard_armour"]
 
 ## The twenty rows built ahead of their sale (CS4a, slices 1, 2a and 2b: the two engine rows, the five stat parts, the three utility parts and the ten gun parts): in ROWS, so a build can fit them and a check can read them, but not in
-## ORDER (no card on the Parts tab) and never for sale, to a person or a computer pilot, until a later slice puts them on sale behind
-## its own switch. for_sale() is false for them.
+## ORDER (no card on the Parts tab) and never for sale to a computer pilot. for_sale() is false for them; the switch parts_wave
+## puts the ten of WAVE (not the gun rows) on sale to a person (for_sale_to).
 const UNSOLD := ["interceptor_drive", "vector_drive", "deep_cells", "hot_core", "bulwark_shield", "rapid_shield", "heavy_plating", "sensor_mast", "repair_drone_bay", "command_array", "gun_pulse", "gun_autocannon", "gun_pd", "gun_tail", "gun_bolt", "gun_light_turret", "gun_flak", "gun_ion_cannon", "gun_heavy_cannon", "gun_ion_turret"]
 
 
 ## True when part `id` can be bought: every part except the seven in RETURNING
 ## and the four Standard rows in HIDDEN and the twenty rows in UNSOLD.
-## The Parts tab, the shop (PilotProfileShop.module_blocker) and the computer
-## pilots (PilotShopping.sale_order) all read only this.
+## The computer pilots (PilotShopping.sale_order) read only this; the Parts tab,
+## the help page and the shop (PilotProfileShop.module_blocker) ask for_sale_to.
 static func for_sale(id: String) -> bool:
 	if HIDDEN.has(id) or UNSOLD.has(id):
 		return false
 	return not RETURNING.has(id)
+
+
+## The ten rows of UNSOLD that the switch parts_wave puts on sale to a person (CS4a-S): the two engine rows, the five stat
+## parts and the three utility parts. The gun rows stay unsold.
+const WAVE := ["interceptor_drive", "vector_drive", "deep_cells", "hot_core", "bulwark_shield", "rapid_shield", "heavy_plating", "sensor_mast", "repair_drone_bay", "command_array"]
+
+
+## True when part `id` can be bought by a buyer for whom the wave is on (`wave`: a person with the switch parts_wave
+## on) or off: for_sale(id), or one of WAVE when `wave` is true.
+static func for_sale_to(id: String, wave: bool) -> bool:
+	return for_sale(id) or (wave and WAVE.has(id))
+
+
+## The part ids the shop lists for a buyer with the wave on or off: ORDER, and WAVE after it when `wave` is true.
+static func shop_order(wave: bool) -> Array:
+	return ORDER + WAVE if wave else ORDER

@@ -49,6 +49,3 @@ func install(world: World) -> void:
 	part.setup(world, value == "flat", value == "probe")
 	world.add_child(part)
 	world.tick_hooks.append(part.tick)
-	# JungleRoads times a way with the lane speed (nobody slips in the probe).
-	if value != "probe":
-		world.set_meta(&"slipstream", part)

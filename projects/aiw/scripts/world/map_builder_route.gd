@@ -243,60 +243,6 @@ func _node_at_level(g: RouteGraph, by_pos: Dictionary, p: Vector2, lv: int) -> i
 	return id
 
 
-## The road map `base` with the map's extra jungle roads and their half-turn partners after it: `base`'s dots and links
-## keep their numbers, `base` itself is not touched. Each leg of a road is cut like a bent road's (PATH_NODE_STEP); a dot
-## within 30 of one already there is that dot, which is how a road joins the gate roads it ends on (never a field's own
-## dot: the ore rocks leave no room beside it). The roads are size level 1 (strike craft and corvettes). `base` itself
-## when there is no road. Made after the rocks have their last size (WorldSetup). No random number is drawn.
-static func with_roads(base: RouteGraph, roads: Array) -> RouteGraph:
-	if roads.is_empty():
-		return base
-	var g := RouteGraph.new()
-	g.pos = base.pos.duplicate()
-	g.jungle = base.jungle.duplicate()
-	g.level = base.level.duplicate()
-	g.adj = base.adj.duplicate(true)
-	for road: Dictionary in roads:
-		var points: Array = road["points"]
-		for half in 2:
-			var prev := -1
-			for j in points.size() - 1:
-				var a: Vector2 = points[j] if half == 0 else MapLayout.partner(points[j])
-				var b: Vector2 = points[j + 1] if half == 0 else MapLayout.partner(points[j + 1])
-				var steps := maxi(1, int(ceil(a.distance_to(b) / MapBuilder.PATH_NODE_STEP)))
-				for k in steps + 1:
-					if j > 0 and k == 0:
-						continue
-					var p: Vector2 = b if k == steps else a.lerp(b, float(k) / float(steps))
-					var id := -1
-					for i in g.pos.size():
-						if g.pos[i].distance_squared_to(p) < 900.0:
-							id = i
-							break
-					if id < 0:
-						id = g.add_node_level(p, RouteGraph.LEVEL_CORVETTE)
-					if prev >= 0 and prev != id:
-						g.connect_nodes_level(prev, id, RouteGraph.LEVEL_CORVETTE)
-					prev = id
-	return g
-
-
-## The road map `base` in which every link with an end within `reach` of `at` counts `factor` times its length, for the
-## search and for the way onto the map: one side's ships' map, which keeps out from under the enemy's mothership
-## (JungleRoads). Dots and links are `base`'s own, with the same numbers. No random number is drawn.
-static func avoiding(base: RouteGraph, at: Vector2, reach: float, factor: float) -> RouteGraph:
-	var g := RouteGraph.new()
-	g.pos = base.pos.duplicate()
-	g.jungle = base.jungle.duplicate()
-	g.level = base.level.duplicate()
-	g.adj = base.adj.duplicate(true)
-	for i in g.pos.size():
-		for e: Array in g.adj[i]:
-			if g.pos[i].distance_to(at) <= reach or g.pos[int(e[0])].distance_to(at) <= reach:
-				e[2] = float(e[2]) * factor
-	return g
-
-
 ## Of the dots listed in `ids`, the one closest to `p` (-1 if the list is
 ## empty). On a tie, the one listed first wins.
 func _nearest_of(g: RouteGraph, ids: Array, p: Vector2) -> int:

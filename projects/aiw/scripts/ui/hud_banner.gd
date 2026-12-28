@@ -105,7 +105,9 @@ func refresh() -> void:
 		var hangar_open: bool = ms != null and ms.available()
 		var why: String = hud.feed.last_cause + ".  " if hud.feed.last_cause != "" else ""
 		title = "Respawning in %ds" % int(ceil(h.respawn_t))
-		sub = why + "Gear is kept; press B to shop while you wait."
+		# Named only while a key shops: the Admiral's command card takes B on some pages.
+		var shop := KeyMapText.key_for("hangar", hud)
+		sub = why + ("Gear is kept; press %s to shop while you wait." % shop if shop != "" else "Gear is kept.")
 		# A systems failure shuts the hangar, repair bay or not: no shopping and no buyback until it ends.
 		if not hangar_open:
 			sub = why + "Gear is kept. The hangar is shut until our mothership's systems are back."
@@ -114,8 +116,9 @@ func refresh() -> void:
 			title = "Launch waits for the mothership's systems: %ds" % int(ceil(held))
 			sub = why + "Our mothership's systems are failing and no repair bay is ready. Gear is kept."
 		# A living teammate can be watched with C (the death card has the buttons).
-		if world.human_role == "pilot" and not world.camera.watch_candidates().is_empty():
-			sub += " · %s: watch a teammate" % KeyMapText.key_of("center_camera")
+		var watch := KeyMapText.key_for("watch", hud)
+		if watch != "" and not world.camera.watch_candidates().is_empty():
+			sub += "\n%s: watch a teammate" % watch
 		# Buyback (BuybackFeature): the hangar's button can buy the respawn.
 		if BuybackFeature.current() != null and hangar_open:
 			sub += "  Buyback: " + BuybackFeature.button_text(h)
@@ -133,7 +136,8 @@ func refresh() -> void:
 	# A docked pilot who closed the hangar: remind them of the keys.
 	elif h != null and h.state == "docked" and world.human_role == "pilot" and (hud.hangar == null or not hud.hangar.visible):
 		title = "Docked at the mothership"
-		sub = "B opens the hangar · F launches."
+		var open := KeyMapText.key_of("hangar")
+		sub = ("" if open == "none" else "%s opens the hangar · " % open) + "%s launches." % KeyMapText.key_of("dock")
 	# Flying into an enemy turret's aim.
 	elif h != null and h.ship != null and is_instance_valid(h.ship) and _turret_on(h.ship):
 		title = "An enemy turret is targeting you"

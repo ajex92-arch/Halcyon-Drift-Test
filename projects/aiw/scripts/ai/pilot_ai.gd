@@ -179,49 +179,6 @@ var home_reason := ""
 var skip_id := 0
 ## Game time (seconds) until which the unit `skip_id` is ignored.
 var skip_until := 0.0
-## The word of the rule of the waves (the switch aiw_hunt, WaveRule) in the last lane think ("" = off).
-var wave_word := ""
-## True when no order set the goal in that think.
-var wave_free := false
-## The weight of the waves at our own place in that think (0 while the rule is off).
-var wave_here := 0
-## True while that think's pick_target() runs: the only time it asks the rule.
-var wave_pick := false
-## True while the word b holds us (PilotCombat reads it).
-var wave_hold := false
-## Ship uid -> game time (seconds) until which it stays ruled out without a new count.
-var wave_skip := {}
-## Ship uid -> game time (seconds) it was last ruled out (for the decision log).
-var wave_seen := {}
-## Game time (seconds) until which the word b's hold lasts.
-var wave_hold_until := 0.0
-## aiw_keep: the switch's word in the last lane think while this ship keeps out of the enemy mothership's guns
-## (KeepRule.bound()), else "".
-var keep_word := ""
-## aiw_keep: True while that think's pick_target() runs: the only time it refuses a unit in the ring.
-var keep_pick := false
-## aiw_keep: True from the think that found us in the ring until we are out past it.
-var keep_in := false
-## aiw_keep: True while the hold is a brake, not a push toward the goal (PilotCombat reads it).
-var keep_brake := false
-## aiw_keep: When the decision log last wrote of it.
-var keep_said := -INF
-## aiw_ground: the game time (seconds) until which we give ground (PilotGoals._give_ground()).
-var ground_until := 0.0
-## When the decision log last wrote that we give ground.
-var ground_said := -INF
-## GroundRule.why()'s last answer that was not empty (its "middle" and "near" serve while the hold lasts).
-var ground_seen := {}
-## What one hold has chosen and keeps: "out" (away from the enemy, near our mothership) and "side" (GroundRule.away()).
-var ground_keep := {}
-## True while the word run takes us away nose first (PilotCombat.steer() reads it).
-var ground_run := false
-## aiw_post: true while our post is held short of the enemy's wave.
-var post_held := false
-## When the decision log last wrote that.
-var post_said := -INF
-## aiw_post: the end of the team's wait in the dock that this pilot has waited in (0: none in this docking).
-var dock_until := 0.0
 ## True while the current retreat is a "soft" one: it began because hull
 ## plus shields fell under SOFT_RETREAT_BELOW while the hull was still over
 ## 35%, so it ends sooner (see _think()).
@@ -233,12 +190,6 @@ var home_why := ""
 var trip_bay: RepairBay = null
 ## True once that trip has had a breach: the bay is then dropped when the breach is sealed.
 var trip_holed := false
-## (aiw_bay "stay".) The match second of the first look at which only that word kept the stop at trip_bay, -1 before it
-## and once the stop is over (PilotGoals._trip_bay() counts its BAY_STAY_S from it).
-var bay_clock := -1.0
-## (aiw_bay "stay".) True from that look until the end of the word's stop is counted, also while today's rule keeps the
-## stop in between.
-var bay_kept := false
 ## The tick of the last look that found the ship inside trip_bay's range with its drone away, -1 when the last look did
 ## not.
 var bay_wait := -1
@@ -246,9 +197,6 @@ var bay_wait := -1
 var bay_waited := 0
 ## The bay this retreat gave up on after waiting: not chosen again until the retreat ends.
 var bay_left: RepairBay = null
-## (aiw_bay "stay".) The bay at which an enemy's hit ended the word's stop and left a part under half: not chosen again
-## for a part until the retreat ends.
-var bay_struck: RepairBay = null
 ## True while a holed ship has no way to a seal or a dock that it would live through: it fights on. Worked out at each
 ## think.
 var doomed := false
@@ -256,20 +204,8 @@ var doomed := false
 ## think.
 var no_gun := false
 ## What this brain decided because of damage, counted by kind ("trip leak", "doomed", "fall gun", "fall tail", "kit
-## breach" and so on), for the fun meter; no rule reads it. The far gear trips of aiw_shop are counted here too
-## ("shop_far_trips", "shop_far_spent", "shop_far_s", "shop_far_empty", "shop_far_missed").
+## breach" and so on), for the fun meter; no rule reads it.
 var hurt_count := {}
-## (aiw_shop.) The open far gear trip: the match second it began (-1: none), the life it began in
-## (PilotProfile.deaths) and what shop() has spent on gear since. Only a trip that the word "far" began has one.
-var far_t0 := -1.0
-var far_life := 0  # the life of that trip
-var far_spent := 0.0  # shop()'s gear credits since that start
-## (aiw_shop.) True when a chance for such a trip was refused between two camps and no next camp is chosen yet.
-var far_lost := false
-## (aiw_shop.) The instance ids of the camp we hold or last held, and of the one whose chance is used (a trip began)
-## or lost (refused): one camp is never counted as both.
-var far_camp := 0
-var far_used := 0  # 0: none yet
 ## Only the computer admiral's ship: the lane it stands in while it fills in
 ## for pilots who are down ("top", "mid" or "bot"; "" = the mid lane, which
 ## is what it holds when it defends the mothership). AdmiralField sets it;
@@ -350,9 +286,6 @@ func _init(w: World, p: PilotProfile) -> void:
 		temperament = "lancer"
 	else:
 		temperament = "dog"
-	# (aiw_fifth "lane": the jungle seat buys and flies as the lancer does, the whole match.)
-	if PilotGoals.fifth_word(p) == "lane":
-		temperament = "lancer"
 	# Step 2: skill, between SEAT_LOW and SEAT_LOW + SEAT_SPAN (about 0.60 to
 	# 0.80), so the five pilots of a team are nearly equally good: they differ
 	# only a little, by design. It varies
@@ -413,12 +346,6 @@ func update_docked(dt: float) -> void:
 	# only when AdmiralField says so (it shops and launches there).
 	if profile.role == "admiral":
 		return
-	# (aiw_shop: a death ended the far gear trip; nothing bought at this dock belongs to it.)
-	if far_t0 >= 0.0 and profile.deaths != far_life:
-		_end_far_trip(false)
-	# (aiw_dock: a pilot that waits in the team's group keeps its timer; GroundRule.dock_tick() launches it.)
-	if world.teams[profile.team].dock_group.has(profile):
-		return
 	# Step 1: wait for the shopping timer.
 	shop_t -= dt
 	if shop_t > 0.0:
@@ -435,87 +362,14 @@ func update_docked(dt: float) -> void:
 	# Step 3: with the Hyperspace Module, jump to the repair bay nearest our
 	# destination when that saves more flying than the 6 s spool costs
 	# (MatchRules finishes the launch; the brain starts its fresh plan now).
-	# (Not for a middle or jungle pilot while a minion wave rings the call home: it launches at the bow.)
-	if profile.hull_id != "" and not world.teams[profile.team].waves.holds_home(profile):
+	if profile.hull_id != "":
 		var bay := _hyperspace_bay()
 		if bay != null and world.hyperspace_launch(profile, bay) == "":
 			_reset_after_launch()
 			return
 	# Step 4: launch. If it works, start a fresh plan for the new ship.
-	# (aiw_dock: not alone out of a besieged bow. aiw_post, the word t: not alone into a wave there while a mate is due.)
-	if profile.hull_id != "" and not _wait_for_mate() and world.launch(profile) != null:
+	if profile.hull_id != "" and world.launch(profile) != null:
 		_reset_after_launch()
-
-
-## aiw_post, the word t: true while we stay in the dock. The team waits (TeamState.dock_hold_until) once one of its
-## pilots finds GroundRule.BOW_MINIONS or more seen enemy minions round the launch point, no flying ship of ours there,
-## no other computer pilot docked with a hull, and a dead one due within GroundRule.DUE_S: until that one is back plus
-## GroundRule.BOW_AFTER_S, GroundRule.BOW_MOST_S at most. The wait ends for all when the bow is clear of such a wave or
-## the mothership is attacked (hit in the last 3 seconds, or the base alarm), and a pilot waits once in one docking at
-## most. In an outage nobody is held. People and the Admiral are never waited for and never held. Nor is a pilot the
-## call home names or holds at home (TeamWaveCall: aiw_home); the team's wait stays on for the others.
-## With aiw_dock on, that rule stands in for all of this: true, we are in the team's waiting group, which launches
-## once GroundRule.dock_tick() says so. With nobody waiting, no hold running and a free bow nobody joins. Neither does
-## a person or a crew, nor anybody in the free time after a release, once the match is over, or while the mothership
-## cannot launch or is nearly gone: they launch as ever.
-func _wait_for_mate() -> bool:
-	var group := Game.variant_for(profile.team, "aiw_dock") != "off"
-	if profile.role == "admiral" or (not group and Game.variant_for(profile.team, "aiw_post") != "t"):
-		return false
-	var ms := world.mothership(profile.team)
-	if ms == null or not ms.available():
-		return false
-	var ts := world.teams[profile.team]
-	# (aiw_dock: join the team's waiting group, GroundRule.dock_tick() launches it. It goes before the call home's bell
-	# and aiw_post's t.)
-	if group:
-		if profile.is_human or profile.is_crew or world.phase != "play" or ms.hull_frac() < GroundRule.DOCK_HULL or world.time < ts.dock_free_until:
-			return false
-		# (Nobody waits and the bow is free: launch now, in our own turn, so that the match stays the one without the
-		# rule until the rule first acts.)
-		if ts.dock_group.is_empty() and ts.dock_hold_until <= 0.0 and not GroundRule.bow(world, ms)[2]:
-			return false
-		ts.dock_group.append(profile)
-		return true
-	# (The call home goes before the wait.)
-	if ts.waves.holds(profile) or ts.waves.holds_home(profile):
-		return false
-	var on := world.time < ts.dock_hold_until
-	# (The one wait of this docking: a later one is not ours.)
-	if dock_until > 0.0 and not (on and dock_until == ts.dock_hold_until):
-		return false
-	var at := ms.launch_point(2)  # (seat 2's place: the middle of the bow)
-	var wave: Array = []
-	GroundRule.around(world.unit_hash, Unit.K_MINION, at, GroundRule.BOW_R, profile.team, [], wave)
-	if wave.size() < GroundRule.BOW_MINIONS or world.time - ms.last_damage_time < 3.0 or ts.defending(world.time):
-		if on:
-			ts.dock_hold_until = world.time
-		return false
-	if on:
-		dock_until = ts.dock_hold_until
-		return true
-	var mate: PilotProfile = null
-	for p: PilotProfile in world.profiles:
-		if p == profile or p.team != profile.team or p.is_human or p.is_crew or p.role == "admiral":
-			continue
-		if p.state == "docked" and p.hull_id != "":
-			return false
-		if p.state == "dead" and p.respawn_t <= GroundRule.DUE_S and (mate == null or p.respawn_t < mate.respawn_t):
-			mate = p
-	# (A flying ship of ours at the bow already: we would not be alone.)
-	if mate == null or GroundRule.around(world.ship_hash, Unit.K_SHIP, at, GroundRule.BOW_R, profile.team, [], []) > 0:
-		return false
-	ts.dock_hold_until = world.time + minf(mate.respawn_t + GroundRule.BOW_AFTER_S, GroundRule.BOW_MOST_S)
-	dock_until = ts.dock_hold_until
-	aiw_say("pilot.dock", "t", "waits in the dock over launching alone: %d enemy minions at the bow, %s is back in %d seconds" % [wave.size(), mate.callsign, ceili(mate.respawn_t)])
-	return true
-
-
-## One line of the computer pilots' decision log for the rules of the switches aiw_ground and aiw_post.
-func aiw_say(rule: String, word: String, text: String) -> void:
-	var lg := AdmiralLog.of(world)
-	if lg != null and lg.enabled:
-		lg.pilot(profile.team, PilotLog.who_of(self), text, "plan", {"rule": rule, "word": word, "seat": profile.slot})
 
 
 ## The anchored repair bay worth jumping to with the Hyperspace Module, or
@@ -560,13 +414,6 @@ func _reset_after_launch() -> void:
 	fallback_t = 0.0
 	soft_retreat = false
 	recalled = false
-	wave_skip.clear()
-	wave_seen.clear()
-	wave_hold_until = 0.0
-	keep_in = false
-	ground_until = 0.0
-	post_held = false
-	dock_until = 0.0
 	_forget_trip()
 	doomed = false
 	no_gun = false
@@ -575,10 +422,6 @@ func _reset_after_launch() -> void:
 	path = PackedVector2Array()
 	path_goal = Vector2.INF
 	launched_at = world.time
-	# (aiw_shop: this launch ends the far gear trip.)
-	if far_t0 >= 0.0:
-		_end_far_trip(profile.deaths == far_life)
-	far_lost = false
 
 
 # --- flying ------------------------------------------------------------------------------
@@ -586,6 +429,11 @@ func _reset_after_launch() -> void:
 ## A computer flies this ship: a boost starts by itself only where its own limits allow (ShipControls.auto_ok).
 func flies_by_computer() -> bool:
 	return true
+
+
+## Is the ship getting away: the retreat state (SquadronBrain adds its squadron's order Retreat). Energy pools read it.
+func leaving() -> bool:
+	return state == "retreat"
 
 
 ## Every tick while flying (Ship.sim_update() calls it through
@@ -634,8 +482,7 @@ func _think(ship: Ship) -> void:
 	# retreat, with its normal end.
 	if hp < 0.35:
 		soft_retreat = false
-	# (aiw_ground's words n35 and n45 move only this number, never for a crew.)
-	elif state != "retreat" and ship.size_class < Rules.SIZE_LARGE and ship.total_frac() < float(GroundRule.SOFT.get("" if profile.is_crew else Game.variant_for(ship.team, "aiw_ground"), SOFT_RETREAT_BELOW)):
+	elif state != "retreat" and ship.size_class < Rules.SIZE_LARGE and ship.total_frac() < SOFT_RETREAT_BELOW:
 		want_retreat = true
 		soft_retreat = true
 	elif state == "retreat" and soft_retreat and ship.total_frac() >= SOFT_RETREAT_END:
@@ -656,10 +503,6 @@ func _think(ship: Ship) -> void:
 		if hp < 0.5 and profile.kit_count() > 0 and not ship.has_active_kit() and _kit_worth(ship):
 			c.use_kit = true
 	elif state == "retreat":
-		# (A soft retreat that ends in a stop at a bay, the hull not yet at 85: counted by its own name.)
-		if soft_retreat and hp < 0.85 and is_instance_valid(trip_bay) \
-				and ship.global_position.distance_to(trip_bay.global_position) <= float(Structures.REPAIR_BAY["range"]):
-			_count("bay end soft")
 		soft_retreat = false
 		_forget_trip()
 		# (A recalled admiral's ship goes home, not back to the lane.)
@@ -681,15 +524,6 @@ func _think(ship: Ship) -> void:
 				_count("kit cockpit")
 			else:
 				_count("kit " + ["nothing", "breach", "engine", "gun", "armour", "rest"][work[0]])
-	# (aiw_shop: a chance lost is counted once the next camp is chosen; an open far gear trip is broken off when we
-	# are no longer flying home, before a new one can begin.)
-	if camp != null and is_instance_valid(camp):
-		far_camp = camp.get_instance_id()
-		if far_lost and camp.alive:
-			_count("shop_far_missed")
-			far_lost = false
-	if far_t0 >= 0.0 and (state != "home" or profile.deaths != far_life):
-		_end_far_trip(false)
 	# Step 2: is a shopping trip home worth it (PilotShopping)? The admiral's
 	# ship never shops in flight (it shops when AdmiralField launches it), and
 	# a recalled one is already on its way home: nothing sends it back out.
@@ -702,17 +536,6 @@ func _think(ship: Ship) -> void:
 			# (No trip starts while an engine pod is out: ShipSystems.captain_holds().)
 			if home_reason != "" and (ship.parts == null or not ship.parts.captain_holds()):
 				state = "home"
-				if shopping.far_trip:
-					far_t0 = world.time
-					far_life = profile.deaths
-					far_spent = 0.0
-					far_lost = false
-					far_used = far_camp
-					_count("shop_far_trips")
-			# (A chance is a fallen camp we still hold; is_same: a freed camp is not null either.)
-			elif home_reason == "" and not is_same(camp, null) and (far_used == 0 or far_used != far_camp) and shopping.far_chance(ship):
-				far_lost = true
-				far_used = far_camp
 	elif state == "home" and world.teams[ship.team].siege_lane != "" and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
 		# A siege started while we were flying home to shop (big ships and
 		# bombers only): join it instead.
@@ -738,16 +561,11 @@ func _think(ship: Ship) -> void:
 	if state == "lane" or (state == "jungle" and goals.opening_active()):
 		consider_fallback(ship)
 	intent = ""
-	# (Only the lane think below may hold again: aiw_hunt's word b, and aiw_ground.)
-	wave_hold = false
-	ground_run = false
-	keep_word = ""
-	keep_brake = false
 	# Step 5: evading a turret (unless retreating anyway): aim for a point
 	# 2,600 from the turret, on our side of it, and shoot nothing.
 	if evade_t > 0.0 and state != "retreat":
 		var away := (ship.global_position - evade_from).normalized()
-		goal = evade_goal(ship, evade_from + away * 2600.0)
+		goal = evade_from + away * 2600.0
 		target = null
 		lock_target = null
 		systems.set_energy_and_shields(ship)
@@ -765,41 +583,12 @@ func _think(ship: Ship) -> void:
 			_:
 				goals.think_lane(ship)
 	# Feature hooks (World.pilot_think_hooks; none unless a feature is on):
-	# they may change the goal and the target chosen above. A goal set here ends a hold and a run: it is an order's.
-	var held_goal := goal
+	# they may change the goal and the target chosen above.
 	for f: Callable in world.pilot_think_hooks:
 		f.call(ship, self)
-	if goal != held_goal:
-		wave_hold = false
-		ground_run = false
 	# Step 7: set the energy routing and shield focus (PilotSystems), then Vent (PilotVent).
 	systems.set_energy_and_shields(ship)
 	vent.think(ship)
-
-
-## Where to step away to from the turret at evade_from: `straight` (2,600 away from it), unless it is a turret of a
-## pair (the switch TurretData.PAIR): straight away would end beside its partner, so then it is a point of the lane
-## line, 2,600 or more from it and from a standing partner, on the ship's own side of the pair (never between the two):
-## back toward our end, or, for a ship already beyond the pair, on toward the enemy's end.
-func evade_goal(ship: Ship, straight: Vector2) -> Vector2:
-	if not TurretData.pair_on():
-		return straight
-	for n: ResourceNode in world.nodes:
-		if not n.is_pair() or evade_from not in n.slot_pos:
-			continue
-		var both: Array = [evade_from]
-		for t in n.slots:
-			if t != null and is_instance_valid(t) and t.alive:
-				both.append((t as Node2D).global_position)
-		var pts := PackedVector2Array(MapLayout.LANES[n.lane]["points"])
-		var home := MapLayout.mothership_pos(ship.team)
-		# Is our end of this lane its first point, and does the ship stand past the pair seen from that end?
-		var ours_first := home.distance_to(pts[0]) <= home.distance_to(pts[pts.size() - 1])
-		var past := float(Util.project_on_polyline(ship.global_position, pts)["s"]) - float(Util.project_on_polyline(n.slot_pos[0], pts)["s"])
-		var beyond := past > 0.0 if ours_first else past < 0.0
-		var theirs := pts[pts.size() - 1] if ours_first else pts[0]
-		return AdmiralPosture.back_along_lane(ship.global_position, both, 2600.0, theirs if beyond else home)
-	return straight
 
 
 ## The damage reasons of one think (HurtRule): may turn `want_retreat` on (a reason to go home, kept until the ship
@@ -834,29 +623,16 @@ func _forget_trip() -> void:
 	bay_wait = -1
 	bay_waited = 0
 	bay_left = null
-	bay_struck = null
-	bay_clock = -1.0
-	bay_kept = false
 
 
-## (aiw_shop.) End the open far gear trip and count it: what it spent on gear, or an empty one, and, when it
-## `launched` again in the same life, its whole seconds from start to launch.
-func _end_far_trip(launched: bool) -> void:
-	_count("shop_far_spent", roundi(far_spent))
-	_count("shop_far_empty", int(far_spent <= 0.0))
-	_count("shop_far_s", int(world.time - far_t0) if launched else 0)
-	far_t0 = -1.0
-
-
-## Count `n` (one, unless told otherwise) of kind `key` in hurt_count.
-func _count(key: String, n: int = 1) -> void:
-	hurt_count[key] = int(hurt_count.get(key, 0)) + n
+## Count one decision of kind `key` in hurt_count.
+func _count(key: String) -> void:
+	hurt_count[key] = int(hurt_count.get(key, 0)) + 1
 
 
 ## Fall back for 4 seconds because of damage (`cause`, "gun" or "tail"); a new fall-back is counted.
 func _fall_back(cause: String) -> void:
-	# (While aiw_ground holds us its think clears the timer each time: that is no new fall-back.)
-	if fallback_t <= 0.0 and world.time >= ground_until:
+	if fallback_t <= 0.0:
 		_count("fall " + cause)
 	fallback_t = 4.0
 

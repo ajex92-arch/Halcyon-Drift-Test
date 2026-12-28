@@ -29,6 +29,8 @@ extends Node2D
 ##     shows has changed (_look_key(): the holder, the site's state, each rock's ore, the
 ##     turrets standing, the zoom) and only while the node is near the camera's view
 ##     (ViewCull), not on every tick.
+##   - Out of sight: while the viewing team does not see the node (seen_by()), its rocks' arcs and dots show the ore as
+##     that team last saw it (StructureMemory.ore_seen(); full for a node it never saw), and no figure is shown.
 ##   - The figure: every ore node shows one figure "X/Y" under its ring, close up only. X is how
 ##     many of the viewer's team's drones are going to or mining at the node. Y is the most
 ##     drones the node supports without running dry (its breakeven): the ore it grows back each
@@ -39,10 +41,6 @@ extends Node2D
 ##     (never the colour alone). Pulling the camera out fades the figure away (figure_alpha) and
 ##     the whole node takes a faint tint in the same colour (tint_alpha); the triangle stays at
 ##     every zoom. The figure shows for the viewer's team only (none for a spectator).
-##   - Home fields (kind "home", only with the tuned number "home_fields"): a small field beside
-##     each mothership with no turret slot. It has a stock and a refill of its own (not the value's),
-##     a drone cuts slower there ("home_cut"), only so many free drones pick it (its room, see
-##     WorldMining), its drones fly straight, and its ring is small.
 ## It is not a Unit: it extends Node2D (a plain 2D thing in the scene), so
 ## it can't be shot and has no sim_update(); World calls tick() instead.
 ## Distances are in world units (1 world unit is about one pixel at normal
@@ -83,8 +81,6 @@ const FIGURE_GONE_VIEW_W := 5000.0
 const TINT_ALPHA := 0.22
 ## The haul is worked out again only when the drop-off point has moved more than this many world units.
 const HAUL_REDO := 100.0
-## The radius of a home field's ring (world units), in place of MapLayout.NODE_RADIUS.
-const HOME_RING_R := 300.0
 
 ## Its id, used to find it (World.node_by_id) and in drone orders.
 var node_id := ""
@@ -103,8 +99,6 @@ var side := -1
 var lane := "mid"
 ## Richness multiplier for ore per rock and ore regrowth (1.0 = normal).
 var value := 1.0
-## Which home field this is: "a" or "b"; "" for every other node.
-var home := ""
 ## The game world it belongs to.
 var world: World = null
 ## Where each turret slot is (world positions).
@@ -124,15 +118,13 @@ var ore_max: PackedFloat32Array = PackedFloat32Array()
 ## No turret can be built here until this match time, in seconds
 ## (TurretData.REBUILD_LOCK after one is destroyed).
 var rebuild_lock_until := 0.0
-## The same for each slot by itself (one entry per slot). Read only at a pair (is_pair()), whose two turrets are
-## locked each for itself; everywhere else rebuild_lock_until counts.
-var slot_lock_until: PackedFloat64Array = PackedFloat64Array()
 ## The site's record: its id, name, kind, build circle, clear window and state
 ## (see TurretSite). Made by setup().
 var site: TurretSite = null
 ## What the picture last drawn showed (see _look_key()); empty before the first drawing.
 var _look := PackedInt32Array()
-## What the last drawing showed of the node's numbers: the tint, the figure's words ("" for none) and the danger triangle.
+## What the last drawing showed of the node's numbers: the tint, the figure's words ("" for none) and the danger triangle;
+## after a first drawing also "ore" (each rock's share) and "dots" (each rock's colour).
 var drawn := {"tint": false, "figure": "", "danger": false}
 ## The last haul worked out for each team (team -> {"at": the drop-off point it was worked out for, "len": the route length}).
 var _hauls := {}
@@ -160,14 +152,11 @@ func setup(w: World, info: Dictionary) -> void:
 	# One empty entry per turret slot.
 	slot_pos = info["slot_pos"]
 	slots.resize(slot_pos.size())
-	slot_lock_until.resize(slot_pos.size())
-	slot_lock_until.fill(0.0)
-	home = str(info.get("home", ""))
-	# Every rock starts full: ORE_PER_ROCK x value; a home field's rocks share its own stock.
+	# Every rock starts full: ORE_PER_ROCK x value.
 	for r: Dictionary in info["ore"]:
 		ore_pos.append(r["pos"])
 		ore_r.append(float(r["r"]))
-		var amount := rock_ore(value) if home == "" else float(Rules.tune("home_stock", Rules.HOME_STOCK)) / float((info["ore"] as Array).size())
+		var amount := rock_ore(value)
 		ore.append(amount)
 		ore_max.append(amount)
 	# Draw the node below the units.
@@ -191,27 +180,6 @@ static func scaled_value(map_value: float) -> float:
 	return map_value * float(Rules.tune("node_value_scale", 1.0))
 
 
-## Ore the whole of this home field grows back a second ("home_a_refill" or "home_b_refill").
-func home_refill() -> float:
-	return float(Rules.tune("home_a_refill", Rules.HOME_A_REFILL) if home == "a" else Rules.tune("home_b_refill", Rules.HOME_B_REFILL))
-
-
-## The most free drones that pick this home field ("home_a_room" or "home_b_room").
-func room() -> int:
-	return int(Rules.tune("home_a_room", Rules.HOME_A_ROOM) if home == "a" else Rules.tune("home_b_room", Rules.HOME_B_ROOM))
-
-
-## Times a drone's cutting speed here: "home_cut" at a home field, else 1. The drone cuts by it and numbers() counts
-## by it, so the figure and the income agree.
-func cut_factor() -> float:
-	return float(Rules.tune("home_cut", Rules.HOME_CUT)) if home != "" else 1.0
-
-
-## The radius of the ring drawn round this node and of the ring of the picked field.
-func ring_radius() -> float:
-	return HOME_RING_R if home != "" else MapLayout.NODE_RADIUS
-
-
 ## The team holding this node (it has a live turret here), or -1 for
 ## nobody.
 func owner_team() -> int:
@@ -230,34 +198,11 @@ func turret_count(team: int) -> int:
 	return n
 
 
-## Is this a lane site with a pair of turrets: two slots, one on each side of the lane line (TurretData.PAIR)?
-func is_pair() -> bool:
-	return slot_pos.size() == 2 and MapLayout.is_lane_site_kind(node_kind)
-
-
-## Does slot `i` hold a live turret?
-func _slot_taken(i: int) -> bool:
-	var t = slots[i]
-	return t != null and is_instance_valid(t) and t.alive
-
-
-## The match time until which nothing can be built here for a lost turret's sake. At a pair it is the soonest end
-## among the slots with no live turret (0 when both stand); everywhere else the node's one lock.
-func lock_until() -> float:
-	if not is_pair():
-		return rebuild_lock_until
-	var soonest := INF
-	for i in slots.size():
-		if not _slot_taken(i):
-			soonest = minf(soonest, slot_lock_until[i])
-	return 0.0 if soonest == INF else soonest
-
-
-## The first slot with no live turret (an index), or -1 if all are taken. At a pair a slot still locked is passed by.
+## The first slot with no live turret (an index), or -1 if all are taken.
 func free_slot() -> int:
-	var pair := is_pair()
 	for i in slots.size():
-		if not _slot_taken(i) and not (pair and world.time < slot_lock_until[i]):
+		var t = slots[i]
+		if t == null or not is_instance_valid(t) or not t.alive:
 			return i
 	return -1
 
@@ -269,16 +214,13 @@ func build_blocker(team: int, ttype: String) -> String:
 		return "That turret site belongs to the enemy team"
 	if node_kind == "jungle_team" and side != team:
 		return "That jungle node belongs to the enemy team"
-	var lock := lock_until()
-	if world.time < lock:
-		return "A turret was just destroyed here: no building for %ds" % int(ceil(lock - world.time))
+	if world.time < rebuild_lock_until:
+		return "A turret was just destroyed here: no building for %ds" % int(ceil(rebuild_lock_until - world.time))
 	if ttype == "torp" and node_kind not in TurretData.TORP_SITE_KINDS:
 		return "Torpedo turrets only go at the inner and inhibitor sites near our mothership"
 	var holder := owner_team()
 	if holder >= 0 and holder != team:
 		return "The enemy has turrets here"
-	if slots.is_empty():
-		return "No turret can stand here"  # DRAFT: a home field has no slot
 	if free_slot() < 0:
 		return "Every turret slot here is taken"
 	# An enemy pilot ship or minion within the site's build circle.
@@ -388,10 +330,10 @@ func numbers(team: int, view: bool = false) -> Dictionary:
 	for d in world.mining_drones:
 		if d.team == team and d.node_id == node_id:
 			drones += 1
-	var refill := regen_per_second(value) * float(ore.size()) if home == "" else home_refill()
+	var refill := regen_per_second(value) * float(ore.size())
 	var spec: Dictionary = Structures.MINING_DRONE
 	var capacity := float(spec["capacity"]) * (1.0 + world.teams[team].mining_capacity)
-	var draw := trip_draw(capacity, float(spec["mine_rate"]) * cut_factor(), float(spec["speed"]), _haul(team, view))
+	var draw := trip_draw(capacity, float(spec["mine_rate"]), float(spec["speed"]), _haul(team, view))
 	var ore_max_total := total_ore_max()
 	return {
 		"drones": drones,
@@ -403,8 +345,7 @@ func numbers(team: int, view: bool = false) -> Dictionary:
 
 
 ## How far a drone of `team` flies from this node to its drop-off point, in world units: the length
-## of the route it flies (the same route call as MiningDrone, over the jungle roads; the straight line for a home
-## field within Rules.HOME_STRAIGHT of the point, as its drones fly it). Kept per team
+## of the route it flies (the same route call as MiningDrone, over the jungle roads). Kept per team
 ## and worked out again only when the drop-off point has moved more than HAUL_REDO: in _hauls, or with `view` true
 ## (the screen's calls) in _hauls_view, so the screen never changes the haul the game's rules read.
 func _haul(team: int, view: bool = false) -> float:
@@ -413,9 +354,7 @@ func _haul(team: int, view: bool = false) -> float:
 	var kept: Dictionary = cache.get(team, {})
 	if not kept.is_empty() and (kept["at"] as Vector2).distance_to(drop) <= HAUL_REDO:
 		return float(kept["len"])
-	var route := PackedVector2Array()
-	if home == "" or drop.distance_to(global_position) > Rules.HOME_STRAIGHT:
-		route = world.map.route.path(drop, global_position, true)
+	var route := world.map.route.path(drop, global_position, true)
 	var length := 0.0
 	if route.size() < 2:
 		length = drop.distance_to(global_position)
@@ -466,7 +405,7 @@ func take_ore(i: int, amount: float) -> float:
 ## every tick. (The picture is asked for in _process(), not here: a frame can hold
 ## several ticks.)
 func tick(dt: float) -> void:
-	var regen := regen_per_second(value) * dt if home == "" else home_refill() / float(maxi(1, ore.size())) * dt
+	var regen := regen_per_second(value) * dt
 	for i in ore.size():
 		ore[i] = minf(ore_max[i], ore[i] + regen)
 	site.update(self, world.tick_count)
@@ -489,20 +428,19 @@ func _process(_dt: float) -> void:
 
 ## What _draw() shows, as a list of whole numbers that changes when the picture must: who
 ## holds the node and who is looking, the site's state (its build or lock progress in 64ths),
-## each rock's ore in 128ths (and whether it is dry), whether each slot has a live turret, and
+## each rock's ore in 128ths (and whether it is dry), whether each slot is shown taken (StructureMemory), and
 ## the camera zoom in steps of 2%. The last five entries are what the figure shows: the fullness
 ## band, X, Y, how strongly the figure shows in 20ths, and 1 when the danger triangle shows
 ## (-1, -1, -1, 0, 0 when the viewer has no figure: a spectator, or a node with no rocks).
 func _look_key() -> PackedInt32Array:
 	var v := SiteMarks.view(world, self, world.viewer_team)
 	var z := _px()
-	var key := PackedInt32Array([owner_team(), world.viewer_team, String(v["state"]).hash(), int(v["team"]), int(v["left"]), int(float(v["progress"]) * 64.0), int(v["p0"]) * 16 + int(v["p1"]), int(floor(log(z) / 0.0198))])
-	for i in ore.size():
-		var left := ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0
-		key.append(int(left * 128.0) + (1024 if left > 0.05 else 0))
-	for t in slots:
-		key.append(1 if (t != null and is_instance_valid(t) and t.alive) else 0)
+	var key := PackedInt32Array([StructureMemory.holder_of(world, self), world.viewer_team, String(v["state"]).hash(), int(v["team"]), int(v["left"]), int(float(v["progress"]) * 64.0), int(v["p0"]) * 16 + int(v["p1"]), int(floor(log(z) / 0.0198))])
 	var nums := screen_numbers()
+	for left: float in _shown_shares(nums):
+		key.append(int(left * 128.0) + (1024 if left > 0.05 else 0))
+	for i in slots.size():
+		key.append(1 if StructureMemory.slot_taken(world, self, i) else 0)
 	if nums.is_empty():
 		key.append_array(PackedInt32Array([-1, -1, -1, 0, 0]))
 	else:
@@ -522,9 +460,31 @@ func _look_key() -> PackedInt32Array:
 func screen_numbers() -> Dictionary:
 	var team := world.viewer_team
 	var nums := numbers(team, true)
-	if team >= 0 and not FogOff.is_on() and not _worked_by(team) and not world.vision.is_visible(team, global_position):
+	if not seen_by(team):
 		return {}
 	return nums
+
+
+## Does `team` see this node now, for its screen: with no team watching (`team` below 0), with No fog, while a drone of
+## its own works it (_worked_by) or while the node is in its sight. Reads only.
+func seen_by(team: int) -> bool:
+	return team < 0 or FogOff.is_on() or _worked_by(team) or world.vision.is_visible(team, global_position)
+
+
+## Each rock's share of its ore left right now, 0 to 1. Reads only.
+func ore_shares() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in ore.size():
+		out.append(ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0)
+	return out
+
+
+## The shares the screen draws: the live ones with no team watching or while it has the node's numbers (`nums`, from
+## screen_numbers()), else as its team last saw them (StructureMemory.ore_seen()).
+func _shown_shares(nums: Dictionary) -> PackedFloat32Array:
+	if world.viewer_team < 0 or not nums.is_empty():
+		return ore_shares()
+	return StructureMemory.ore_seen(world, world.viewer_team, self)
 
 
 ## Does a drone of `team` work this node: it is mining here, or flying home with what it cut here (so the node's picture
@@ -540,7 +500,7 @@ func _worked_by(team: int) -> bool:
 ## its drones cannot use, unless one of them is on it all the same: the figure would be worked out with a haul that never
 ## happens.
 func shows_figure(viewer: int) -> bool:
-	if viewer < 0 or (node_kind != "jungle_team" and node_kind != "home") or side == viewer:
+	if viewer < 0 or node_kind != "jungle_team" or side == viewer:
 		return true
 	return int(numbers(viewer, true).get("drones", 0)) > 0
 
@@ -582,13 +542,10 @@ func _draw() -> void:
 	# word under the node, 120 outside the node's radius; a plain site draws neither.
 	# `r` is that distance (it also places the tint and the figure), and `col` the
 	# holder's colour (or neutral grey) of the empty-slot circles below.
-	var holder := owner_team()
+	var holder := StructureMemory.holder_of(world, self)
 	var col := Palette.team(holder) if holder >= 0 else Palette.NEUTRAL
-	var r := MapLayout.NODE_RADIUS + 120.0 if home == "" else HOME_RING_R
+	var r := MapLayout.NODE_RADIUS + 120.0
 	var v := SiteMarks.view(world, self, world.viewer_team)
-	# A home field is small and marked by a thin ring of its own.
-	if home != "":
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 48, Palette.with_alpha(col, 0.55), 2.0 * _px(), true)
 	if String(v["state"]) != SiteMarks.PLAIN:
 		if String(v["state"]) == TurretSite.BUILDING or String(v["state"]) == TurretSite.CONTESTED or String(v["state"]) == TurretSite.LOCKED:
 			SiteMarks.draw_ring(self, Vector2.ZERO, r, v, 6.0, _px(), true)
@@ -599,7 +556,7 @@ func _draw() -> void:
 	var px := _px()
 	var nums := screen_numbers()
 	var band := -1
-	drawn = {"tint": false, "figure": "", "danger": false}
+	drawn = {"tint": false, "figure": "", "danger": false, "open": []}
 	if not nums.is_empty():
 		band = fullness_band(float(nums["fullness"]))
 		draw_circle(Vector2.ZERO, r, Palette.with_alpha(band_color(band), tint_alpha(_view_w())))
@@ -610,17 +567,22 @@ func _draw() -> void:
 	# Step 2: each rock: a dot (dry-coloured at 5% ore or less) and an arc
 	# around it showing how much ore is left, starting at the top and going
 	# clockwise.
+	var shares := _shown_shares(nums)
+	var dots: Array = []
 	for i in ore_pos.size():
 		var local := ore_pos[i] - global_position
-		var left := ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0
-		draw_circle(local, ore_r[i] * 0.55, Palette.ORE_ROCK if left > 0.05 else Palette.ORE_DRY)
+		var left := shares[i]
+		dots.append(Palette.ORE_ROCK if left > 0.05 else Palette.ORE_DRY)
+		draw_circle(local, ore_r[i] * 0.55, dots[i])
 		draw_arc(local, ore_r[i] + 14.0, -PI / 2.0, -PI / 2.0 + TAU * left, 24, Palette.with_alpha(Palette.ORE, 0.8), 4.0, true)
-	# Step 3: a faint circle on every slot without a live turret.
+	drawn["ore"] = shares
+	drawn["dots"] = dots
+	# Step 3: a faint circle on every slot the screen takes to have no turret (an enemy node's: as last seen).
 	for i in slot_pos.size():
 		var sp := slot_pos[i] - global_position
-		var t = slots[i]
-		if t == null or not is_instance_valid(t) or not t.alive:
+		if not StructureMemory.slot_taken(world, self, i):
 			draw_arc(sp, 70.0, 0.0, TAU, 24, Palette.with_alpha(col, 0.35), 3.0, true)
+			drawn["open"].append(i)
 	# Step 4: the figure "X/Y" under the ring (below the node's word when it has one), in the fullness
 	# colour, fading out as the camera pulls out; and, at every zoom, the danger triangle just above
 	# the ring while the node is in the low band (never colour alone). Nothing for a viewer with no figure,

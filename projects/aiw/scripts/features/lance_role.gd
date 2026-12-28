@@ -167,8 +167,6 @@ static func hunt(brain: PilotAI, ship: Ship) -> void:
 	brain.lock_target = prey
 	brain.intent = "prey"
 	brain.goal = prey.global_position - Vector2.from_angle(prey.rotation) * (prey.radius + TAIL_GAP)
-	# (The hunt's goal ends a hold of the waves' rule, switch aiw_hunt.)
-	brain.wave_hold = false
 
 
 ## The approach (see HOW IT WORKS, part 3): called by LanceRoleCombat after
@@ -199,6 +197,7 @@ static func steer_behind(brain: PilotAI, ship: Ship) -> void:
 	c.aim_point = prey.global_position
 	c.forward = 1.0
 	c.strafe = 0.0
-	c.boost = ship.can_boost and ship.energy.fraction() > 0.3
+	# (The Lance's own share, 0.3: of the main pool with the energy pools, which also bars it in a Vent; else of the battery.)
+	c.boost = ship.can_boost and not PilotFlight.vent_bars_boost(ship) and ship.main_energy().fraction() > 0.3
 	c.fire = false
 	c.special = false

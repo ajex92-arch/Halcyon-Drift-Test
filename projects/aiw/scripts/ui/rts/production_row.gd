@@ -86,7 +86,7 @@ func setup() -> void:
 	_danger = DangerMark.new(9.0)
 	_danger.visible = false
 	add_child(_danger)
-	_repeat = _button("R", "Repeat: when this hull is done and there is room, the same order is queued again.", func() -> void: repeat_pressed.emit())
+	_repeat = _button("R", repeat_tip(1), func() -> void: repeat_pressed.emit())
 	_hold = _button("H", "Hold: stop this order and keep what it has paid and built. Click again to go on.", func() -> void: hold_pressed.emit())
 	_cancel = _button("x", "Cancel this order.", func() -> void: cancel_pressed.emit())
 	_cancel.button_down.connect(func() -> void: cancel_down.emit())
@@ -190,7 +190,17 @@ static func seat_tag(d: Dictionary) -> String:
 	return " · deputy" if int(d.get("seat", Rules.ADMIRAL_SEAT)) == OrderKinds.DEPUTY_SEAT else ""
 
 
+## The tip on a row's R. `back` is how many orders of the row's hull come back while R is lit: those that repeat
+## (Production.repeating_items()), and one when only plain buys' rows are left. It speaks of the hull, not of the row, so two
+## lit rows never promise one order each. DRAFT words: the designer decides them.
+static func repeat_tip(back: int) -> String:
+	if back > 1:
+		return "Repeat: %d orders of this hull come back, in all, as their ships are finished and there is room." % back
+	return "Repeat: ONE order of this hull comes back when a ship of it is finished and there is room, however many of its rows show R."
+
+
 ## Write snapshot `d`: {n, name, price, state, danger, frac (0..1), kind, held, started, picked, can_repeat, repeat, up_ok, down_ok, pending, sure,
+## back (optional: repeat_tip()'s number, 1 when absent),
 ## refit (optional: true for the rebuild of a docked squadron, whose cancel button reads "Launch now"), ship (optional: true for
 ## a ship item that takes a first order) and first (optional: that order's word, "" for none)}.
 func show_data(d: Dictionary) -> void:
@@ -234,6 +244,7 @@ func show_data(d: Dictionary) -> void:
 	_danger.position = Vector2(24.0, 13.0)
 	_danger.size = Vector2(11.0, 11.0)
 	_repeat.visible = bool(d["can_repeat"])
+	_repeat.tooltip_text = repeat_tip(int(d.get("back", 1)))
 	_repeat.theme_type_variation = &"RtsRowPicked" if bool(d["repeat"]) else &"RtsCell"
 	_hold.text = ">" if bool(d["held"]) else "H"
 	_hold.tooltip_text = "Resume: go on with this order." if bool(d["held"]) else "Hold: stop this order and keep what it has paid and built. Click again to go on."

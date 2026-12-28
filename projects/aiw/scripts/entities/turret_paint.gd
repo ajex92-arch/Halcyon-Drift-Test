@@ -77,8 +77,8 @@ static func set_on(is_on: bool) -> void:
 	_on = is_on
 
 
-## The weapon class of mount `m` ("pd", "flak", "light", "heavy", "ion", "tail",
-## "torp" or "missile"): from its weapon id, else from its weapon kind.
+## The weapon class of mount `m` ("pd", "flak", "light", "heavy", "ion", "tail"
+## or "torp"): from its weapon id, else from its weapon kind.
 static func class_of(m: WeaponMount) -> String:
 	var cls: String = TurretShapes.CLASS_BY_WEAPON.get(m.weapon_id, "")
 	if cls == "":
@@ -260,15 +260,16 @@ static func draw_mounts(ci: CanvasItem, ship: Ship, k: float, u: float, px: floa
 	flush_batch(ci, batch)
 
 
-## Draw every head of a structure's guns (`mounts`: its WeaponMounts) on `ci` (the
-## structure's Visual node, whose _draw() is running), in the style of `team`.
+## Draw every head of a structure's guns (`mounts`: its WeaponMounts, or for a remembered
+## structure one {"cls", "offset", "angle" (in the world)} a turning gun, StructureMemory) on `ci`
+## (the structure's Visual node or the memory's picture, whose _draw() is running), in the style of `team`.
 ## `size` is world units per turret unit, `px` the world units per screen pixel,
 ## `rot` the structure's turn and `alpha` how solid (a tower still being built is
 ## faded). A fixed gun gets no head. Heads too small to read on the screen are
 ## left out, and the point-defense ones are drawn last. `kicks` (the structure's
 ## GunKick, already told about this frame's guns) says which guns have just fired;
-## without it no head kicks. A weapon with a HEAD_SCALE (a lane turret's battery) is drawn at it times `bat`.
-static func draw_unit_mounts(ci: CanvasItem, mounts: Array, team: int, size: float, px: float, rot: float, alpha: float = 1.0, kicks: GunKick = null, bat: float = 1.0) -> void:
+## without it no head kicks.
+static func draw_unit_mounts(ci: CanvasItem, mounts: Array, team: int, size: float, px: float, rot: float, alpha: float = 1.0, kicks: GunKick = null) -> void:
 	if not _on:
 		return
 	var seen := kicks != null and kicks.ages.size() >= mounts.size()
@@ -277,15 +278,25 @@ static func draw_unit_mounts(ci: CanvasItem, mounts: Array, team: int, size: flo
 	var batch := begin_batch()
 	for last: bool in [false, true]:
 		for i in mounts.size():
-			var m: WeaponMount = mounts[i]
-			if m.mount_type == WeaponMount.FIXED:
-				continue
-			var cls := class_of(m)
+			var cls := ""
+			var at := Vector2.ZERO
+			var ang := 0.0
+			if mounts[i] is WeaponMount:
+				var m: WeaponMount = mounts[i]
+				if m.mount_type == WeaponMount.FIXED:
+					continue
+				cls = class_of(m)
+				at = m.offset
+				ang = m.world_angle()
+			else:
+				var gun: Dictionary = mounts[i]
+				cls = gun["cls"]
+				at = gun["offset"]
+				ang = gun["angle"]
 			if (cls == "pd") != last:
 				continue
 			var rec := turret(cls, team)
-			var head: float = size * (float(TurretShapes.HEAD_SCALE[m.weapon_id]) * bat if TurretShapes.HEAD_SCALE.has(m.weapon_id) else 1.0)
-			if float(rec["extent"]) * head / px < STRUCTURE_MIN_PX:
+			if float(rec["extent"]) * size / px < STRUCTURE_MIN_PX:
 				continue
 			# How far the gun kicked back after its last shot (0 when it sits still).
 			var kick := 0.0
@@ -295,9 +306,9 @@ static func draw_unit_mounts(ci: CanvasItem, mounts: Array, team: int, size: flo
 				kick = GunKick.turret_back(cls, age)
 				flash = GunKick.is_flash(age)
 			if batched:
-				_add_to_batch(batch, rec, m.offset.rotated(rot), m.world_angle(), head, px, 0.0, kick, flash)
+				_add_to_batch(batch, rec, at.rotated(rot), ang, size, px, 0.0, kick, flash)
 			else:
-				draw_turret(ci, rec, m.offset.rotated(rot), m.world_angle(), head, px, alpha, 0.0, kick, flash)
+				draw_turret(ci, rec, at.rotated(rot), ang, size, px, alpha, 0.0, kick, flash)
 	if batched:
 		flush_batch(ci, batch)
 

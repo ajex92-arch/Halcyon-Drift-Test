@@ -24,7 +24,7 @@ extends Node
 ##   fun_probe_wings.gd       wingmen, crews and Fighters (only with --fun-wings, line WINGS_JSON)
 ##   fun_probe_drift.gd       the computer Fighters' drifts (only with --fun-drift, line DRIFT_JSON)
 ##   fun_probe_aiw.gd         the AI week's numbers, for each team apart ("aiw"; its own time: line AIW_COST)
-##   bigtrips_part.gd         the big ships' trips from lane to lane ("big_trips", line BIG_COST; where the roads' part is)
+##   fun_probe_pools.gd       the energy pools (only with --fun-pools, line POOLS_JSON)
 ##   fun_stats.gd             small maths helpers (median, correlation)
 ## This file starts them, feeds them the game's events and runs their
 ## timers: every tick (TTK hits, treasury changes), every second, every
@@ -77,8 +77,6 @@ extends Node
 ## finished each research. It only reads.
 ## DRONES {...}: one more line at the end of every match (drones_line()): each team's mining drones paid for, given free
 ## and lost. A team's starting drones are in neither of the first two.
-## DRONEROAD {...}: the line after it (drone_road_line()): where each team's drones were lost, their ore a minute and the
-## counters of the safe way (the rule "drone_safe").
 ## --plan-order=<0|1>:<rush|balanced> (a test-only option) gives that team's computer Admiral a fixed build order;
 ## --cap-readings (bare or =on) adds the CAPA_ lines: what each team and pilot waited for on the way to a capital ship.
 ## --post-kill=<0|1>:<second> (a test-only option) destroys that team's middle post at that match second;
@@ -139,13 +137,8 @@ const WingsPart := preload("res://tests/lib/fun_probe_wings.gd")
 const DriftPart := preload("res://tests/lib/fun_probe_drift.gd")
 ## The AI week's numbers, for each team apart.
 const AiwPart := preload("res://tests/lib/fun_probe_aiw.gd")
-## The jungle roads' numbers (only with the switch "jungle_roads" on for a team, or with --roads-count).
-const RoadsPart := preload("res://tests/lib/roads_part.gd")
-var roads: RoadsPart
-## The big ships' trips (made only where the roads' part is).
-const BigTripsPart := preload("res://tests/lib/bigtrips_part.gd")
-## Null without the roads' switch or --roads-count.
-var bigtrips: BigTripsPart
+## The energy pools' meter (only with --fun-pools; prints POOLS_JSON).
+const PoolsPart := preload("res://tests/lib/fun_probe_pools.gd")
 ## The FUN_JSON format version (v1 had no such field).
 const VERSION := 2
 ## The default match time (seconds) of the FUN_JSON30 snapshot: 30:00.
@@ -195,6 +188,8 @@ var drift: DriftPart
 var aiw: AiwPart
 ## The wall clock (milliseconds) when watching began, for the AIW_COST line.
 var _wall_ms := 0
+## The energy pools' meter.
+var pools_meter: PoolsPart
 ## Seconds since its last watch.
 var _t_cap := 0.0
 ## Seconds since the last post reading.
@@ -260,12 +255,9 @@ func setup(w: World) -> void:
 	drift = DriftPart.new()
 	drift.start(world)
 	aiw = AiwPart.new()
-	if Game.opt("roads-count") != null or Game.variant_for(0, "jungle_roads") == "on" or Game.variant_for(1, "jungle_roads") == "on":
-		roads = RoadsPart.new()
-		roads.start(world)
-		bigtrips = BigTripsPart.new()
-		bigtrips.start(world)
 	_wall_ms = Time.get_ticks_msec()
+	pools_meter = PoolsPart.new()
+	pools_meter.start(world)
 	# Step 3: the game's events. (A "signal" is a message the game sends;
 	# Godot calls each connected function with its values.)
 	Events.unit_killed.connect(_on_unit_killed)
@@ -295,8 +287,8 @@ func _on_unit_killed(u: Node, info: RefCounted) -> void:
 	wings.on_unit_killed(unit, d)
 	drift.on_unit_killed(unit)
 	aiw.on_unit_killed(world, unit, d)
-	if bigtrips != null:
-		bigtrips.on_unit_killed(unit)
+	if pools_meter.on:
+		pools_meter.on_unit_killed(unit)
 	if unit.kind == Unit.K_SHIP:
 		var s := unit as Ship
 		ttk.on_death(world, s)
@@ -356,9 +348,6 @@ func _physics_process(dt: float) -> void:
 	hurt.sample(world)
 	# The AI week's numbers: launches on every tick, the rest every quarter second.
 	aiw.tick(world)
-	if roads != null:
-		roads.tick(dt)
-		bigtrips.tick(dt)
 	# Once a second: every pilot's bucket, strain, the motherships' first
 	# hull damage and the sieges.
 	_t_sec += dt
@@ -394,6 +383,7 @@ func _physics_process(dt: float) -> void:
 	post.tick(world)
 	wings.tick(dt)
 	drift.tick(dt)
+	pools_meter.tick()
 	access.tick(world)
 	_t_cap += dt
 	if _t_cap >= 1.0:
@@ -421,10 +411,6 @@ func _physics_process(dt: float) -> void:
 		print("FUN_JSON " + JSON.stringify(_results(ms, secs)))
 		print("ECON_E1 " + JSON.stringify(economy.econ_report(world)))
 		print(drones_line(world))
-		print(drone_road_line(world))
-		# A match stopped by the cap has no SUMMARY, so its closing line of the blocked squadrons is printed here.
-		if world.phase == "play":
-			print(MainReport.blocked_line(world))
 		_end_lines()
 		get_tree().quit()
 
@@ -438,19 +424,6 @@ static func drones_line(w: World) -> String:
 	return "DRONES {\"paid\":[%d,%d],\"free\":[%d,%d],\"lost\":[%d,%d]}" % [a.drones_paid, c.drones_paid, a.drones_free, c.drones_free, a.drones_lost, c.drones_lost]
 
 
-## The DRONEROAD line: each team's counters of the safe way (TeamState.drone_road), as [Aurelian, Cinder], and the ore
-## its drones brought home each minute (`ore_min`). It only reads.
-static func drone_road_line(w: World) -> String:
-	var out := {}
-	for key: String in ["lost_out", "lost_home", "lost_field", "ore_min", "road_s", "changes", "wait_s", "all_blocked_s"]:
-		out[key] = [0.0, 0.0]
-		for team in 2:
-			var ts := w.teams[team]
-			var value: float = ts.ore_delivered / maxf(w.time / 60.0, 0.001) if key == "ore_min" else float(ts.drone_road[key])
-			out[key][team] = snappedf(value, 0.1)
-	return "DRONEROAD " + JSON.stringify(out, "", false)
-
-
 ## The last line of each optional part (nothing without its option).
 func _end_lines() -> void:
 	access.finish(world)
@@ -458,8 +431,7 @@ func _end_lines() -> void:
 	wings.finish()
 	drift.finish()
 	print("AIW_COST ms=%d of=%d" % [aiw.spent_us / 1000, Time.get_ticks_msec() - _wall_ms])
-	if bigtrips != null:
-		print("BIG_COST ms=%d of=%d" % [bigtrips.spent_us / 1000, Time.get_ticks_msec() - _wall_ms])
+	pools_meter.finish()
 
 
 ## Minutes watched between match times `from_t` and `to_t` (seconds),
@@ -562,7 +534,4 @@ func _results(mship: MsPart, cap: float) -> Dictionary:
 	if hurt.on:
 		out["hurt"] = hurt.report()
 	out["aiw"] = aiw.results()
-	if roads != null:
-		out["roads"] = roads.results()
-		out["big_trips"] = bigtrips.results()
 	return out

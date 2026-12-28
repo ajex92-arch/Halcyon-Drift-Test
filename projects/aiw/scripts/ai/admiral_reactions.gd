@@ -61,19 +61,6 @@ var _lost_armed := false
 var _filler_id := 0
 var _filler_point := Vector2.ZERO
 var _filler_t := 0.0
-## The rule aiw_arrive, word help (AdmiralFleet.arrive_word), for that squadron: the match seconds of its first sending and
-## of its arrival (-1.0 for not yet), the point first named and the lane it was sent for.
-var _filler_since := -1.0
-var _filler_there := -1.0
-var _filler_first := Vector2.ZERO
-var _filler_lane := ""
-## The guard of the middle (aiw_lane) is open, as the fleet layer's last think left it: no new fill-in is sent.
-var guard_mid := false
-## The rule aiw_finish: the fleet layer's own list of its assault (squad id -> released or not), as its last think left
-## it (AdmiralFleet hands it over once; always empty with the word off). No fill-in takes a squadron of it.
-var assault := {}
-## The match second of the first think in which a test of that rule answered other than today's (-1.0 for never).
-var arrive_first_s := -1.0
 
 
 ## Make the reactions of team `t` in world `w`. AdmiralAI makes this once.
@@ -370,10 +357,6 @@ func _name_of(rec: Squad) -> String:
 ## dead pilot's lane (the lowest seat's, AdmiralField.cover_lane; the point a lane rally uses). It goes back to its rally
 ## when fewer are dead. One squadron fills in at a time; it is sent again under the defence's re-send rule when the front
 ## moves.
-## With the word help of aiw_arrive: only a squadron that can be there in time is sent; it keeps the lane it was sent for,
-## its point follows that front only near the point first named; it is let go once it has been there (or after a minute on
-## the way: AdmiralFleet.still_held) with no Move to its rally; after that minute, with two or more still dead on another
-## lane first, the choice is made anew.
 func _lost_act() -> void:
 	var now := world.time
 	if _filler_id != 0:
@@ -383,116 +366,41 @@ func _lost_act() -> void:
 	if not _lost_armed and _filler_id == 0:
 		return
 	var down := field.pilots_down()
-	var word := AdmiralFleet.arrive_word(world, team)
-	var arrive := word == "help" or word == "both"
-	# (Is the squadron out still held? Its arrival is noted here.)
-	var kept := arrive and _filler_id != 0 and _filler_held(now)
 	if down < prof.i("field_min_down"):
 		_lost_armed = false
-		if not kept:
-			# (In a base alarm the fleet layer orders nobody: then the squadron goes to its rally, as without the rule.)
-			_release_filler(arrive and not world.teams[team].defending(now))
-			return
-		_bump("fill_kept")
-		_differs(now)
+		_release_filler()
+		return
 	var lane := field.cover_lane()
-	if arrive and _filler_id != 0:
-		if down >= prof.i("field_min_down") and now - _filler_since >= AdmiralFleet.HELP_MAX_S and lane != _filler_lane:
-			# Its minute is over and its lane may be fine: let go, and the choice is made anew.
-			_filler_id = 0
-			_differs(now)
-		else:
-			if lane != _filler_lane:
-				_differs(now)
-			lane = _filler_lane
 	var point := Vector2(lanes.front_point(lane))
-	if arrive:
-		point = _out_of_reach(point)
 	if _filler_id == 0:
-		# aiw_lane: while the guard of the middle is open nobody is sent to fill in (_lost_armed stays: one may go later).
-		if guard_mid:
-			return
 		var best: Squad = null
 		var best_d := INF
-		var nearest: Squad = null  # today's choice
-		var nearest_d := INF
 		for rec: Squad in _own_squads():
-			# (aiw_finish: nor one that is attacking the mothership or waiting to: the next nearest goes.)
-			if _called.has(rec.id) or assault.has(rec.id):
+			if _called.has(rec.id):
 				continue
-			var centre := _centre_of(_ships_of(rec))
-			var d := centre.distance_to(point)
-			if d < nearest_d:
-				nearest_d = d
-				nearest = rec
-			if d < best_d and (not arrive or AdmiralFleet.in_time(rec, centre, point)):
+			var d := _centre_of(_ships_of(rec)).distance_to(point)
+			if d < best_d:
 				best_d = d
 				best = rec
-		if arrive and best != nearest:
-			_differs(now)
-			if best == null:
-				_bump("fill_too_far")
 		if best != null and _move(best, point, "react.lost", "sends %s to the %s lane to fill in" % [_name_of(best), lane], "keeping it where it is",
 				"%d of our pilots are down, so the nearest squadron holds the lane of the first of them" % down):
 			_filler_id = best.id
 			_filler_point = point
 			_filler_t = now
-			_filler_since = now
-			_filler_there = -1.0
-			_filler_first = point
-			_filler_lane = lane
-	else:
-		# (The place is held only while the squadron is kept: after that it follows the front as without the rule.)
-		if kept and point.distance_to(_filler_first) > AdmiralFleet.HELP_FOLLOW:
-			if point.distance_to(_filler_point) > prof.f("react_resend_dist"):
-				_differs(now)
-			point = _filler_point
-		if point.distance_to(_filler_point) > prof.f("react_resend_dist") and now - _filler_t >= prof.f("react_resend_gap_s"):
-			var rec2: Squad = world.squads.get(_filler_id) as Squad
-			_filler_t = now
-			if _move(rec2, point, "react.lost", "sends %s to the front of the %s lane again" % [_name_of(rec2), lane], "keeping it where it is",
-					"the front has moved more than %d since the last order" % roundi(prof.f("react_resend_dist"))):
-				_filler_point = point
+	elif point.distance_to(_filler_point) > prof.f("react_resend_dist") and now - _filler_t >= prof.f("react_resend_gap_s"):
+		var rec2: Squad = world.squads.get(_filler_id) as Squad
+		_filler_t = now
+		if _move(rec2, point, "react.lost", "sends %s to the front of the %s lane again" % [_name_of(rec2), lane], "keeping it where it is",
+				"the front has moved more than %d since the last order" % roundi(prof.f("react_resend_dist"))):
+			_filler_point = point
 
 
-## The guard of the middle (aiw_lane) is open: a squadron that fills in, on any lane, is let go with no Move and joins
-## the fleet. AdmiralFleet calls this at the start of its play, with or without a word of aiw_arrive.
-func let_filler_go() -> void:
-	_filler_id = 0
-
-
-## The point `p` out of every uncovered enemy turret's reach, as the fleet puts the place of its helpers.
-func _out_of_reach(p: Vector2) -> Vector2:
-	var minions: Array = []
-	for m in lanes.view.own_minions():
-		minions.append((m as Node2D).global_position)
-	return AdmiralPosture.clear_of_reach(p, lanes.view.enemy_turret_points(), minions, prof.f("fleet_turret_reach"), MapLayout.mothership_pos(team))
-
-
-## The word help of aiw_arrive: note the arrival of the squadron that fills in and say whether it is still held.
-func _filler_held(now: float) -> bool:
-	var rec: Squad = world.squads.get(_filler_id) as Squad
-	if _filler_there < 0.0 and _centre_of(_ships_of(rec)).distance_to(_filler_point) <= prof.f("react_resend_dist"):
-		_filler_there = now
-	return AdmiralFleet.still_held(_filler_since, _filler_there, now)
-
-
-## A test of aiw_arrive has answered other than today's rule.
-func _differs(now: float) -> void:
-	if arrive_first_s < 0.0:
-		arrive_first_s = now
-
-
-## Fewer pilots are down: the squadron that filled in goes back to its rally point; with `quiet` (the word help of
-## aiw_arrive) it is only let go, and the fleet layer gives the next order.
-func _release_filler(quiet: bool = false) -> void:
+## Fewer pilots are down: the squadron that filled in goes back to its rally point.
+func _release_filler() -> void:
 	if _filler_id == 0:
 		return
 	var rec: Squad = world.squads.get(_filler_id) as Squad
 	_filler_id = 0
-	if quiet:
-		_differs(world.time)
-		return
 	if rec != null and not _ships_of(rec).is_empty() and not _called.has(rec.id):
 		_move(rec, Vector2(rec.rally), "react.lost", "sends %s back to its rally point" % _name_of(rec), "leaving it on the lane", "fewer than %d of our pilots are down" % prof.i("field_min_down"))
 
@@ -532,7 +440,6 @@ func send(which: String, kind: String, settings: Dictionary, subjects: Array, ta
 func stats() -> Dictionary:
 	var out := counters.duplicate()
 	out["thinks"] = thinks
-	out["arrive_first_s"] = arrive_first_s
 	out["missed"] = missed
 	out["float_thinks"] = float_thinks
 	out["float_ore_sum"] = roundi(float_ore_sum)

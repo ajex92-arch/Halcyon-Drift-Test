@@ -61,7 +61,9 @@ var formation: int = 0
 
 ## The order that stands: {kind, target_kind, target, tick, settings}. `tick` is the
 ## tick on which the order was applied and `settings` is {} when the order has none.
-## An empty Dictionary means idle. It has no `mode` key. Set by the order path.
+## An empty Dictionary means idle. It has no `mode` key. Set by the order path. A person's
+## one Move to several squadrons (the variant "move_group", MovePlaces) also carries
+## "click", "space", "face" (the group's direction, its heading there, degrees) and, for a squadron given a place, "off"; its "target" is that place.
 var order: Dictionary = {}
 
 ## The orders waiting behind the standing one (the Shift list), each {kind, target_kind, target, tick, settings}, at most

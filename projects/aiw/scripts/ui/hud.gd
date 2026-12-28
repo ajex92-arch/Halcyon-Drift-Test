@@ -169,8 +169,6 @@ var layout: HudLayout
 var router: HudInput
 ## The pilot's wing strip above the ship readout (a child of the readout; hidden without a wing).
 var wing_strip: WingStrip
-## The World tick at which the pop-up last said a wingman is back repaired (no plain launch of that tick writes over it).
-var _repaired_tick := -1
 ## The block of buttons right of the ship readout (SeatBar: Dock, Hangar, Scores or Board, Centre or Camera, Assist, Help, Menu).
 var seat_bar: SeatBar
 ##The pilot's order wheel (hidden until the order key is held or the Wing button is clicked).
@@ -340,6 +338,7 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	Events.ship_abandoned.connect(feed.on_ship_abandoned)
 	Events.turret_destroyed.connect(feed.on_turret_destroyed)
 	Events.site_state_changed.connect(feed.on_site_state)
+	Events.post_state_changed.connect(feed.on_post_state)
 	Events.research_done.connect(feed.on_research_done)
 	Events.facility_done.connect(feed.on_facility_done)
 	Events.credits_earned.connect(me_panel.on_credits)
@@ -352,7 +351,8 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 		_open_hangar()
 		show_launch_hint()
 	elif world.human_role == "admiral":
-		toast("You command %s. %s opens the Admiral board; %s explains everything." % [Rules.TEAM_DISPLAY[world.human_team], KeyMapText.key_of("admiral_board"), KeyMapText.key_of("help")])
+		var help_key := KeyMapText.key_for("help", self)
+		toast("You command %s. %s opens the Admiral board%s." % [Rules.TEAM_DISPLAY[world.human_team], KeyMapText.key_of("admiral_board"), "; %s explains everything" % help_key if help_key != "" else ""])
 	_refresh()
 
 
@@ -360,7 +360,8 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 func show_launch_hint() -> void:
 	if world.human_role != "pilot":
 		return
-	_launch_hint = "Pick a ship in the hangar and launch. %s explains everything." % KeyMapText.key_of("help")
+	var help_key := KeyMapText.key_for("help", self)
+	_launch_hint = "Pick a ship in the hangar and launch.%s" % (" %s explains everything." % help_key if help_key != "" else "")
 	if not _in_space():
 		toast(_launch_hint)
 
@@ -595,13 +596,7 @@ func _on_rts_event(ev: Dictionary) -> void:
 				toast("Wing heading home")
 		"wing_launched":
 			if lead != null and int(data.get("squad", -1)) == lead.wing_id:
-				# (One that flew home to be repaired says it is back instead: the event names no wingman, the strip knows.
-				# The pick-up starts its wingmen one event each in one tick and the pop-up holds one text.)
-				if wing_strip.repaired_back():
-					_repaired_tick = world.tick_count
-					toast(WingStrip.BACK_REPAIRED)
-				elif _repaired_tick != world.tick_count:
-					toast("Wing launched (%d)" % int(data.get("count", 0)))
+				toast("Wing launched (%d)" % int(data.get("count", 0)))
 		"ship_lost":
 			if int(data.get("wing", 0)) == 1:
 				var rec: Squad = world.squads.get(int(data.get("squad", 0)))
@@ -654,6 +649,7 @@ func _on_match_over(winner: int, reason: String) -> void:
 func _process(dt: float) -> void:
 	if world == null:
 		return
+	panels.take_stop_pause()
 	toast_box.tick(dt)
 	if _launch_hint != "" and _in_space():
 		toast_box.drop(_launch_hint)
@@ -681,7 +677,7 @@ func life_tick(_dt: float) -> void:
 		ship = h.ship
 	# The times of the breaches are kept for the death card in a replay too; only the warnings stay silent there.
 	life_watch.note(ship)
-	if world.human_role == "spectator" or world.orders.replaying or world.orders.replaying_ai:
+	if world.human_role == "spectator" or world.orders.playing_back() or world.orders.replaying_ai:
 		ship = null
 	life_watch.tick(ship, self)
 
@@ -788,8 +784,6 @@ func _refresh() -> void:
 		ship = h.ship
 	status.visible = ship != null
 	status.set_ship(ship)
-	# (The strip's watch of the flights home runs whether the strip shows or not, so a line comes once and in time.)
-	wing_strip.watch_repairs()
 	wing_strip.refresh()
 	seat_bar.refresh()
 	death_card.refresh()

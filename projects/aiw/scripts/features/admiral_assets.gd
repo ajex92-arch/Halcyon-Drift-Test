@@ -42,16 +42,8 @@ extends RefCounted
 
 ## The variant key this module belongs to.
 const KEY := "assets"
-## The supply drone's scene (the repair drone's scene with SupplyDrone's script). Loaded when it is asked for and not
-## preloaded: the scene uses unit_visual.gd, whose classes lead back to this script, and with the preload a fresh import of
-## the project could stop with "Parse Error: Busy" on the scene (it depends on which script the import compiles first).
-static var SUPPLY_SCENE: PackedScene:
-	get:
-		if _supply_scene == null:
-			_supply_scene = load("res://scenes/entities/supply_drone.tscn") as PackedScene
-		return _supply_scene
-## The scene behind SUPPLY_SCENE, kept after its first use (null until then).
-static var _supply_scene: PackedScene
+## The supply drone's scene (the repair drone's scene with SupplyDrone's script).
+const SUPPLY_SCENE := preload("res://scenes/entities/supply_drone.tscn")
 ## Sensor Sweep: the price in credits.
 const SWEEP_COST := 250.0
 ## Sensor Sweep: seconds before the same team may sweep again.

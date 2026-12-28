@@ -7,8 +7,15 @@ extends RefCounted
 ## ReplayPlayer plays them.
 ##
 ## HOW IT WORKS: the words of a line are separated by single spaces.
-##   c <tick> <seat> <aim x> <aim y> <face x> <face y> <forward> <strafe> <flags> <focus> <energy> [v]
-## The last word `v` is there only on a tick with a Vent. The aim and face points are in world units, written so that reading them back gives the
+##   c <tick> <seat> <aim x> <aim y> <face x> <face y> <forward> <strafe> <flags> <focus> <energy> [p<priorities>] [k<n>] [v] [o<n>]
+## The "p" word is written only on a tick with a request for the energy pools' priorities: "p" and the wanted end state,
+## guns + 4 x shields + 16 x engines (p0 to p63). A line without a word that starts with "p" asks for nothing. The word
+## "k" and a number (k0 to k2: guns, shields, engines) is the system the player has picked, written on a tick that picks
+## or changes a priority; the screen of a replay reads it and the ships do not. The word
+## "v" is there on every tick with a Vent press, of a battery ship or of a ship with energy pools (whose press writes the
+## priorities too). The word "o" and a number is written only on a tick with a request for overcharge: o0
+## off, o1 to o3 guns, shields or engines. It comes last, and each word is found by its letter.
+## The aim and face points are in world units, written so that reading them back gives the
 ## very same number (a replay must fly exactly the course the player flew, so nothing is
 ## rounded); the face point is written "=" when it equals the aim point. `forward` and `strafe`
 ## are the stick values, `flags` is a number that adds up boost 1, fire 2, special 4,
@@ -121,13 +128,19 @@ static func controls_body(c: ShipControls) -> String:
 	var face := "=" if c.face_point == c.aim_point else "%s %s" % [num(c.face_point.x, true), num(c.face_point.y, true)]
 	var body := "%s %s %s %s %s %d %d %d" % [num(c.aim_point.x, true), num(c.aim_point.y, true), face,
 		num(c.forward, false), num(c.strafe, false), flags_of(c), c.focus_request, c.energy_request]
+	if c.priority_request >= 0:
+		body += " p%d" % c.priority_request
+	if c.pick_request >= 0:
+		body += " k%d" % c.pick_request
 	if c.vent:
 		body += " v"
+	if c.over_request >= 0:
+		body += " o%d" % c.over_request
 	return body
 
 
 ## Read the part of a `c` line after the seat (the text controls_body() made). Returns
-## {aim, face, forward, strafe, flags, focus, energy, vent}, or {} when it cannot be read.
+## {aim, face, forward, strafe, flags, focus, energy, priority, pick, vent, over}, or {} when it cannot be read.
 static func parse_controls(body: String) -> Dictionary:
 	var w := body.split(" ", false)
 	if w.size() < 7:
@@ -142,10 +155,20 @@ static func parse_controls(body: String) -> Dictionary:
 		i += 2
 	if w.size() < i + 5:
 		return {}
+	var priority := -1
+	var over := -1
+	var pick := -1
+	for k in range(i + 5, w.size()):
+		if w[k].begins_with("p"):
+			priority = int(w[k].substr(1))
+		elif w[k].begins_with("k"):
+			pick = int(w[k].substr(1))
+		elif w[k].begins_with("o"):
+			over = int(w[k].substr(1))
 	return {
 		"aim": aim, "face": face, "forward": read_num(w[i]), "strafe": read_num(w[i + 1]),
-		"flags": int(w[i + 2]), "focus": int(w[i + 3]), "energy": int(w[i + 4]),
-		"vent": w.size() > i + 5 and w[w.size() - 1] == "v",
+		"flags": int(w[i + 2]), "focus": int(w[i + 3]), "energy": int(w[i + 4]), "priority": priority,
+		"vent": w.slice(i + 5).has("v"), "over": over, "pick": pick,
 	}
 
 
@@ -167,8 +190,11 @@ static func apply_controls(vec: Dictionary, c: ShipControls) -> void:
 	c.coasting = f & F_COAST != 0
 	c.focus_request = int(vec["focus"])
 	c.energy_request = int(vec["energy"])
+	c.priority_request = int(vec.get("priority", -1))
+	c.pick_request = int(vec.get("pick", -1))
 	# Always written, so that a line without a Vent turns off the one before.
 	c.vent = bool(vec.get("vent", false))
+	c.over_request = int(vec.get("over", -1))
 
 
 ## The `b` line of command `kind` with `args` (a list of whole numbers and short words) given

@@ -353,8 +353,6 @@ var visibility: WorldVisibility
 var support: WorldSupport
 ## Pushing overlapping ships and minions apart.
 var separation: WorldSeparation
-## The safe way of a person's mining drones (the rule "drone_safe"): what each team knows of unsafe roads.
-var drone_safe := DroneSafe.new()
 
 
 ## The world leaves the tree (a new match, or the game closing): hand Godot's
@@ -364,6 +362,8 @@ var drone_safe := DroneSafe.new()
 ## damage parts let go of each other, so that a match's memory is freed with its world.
 func _exit_tree() -> void:
 	speed.restore_physics()
+	# Quit, restart or a new match: the energy pools' keys do not outlast their world.
+	KeyMap.set_pools(false)
 	if orders != null:
 		orders.flush()
 	if vision != null:
@@ -473,9 +473,10 @@ func spawn_bay(team: int, target: Vector2) -> RepairBay:
 	return spawner.spawn_bay(team, target)
 
 
-## Launch a ward that flies from the mothership to `target`.
-func spawn_ward(team: int, target: Vector2) -> Ward:
-	return spawner.spawn_ward(team, target)
+## Launch a ward that flies from the mothership to `target`; `placed_by` says
+## who placed it (Ward.BY_*).
+func spawn_ward(team: int, target: Vector2, placed_by := Ward.BY_ADMIRAL) -> Ward:
+	return spawner.spawn_ward(team, target, placed_by)
 
 
 ## Make a practice range's target drone of kind `kind_id` (a key of
@@ -541,10 +542,9 @@ func lane_path_from(lane: String, team: int, from: Vector2) -> PackedVector2Arra
 
 
 ## The ore node (by id) a mining drone of `team` should work: ore on hand,
-## a short and safe trip. `asker` is the drone that asks, if one does; `skip` and `held`
-## are the rule "drone_safe"'s. The real code is WorldMining.best_node_for_drone().
-func best_node_for_drone(team: int, from: Vector2, asker: MiningDrone = null, skip: Dictionary = {}, held: Variant = null) -> String:
-	return WorldMining.best_node_for_drone(self, team, from, asker, skip, held)
+## a short and safe trip. The real code is WorldMining.best_node_for_drone().
+func best_node_for_drone(team: int, from: Vector2) -> String:
+	return WorldMining.best_node_for_drone(self, team, from)
 
 
 ## Where drones of `team` unload ore (beside their mothership). The real
@@ -605,7 +605,7 @@ func _physics_process(dt: float) -> void:
 		return
 	# World speed: a slowed world takes its tick on some frames only. The tick
 	# itself is never shortened (WorldSpeed says why).
-	ticked = speed.step()
+	ticked = speed.step(mode3())
 	if not ticked:
 		return
 	# For the pictures only: every unit remembers where it stands before this tick moves it, and the tick is stamped (CameraRig's render
@@ -683,10 +683,6 @@ func _physics_process(dt: float) -> void:
 	for p: PilotProfile in pilot_ai:
 		if p.state == "docked":
 			(pilot_ai[p] as PilotAI).update_docked(dt)
-	# (aiw_dock: one decision a team for its waiting pilots, after every docked one has shopped or jumped.)
-	for ts in teams:
-		if not ts.dock_group.is_empty():
-			GroundRule.dock_tick(ts)
 	for t in 2:
 		if admiral_ai[t] != null:
 			if orders.replaying_ai:

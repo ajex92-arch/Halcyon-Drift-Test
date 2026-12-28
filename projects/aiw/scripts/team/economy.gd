@@ -92,17 +92,6 @@ static func _pay_ore_share(w: World, team: int, amount: float, reason: String) -
 			p.earn(share, reason)
 
 
-## A bought ship of `team` made a kill worth `amount` to a pilot: the funds take that times "admiral_kill_pay"
-## (no gear bonus; the funds' own income multiplier applies, as to every payment in) and the team counts it.
-## Returns what the funds got.
-static func _pay_funds(w: World, team: int, amount: float) -> float:
-	var ts: TeamState = w.teams[team]
-	var pay := amount * Rules.kill_pay()
-	ts.earn(pay)
-	ts.kill_funds += pay * ts.income_mult
-	return pay * ts.income_mult
-
-
 ## `team` shot down an enemy mining drone that held `amount` ore, and takes the
 ## ore: the whole hold is paid like delivered ore (the treasury's share and the
 ## living pilots' shares, see _pay_ore_share(), with the reason "ore stolen"). It
@@ -193,24 +182,17 @@ static func recent_damage(e: Array, now: float, window: float) -> float:
 ## pays differently (see the steps below; the names in quotes are the
 ## tuned numbers of Rules.TUNABLES). Kinds not listed (such as a
 ## mothership) pay nothing here. A last hit by the crew of a bought ship counts
-## as no pilot's last hit (the same as a turret's or a minion's), so no pilot is
-## paid for it. With the tuned number "admiral_kill_pay" above 0, a bought ship's
-## last hit on a minion, a ship or a drone of the other team (never a wingman's,
-## whose seat is Crew.WING_SLOT_FIRST or higher) pays its team's funds in the
-## killer's place (`bought`; see _pay_funds()). With helpers the funds take the
-## killer's part and the helpers theirs, so a kill is never paid twice.
+## as no pilot's last hit (the same as a turret's or a minion's), so nobody is
+## paid for it.
 static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 	var killer: PilotProfile = info.source_profile as PilotProfile
-	var bought: PilotProfile = null
 	if killer != null and killer.is_crew:
-		if Rules.kill_pay() > 0.0 and killer.slot < Crew.WING_SLOT_FIRST and killer.team != victim.team and killer.team >= 0 and killer.team < w.teams.size():
-			bought = killer
 		killer = null
 	match victim.kind:
 		# A pilot's ship (human or AI): the big one, see _ship_killed(). A bought
 		# ship (its profile is a crew) pays the small bounty of _crew_killed().
 		Unit.K_SHIP:
-			_ship_killed(w, victim as Ship, info, killer, bought)
+			_ship_killed(w, victim as Ship, info, killer)
 		# A minion: an enemy pilot who made the last hit gets its bounty,
 		# which grows 5% (Rules.MINION_BOUNTY_GROWTH, "minion_bounty_growth")
 		# every full 5 minutes of match time. Pilots of that team who helped
@@ -219,8 +201,6 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 		Unit.K_MINION:
 			if killer != null and killer.team != victim.team:
 				_minion_killed(w, victim as Minion, killer)
-			elif bought != null:
-				_minion_killed(w, victim as Minion, null, bought)
 		# A turret: every pilot of the other team who hit it in the last
 		# Rules.ASSIST_WINDOW (15 s, "assist_window") shares
 		# Rules.TURRET_BOUNTY (350, "turret_bounty"), and that team's
@@ -276,8 +256,6 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 			w.teams[victim.team].drones_lost += 1
 			if killer != null and killer.team != victim.team:
 				killer.earn(float(Rules.tune("mining_drone_bounty", Rules.MINING_DRONE_BOUNTY)) * _bounty_mult(killer), "drone")
-			elif bought != null:
-				_pay_funds(w, bought.team, float(Rules.tune("mining_drone_bounty", Rules.MINING_DRONE_BOUNTY)))
 			if Rules.drone_ore_steal():
 				var drone := victim as MiningDrone
 				if drone != null and drone.cargo > STEAL_MIN_ORE and info.source_team == Rules.enemy_of(victim.team):
@@ -314,21 +292,6 @@ static func on_unit_killed(w: World, victim: Unit, info: DamageInfo) -> void:
 					cut += reward * last_hit_bonus
 				p.earn(cut * _bounty_mult(p), "derelict")
 				p.monster_kills += 1
-			# The camp fight counters (the wing_camp switch; no pay changes): a camp that died by a wingman's hit, and one for
-			# which nobody was paid.
-			var by := info.source_profile as PilotProfile
-			if by != null and by.slot >= Squads.CREW_SLOT_BASE and Game.variant_for(by.team, "wing_camp") == "on":
-				Game.count_usage("camp_wing_lasthit")
-			if who.is_empty() and (Game.variant_for(0, "wing_camp") == "on" or Game.variant_for(1, "wing_camp") == "on"):
-				Game.count_usage("camp_wing_unpaid")
-			# And each wing that hit the camp while its own pilot was not paid, by who was: an enemy pilot, else another pilot of
-			# the wing's team, else nobody. (`paid` also takes each wing counted, so that a wing counts once.)
-			var paid: Array = who.keys().map(func(p: PilotProfile) -> Vector2i: return Vector2i(p.team, p.slot))
-			for e: Array in victim.damage_log.values():
-				var hand := e[2] as PilotProfile
-				if hand != null and hand.slot >= Squads.CREW_SLOT_BASE and Game.variant_for(hand.team, "wing_camp") == "on" and not paid.has(Vector2i(hand.team, Squads.crew_seat(hand.slot))):
-					paid.append(Vector2i(hand.team, Squads.crew_seat(hand.slot)))
-					Game.count_usage("camp_wing_pilot_unpaid_" + ("nobody" if who.is_empty() else "enemy" if who.keys().any(func(p: PilotProfile) -> bool: return p.team != hand.team) else "ally"))
 
 
 ## The pilots who helped kill `victim` (a minion or a pilot's ship): pilots
@@ -366,10 +329,8 @@ static func _helpers(w: World, victim: Unit, killer: PilotProfile, slow: bool = 
 ## the killer keeps the rest. With no helpers the killer keeps all of it.
 ## Each pilot's cut is raised by their own gear. The killer counts a last
 ## hit (minion_kills); each helper counts a minion assist (minion_assists,
-## which no screen shows). User test fork, T-25. With `killer` null, `bought` is
-## the crew of the bought ship that made the last hit: its team's funds take the
-## killer's part and nobody counts a last hit.
-static func _minion_killed(w: World, m: Minion, killer: PilotProfile, bought: PilotProfile = null) -> void:
+## which no screen shows). User test fork, T-25.
+static func _minion_killed(w: World, m: Minion, killer: PilotProfile) -> void:
 	# Step 1: the minion's pay.
 	var growth := float(Rules.tune("minion_bounty_growth", Rules.MINION_BOUNTY_GROWTH))
 	var pay := float(m.mdef["bounty"]) * (1.0 + growth * floorf(w.time / 300.0))
@@ -379,11 +340,8 @@ static func _minion_killed(w: World, m: Minion, killer: PilotProfile, bought: Pi
 	if not helpers.is_empty():
 		pool = pay * clampf(float(Rules.tune("minion_assist_share", Rules.MINION_ASSIST_SHARE)), 0.0, 1.0)
 	# Step 3: the killer keeps the rest.
-	if killer != null:
-		killer.earn((pay - pool) * _bounty_mult(killer), "minion")
-		killer.minion_kills += 1
-	else:
-		_pay_funds(w, bought.team, pay - pool)
+	killer.earn((pay - pool) * _bounty_mult(killer), "minion")
+	killer.minion_kills += 1
 	# Step 4: the helpers share the pool by their share of the damage (the
 	# shares are scaled to add up to 1 over the helpers).
 	var total := 0.0
@@ -433,14 +391,11 @@ static func grown_kills(p: PilotProfile, now: float) -> int:
 ##     pays back part of the ship's value (straight into credits): their
 ##     insurance gear's share plus "insurance_base" (normally 0).
 ## A bought ship (its profile is a crew) is not a pilot: it takes the short way
-## of _crew_killed() and none of the above. `bought` (with `killer` null) is the
-## crew of a bought ship whose last hit pays its funds: the funds stand where a
-## pilot killer would, with the killer's part of the whole bounty (the streak
-## part and the bounty hooks included).
-static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotProfile, bought: PilotProfile = null) -> void:
+## of _crew_killed() and none of the above.
+static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotProfile) -> void:
 	# Step 0: a bought ship pays the small bounty and nothing else is counted.
 	if ship.profile != null and ship.profile.is_crew:
-		_crew_killed(w, ship, killer, info.slow, bought)
+		_crew_killed(w, ship, killer, info.slow)
 		return
 	# Step 1: how much the kill is worth.
 	var victim: PilotProfile = ship.profile
@@ -463,7 +418,6 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 	var had := 0.0 if killer == null else killer.earned
 	for p: PilotProfile in helpers:
 		had += p.earned
-	var funds_got := 0.0  # what the funds of a bought killer's team got, for the same figure
 	var assist_pool := 0.0
 	if killer != null and killer.team != ship.team:
 		var killer_pay := bounty
@@ -479,11 +433,6 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 		if killer.streak >= Rules.ACE_KILLS and killer.ship != null and killer.ship.alive:
 			killer.ship.ace_t = Rules.ACE_TIME
 			killer.ship.stats_dirty = true
-	elif bought != null:
-		# A bought ship's last hit: the funds stand where the killer would, the helpers get their part only.
-		if not helpers.is_empty():
-			assist_pool = bounty * clampf(float(Rules.tune("kill_assist_share", Rules.KILL_ASSIST_SHARE)), 0.0, 1.0)
-		funds_got = _pay_funds(w, bought.team, bounty - assist_pool)
 	elif not helpers.is_empty():
 		# Killed by a turret, minion or monster: the enemy pilots who helped
 		# share all of it.
@@ -497,7 +446,7 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 		var now := 0.0 if killer == null else killer.earned
 		for p: PilotProfile in helpers:
 			now += p.earned
-		f.call("bounty_paid", victim, (now + funds_got - had) / maxf(0.001, bounty))
+		f.call("bounty_paid", victim, (now - had) / maxf(0.001, bounty))
 	# Step 5: the victim's side: a death, the streak ends, and insurance
 	# (gear's share plus the tuned base share, which is normally 0).
 	if victim != null and wreck != null:
@@ -521,23 +470,20 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 ## nobody. No kill, assist, streak, ace, death or insurance is counted.
 ## A slow death (`slow`: the drain took the last of the crew) pays the pilot
 ## whose breaches cost the most; with no such pilot the others who breached
-## it share all of it. `bought` (with `killer` null) is the crew of a bought
-## ship whose last hit pays its team's funds the killer's part.
-static func _crew_killed(w: World, ship: Ship, killer: PilotProfile, slow: bool = false, bought: PilotProfile = null) -> void:
-	# Step 1: only an enemy pilot's last hit is paid (or a slow death's breaches, or a bought ship's for its funds).
-	if (killer == null and not slow and bought == null) or (killer != null and killer.team == ship.team):
+## it share all of it.
+static func _crew_killed(w: World, ship: Ship, killer: PilotProfile, slow: bool = false) -> void:
+	# Step 1: only an enemy pilot's last hit is paid (or a slow death's breaches).
+	if (killer == null and not slow) or (killer != null and killer.team == ship.team):
 		return
 	# Step 2: the pay, and the helpers' pool if there are helpers.
 	var pay := ship.bounty_value() * float(Rules.tune("kill_value_share", Rules.KILL_VALUE_SHARE))
 	var helpers := _helpers(w, ship, killer, slow)
 	var pool := 0.0
 	if not helpers.is_empty():
-		pool = pay if killer == null and bought == null else pay * clampf(float(Rules.tune("minion_assist_share", Rules.MINION_ASSIST_SHARE)), 0.0, 1.0)
+		pool = pay if killer == null else pay * clampf(float(Rules.tune("minion_assist_share", Rules.MINION_ASSIST_SHARE)), 0.0, 1.0)
 	# Step 3: the killer keeps the rest.
 	if killer != null:
 		killer.earn((pay - pool) * _bounty_mult(killer), "kill")
-	elif bought != null:
-		_pay_funds(w, bought.team, pay - pool)
 	# Step 4: the helpers share the pool by their share of the damage.
 	var total := 0.0
 	for p: PilotProfile in helpers:

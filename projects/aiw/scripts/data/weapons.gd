@@ -77,8 +77,8 @@ extends RefCounted
 ##             has one, set from the PIERCE_* numbers below. It never
 ##             depends on what is hit. See Unit.take_hit()
 ##   blast_size, blast_speed, blast_curve
-##             only the three torpedoes and the flak weapons have
-##             them (a lane turret's missile battery has none): a blast size (world units), a blast speed (world units
+##             only the three torpedoes and the three flak weapons have
+##             them: a blast size (world units), a blast speed (world units
 ##             per second) and which lookup table of BlastScale to use. A
 ##             target as big as the blast size takes the whole hit; a smaller
 ##             and faster one takes a share (see BlastScale). Missing = the
@@ -192,13 +192,6 @@ const WEAPONS := {
 	# monster_gun: the derelict monsters. snub_gun: snub fighters.
 	"turret_pd_gun": {"label": "PD turret", "kind": "pd", "rate": 6.0, "dmg": 9.0, "strength": 18.0, "pierce": PIERCE_BURST, "speed": 1700.0, "life": 0.9, "spread": 0.03, "radius": 3.0, "pellets": 1, "energy": 0.0, "turn": 3.0, "prefer": "torp_small"},
 	"turret_torp": {"label": "Torpedo turret", "kind": "torp", "rate": 0.45, "dmg": 110.0, "pierce": PIERCE_TORPEDO_SOAKED, "blast_size": 65, "blast_speed": 350, "blast_curve": 0, "speed": 560.0, "life": 4.2, "spread": 0.0, "radius": 8.0, "pellets": 1, "energy": 0.0, "torp_hp": 40.0, "homing": 0.6, "turn": 2.0},
-	# turret_bat_*: a lane turret's batteries (TurretData.SITE_KIT). The PD battery is a ship's point defense with a reach
-	# of 900, the flak battery a ship's flak mount with a reach of 900, the ion cannon the ships' own in every number. The
-	# missile battery fires small homing missiles that can be shot down as torpedoes can (torp_hp) and hit whole.
-	"turret_bat_pd": {"label": "Turret PD battery", "kind": "pd", "rate": 7.0, "dmg": 3.5, "pierce": PIERCE_BURST, "speed": 1600.0, "life": 0.5625, "spread": 0.05, "radius": 2.5, "pellets": 1, "energy": 0.0, "turn": 5.0, "prefer": "torp_small"},
-	"turret_bat_flak": {"label": "Turret flak battery", "kind": "flak", "rate": 0.9, "dmg": 7.0, "pierce": PIERCE_BURST, "blast_size": 16, "blast_speed": 600, "blast_curve": 1, "speed": 900.0, "life": 1.0, "spread": 0.22, "radius": 3.4, "pellets": 5, "burst": 70.0, "energy": 0.0, "turn": 2.0, "prefer": "small"},
-	"turret_bat_missile": {"label": "Turret missile battery", "kind": "torp", "rate": 0.8, "dmg": 25.0, "pierce": PIERCE_TORPEDO_SOAKED, "speed": 600.0, "life": 2.5, "spread": 0.0, "radius": 4.0, "pellets": 1, "energy": 0.0, "torp_hp": 9.0, "homing": 2.0, "turn": 3.0},
-	"turret_bat_ion": {"label": "Turret ion cannon", "kind": "ion", "beam": true, "dps": 95.0, "pierce": PIERCE_ION, "range": 1700.0, "on": 2.0, "off": 4.0, "width": 6.0, "energy": 15.0},
 	"bay_pd": {"label": "Bay PD", "kind": "pd", "rate": 6.0, "dmg": 4.0, "pierce": PIERCE_BURST, "speed": 1600.0, "life": 0.44, "spread": 0.05, "radius": 2.5, "pellets": 1, "energy": 0.0, "turn": 5.0, "prefer": "torp_small"},
 	"monster_gun": {"label": "Derelict gun", "kind": "bolt", "rate": 1.2, "dmg": 6.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1000.0, "life": 0.9, "spread": 0.05, "radius": 3.5, "pellets": 1, "energy": 0.0, "turn": 2.0},
 	"snub_gun": {"label": "Snub gun", "kind": "bolt", "rate": 2.5, "dmg": 4.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1050.0, "life": 0.6, "spread": 0.08, "radius": 2.6, "pellets": 1, "energy": 0.0},

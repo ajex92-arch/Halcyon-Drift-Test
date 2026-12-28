@@ -82,9 +82,6 @@ const BLOCKED_GAIN := 300.0
 const BLOCKED_TICKS := 600
 ## A blocked squadron tries again every this many ticks.
 const RETRY_TICKS := 1800
-## Under the switch aiw_noblock: the most times in a row (BLOCKED_TICKS apart, 2 minutes in all) that a computer's squadron
-## with no BLOCKED_GAIN nearer its anchor is excused because its leader moved; the next time it is held like any other.
-const BLOCKED_EXCUSES := 12
 ## Under "move_net": a person's Move that comes no BLOCKED_GAIN nearer its point, on the way still to fly, in this many
 ## ticks, with no enemy in reach, is blocked too.
 const NET_TICKS := 1200

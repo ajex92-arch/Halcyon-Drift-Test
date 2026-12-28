@@ -36,6 +36,8 @@ extends Node2D
 ##     of unit is drawn every frame.
 ##   - An enemy mothership the viewer's team has seen and cannot see now is a last-known ghost: this node is lifted off
 ##     the ship and stays where it was last seen, drawing the body only (_park_when_unseen(), is_ghost()).
+##   - An enemy turret, post or bay is drawn by this node only while the team sees it. What was last seen of it is drawn
+##     by StructureMemory's picture node, through the same static paint functions (paint_record()).
 ##   - Lines are multiplied by `px` (world units per screen pixel) so they
 ##     keep the same thickness on screen at any zoom, and small units are
 ##     never drawn smaller than a few screen pixels.
@@ -131,6 +133,10 @@ var _seen_at := Vector2.ZERO
 var _seen_rot := 0.0  # the heading it had then (radians)
 ## A mothership only: true while the picture drawn last holds a move line.
 var _line_drawn := false
+## A turret, post or bay only: the look its last drawing showed (StructureMemory.look_of()); {} before the first.
+var shown_look := {}
+## A repair drone only: true when its last drawing held a healing line.
+var drawn_heal := false
 
 ## A mothership with no move line rests only when it is further than this (world units) outside the camera's view.
 const MOTHER_REST_MARGIN := 2600.0
@@ -558,17 +564,22 @@ func _px() -> float:
 ## only: the outline, and the hit flash with it, is left out when
 ## DrawParts.outline is off.)
 func _poly(shape: Array, size: float, fill: Color, edge: Color, width: float) -> void:
+	paint_poly(self, shape, size, CameraRig.rot(unit), fill, edge, width, _flash(), _px())
+
+
+## _poly() on `ci`, turned to `rot`, with the hit flash `flash` and `px` world units per screen pixel.
+static func paint_poly(ci: CanvasItem, shape: Array, size: float, rot: float, fill: Color, edge: Color, width: float, flash: float, px: float) -> void:
 	var pts := PackedVector2Array()
 	for p: Vector2 in shape:
-		pts.append((p * size).rotated(CameraRig.rot(unit)))
-	draw_colored_polygon(pts, fill)
+		pts.append((p * size).rotated(rot))
+	ci.draw_colored_polygon(pts, fill)
 	if DrawParts.outline:
 		var closed := pts.duplicate()
 		closed.append(pts[0])
-		if unit.flash > 0.0:
-			edge = Palette.hit_edge(edge, Palette.HIT_FLASH)
-			width = Palette.hit_width(width, Palette.HIT_FLASH)
-		draw_polyline(closed, edge, width, DrawCache.is_close_px(_px()))
+		if flash > 0.0:
+			edge = Palette.hit_edge(edge, flash)
+			width = Palette.hit_width(width, flash)
+		ci.draw_polyline(closed, edge, width, DrawCache.is_close_px(px))
 
 
 ## The hit flash strength of this unit: Palette.HIT_FLASH for the first moments
@@ -603,8 +614,8 @@ func _bar(y: float, w: float, frac: float, col: Color, px: float, empty_alpha: f
 	_bar_on(self, y, w, frac, col, px, empty_alpha, mark_team)
 
 
-## The same bar drawn on `ci` (a kept picture, or this node).
-func _bar_on(ci: CanvasItem, y: float, w: float, frac: float, col: Color, px: float, empty_alpha: float = 0.75, mark_team: int = -1) -> void:
+## The same bar drawn on `ci` (a kept picture, this node, or the memory's picture).
+static func _bar_on(ci: CanvasItem, y: float, w: float, frac: float, col: Color, px: float, empty_alpha: float = 0.75, mark_team: int = -1) -> void:
 	if not DrawParts.bars:
 		return
 	var h := 3.0 * px
@@ -766,8 +777,15 @@ func _draw_repair_drone(px: float) -> void:
 	else:
 		draw_line(Vector2(-s, 0), Vector2(s, 0), Palette.REPAIR, 2.0 * px)
 		draw_line(Vector2(0, -s), Vector2(0, s), Palette.REPAIR, 2.0 * px)
-	if r.healing and r.target != null and is_instance_valid(r.target):
+	drawn_heal = r.healing and r.target != null and is_instance_valid(r.target) and not _unseen(r.target)
+	if drawn_heal:
 		draw_line(Vector2.ZERO, CameraRig.pos(r.target) - CameraRig.pos(r), Palette.with_alpha(Palette.REPAIR, 0.6), 1.5 * px)
+
+
+## Is `u`, a structure or a ship, out of the sight of the screen's team now? (No line may point at it.)
+func _unseen(u: Unit) -> bool:
+	var vt := unit.world.viewer_team
+	return vt >= 0 and not FogOff.is_on() and not u.visible_to(vt)
 
 
 ## A ward: a diamond (a Cinder ward is a dark thorn star with a glowing
@@ -846,6 +864,10 @@ func _draw_practice_drone(px: float) -> void:
 		draw_multiline(sockets, Palette.ICE, px)
 
 
+# --- turrets, posts and bays: one painter for the live unit and for the memory -------
+# Each paint function reads a "look" (StructureMemory.look_of(), or a record of it) and draws on `ci` round the
+# structure's place, not turned (the look's "rot" turns the shapes).
+
 ## A turret: a lane tower, faded while still being built, with its gun head on
 ## top (the head turns to the way it shoots), hull and shield bars, a line to
 ## what it is shooting, and a "BUILDING" countdown while unfinished. The point-defense
@@ -855,64 +877,72 @@ func _draw_practice_drone(px: float) -> void:
 ## Vhorr dress (StructureShapes, AurelianPaint).
 func _draw_turret(px: float, col: Color) -> void:
 	var t := unit as Turret
-	var s := maxf(t.radius, 10.0 * px)
-	# Body and head.
-	var built_a := 1.0 if t.is_built() else 0.45
-	var id := "torp_tower" if t.ttype == "torp" else "pd_tower"
-	var u := s * 2.0 / 36.0
+	shown_look = StructureMemory.look_of(t)
 	# (The body is on the kept picture: _draw_turret_body().)
-	TurretPaint.draw_unit_mounts(self, t.mounts, t.team, float(TurretShapes.HULL_TU[id]) * u, px, CameraRig.rot(t), built_a, _look_kicks(t.mounts),
-			float(TurretShapes.BATTERY_ON[id]))
-	# Bars (further down under a tower with batteries, whose guns reach past its radius).
-	var low := s * (1.35 if t.mounts.size() > 1 else 1.0)
-	_bar(low + 6.0 * px, s * 2.4, t.hull_frac(), col, px, 0.9, t.team)
-	if t.shields != null:
-		_bar(low + 11.0 * px, s * 2.4, t.shields.fraction(), Palette.SHIELD, px)
+	paint_turret(self, shown_look, px, col, _look_kicks(t.mounts))
+
+
+## A turret's `look` without its body: the gun head, the bars, the line and the countdown.
+static func paint_turret(ci: CanvasItem, look: Dictionary, px: float, col: Color, kicks: GunKick) -> void:
+	var s := maxf(look["radius"], 10.0 * px)
+	var built_a := 1.0 if look["built"] else 0.45
+	var id := "torp_tower" if look["type"] == "torp" else "pd_tower"
+	var u := s * 2.0 / 36.0
+	TurretPaint.draw_unit_mounts(ci, look["guns"], look["team"], float(TurretShapes.HULL_TU[id]) * u, px, look["rot"], built_a, kicks)
+	# Bars.
+	_bar_on(ci, s + 6.0 * px, s * 2.4, look["hull"], col, px, 0.9, look["team"])
+	if float(look["shield"]) >= 0.0:
+		_bar_on(ci, s + 11.0 * px, s * 2.4, look["shield"], Palette.SHIELD, px)
 	# Aggro tether: who this turret is shooting (brighter for pilot ships).
-	if t.target != null and is_instance_valid(t.target) and t.target.alive and t.is_built():
-		var tc := Palette.CINDER if t.target.kind == Unit.K_SHIP else Palette.with_alpha(col, 0.35)
-		draw_line(Vector2.ZERO, CameraRig.pos(t.target) - CameraRig.pos(t), Palette.with_alpha(tc, 0.5), 1.5 * px)
-	if not t.is_built():
+	var aim: Vector2 = look["target"]
+	if aim != Vector2.INF:
+		var tc := Palette.CINDER if look["ship"] else Palette.with_alpha(col, 0.35)
+		ci.draw_line(Vector2.ZERO, aim, Palette.with_alpha(tc, 0.5), 1.5 * px)
+	if not look["built"]:
 		var font := ThemeDB.fallback_font
-		draw_string(font, Vector2(-60.0 * px, -s - 8.0 * px), "BUILDING %ds" % int(ceil(t.build_left)), HORIZONTAL_ALIGNMENT_CENTER, 120.0 * px, int(10.0 * px), col)
+		ci.draw_string(font, Vector2(-60.0 * px, -s - 8.0 * px), "BUILDING %ds" % int(ceil(look["left"])), HORIZONTAL_ALIGNMENT_CENTER, 120.0 * px, int(10.0 * px), col)
 
 
 ## A lane tower's body on `ci` (its kept picture), the tower pointing along +x: the Anchor
-## or the Rampart, faded while still being built. A tower with batteries has a pad under each
-## one's seat (on the Anchor a rear one has a strut to the hub, as no leg reaches it), and the third
-## one (at an inhibitor site) a closed six-sided collar in the team colour. The heads of its guns are
-## drawn by _draw_turret().
+## or the Rampart, faded while still being built. The head of its gun is drawn by _draw_turret().
 func _draw_turret_body(ci: CanvasItem, px: float, col: Color) -> void:
-	var t := unit as Turret
-	var s := maxf(t.radius, 10.0 * px)
-	var built_a := 1.0 if t.is_built() else 0.45
-	var id := "torp_tower" if t.ttype == "torp" else "pd_tower"
+	paint_turret_body(ci, StructureMemory.look_of(unit), 0.0, px, col, _flash())
+
+
+## The tower of `look` on `ci`, pointing along `rot`.
+static func paint_turret_body(ci: CanvasItem, look: Dictionary, rot: float, px: float, col: Color, flash: float) -> void:
+	var s := maxf(look["radius"], 10.0 * px)
+	var built_a := 1.0 if look["built"] else 0.45
+	var id := "torp_tower" if look["type"] == "torp" else "pd_tower"
 	var u := s * 2.0 / 36.0
-	var plate := Palette.CINDER_SHADE if t.team == Rules.CINDER else Palette.TURRET_AUREL_BASE
-	var rim := Palette.with_alpha(col, built_a)
-	for i in range(1, t.mounts.size()):
-		if t.ttype == "pd" and absf(t.mounts[i].offset.angle()) > PI * 0.5:
-			ci.draw_line(Vector2.ZERO, t.mounts[i].offset, rim, 0.14 * s)
-			ci.draw_line(Vector2.ZERO, t.mounts[i].offset, Palette.with_alpha(plate, built_a), 0.14 * s - 2.0 * px)
-	AurelianPaint.draw_shape(ci, AurelianPaint.structure(id, t.team == Rules.CINDER), u, 0.0, px, Palette.with_alpha(col, built_a), 2.0, _flash(), 0.5, built_a)
-	if t.mounts.size() == 1:
-		return
-	for i in range(1, t.mounts.size()):
-		ci.draw_circle(t.mounts[i].offset, 0.2 * s, Palette.with_alpha(plate, built_a))
-		ci.draw_arc(t.mounts[i].offset, 0.2 * s, 0.0, TAU, 20, rim, px)
-	if t.node.node_kind == "inhibitor":
-		var collar := PackedVector2Array()
-		for k in 7:
-			collar.append(Vector2.from_angle(TAU * float(k) / 6.0) * 1.12 * s)
-		ci.draw_polyline(collar, rim, 2.5 * px)
+	AurelianPaint.draw_shape(ci, AurelianPaint.structure(id, look["team"] == Rules.CINDER), u, rot, px, Palette.with_alpha(col, built_a), 2.0, flash, 0.5, built_a)
 
 
 ## A repair bay's body (the Clover) on `ci` (its kept picture), the bay pointing along +x.
 func _draw_bay_body(ci: CanvasItem, px: float, col: Color) -> void:
-	var b := unit as RepairBay
-	var s := maxf(b.radius, 9.0 * px)
+	paint_bay_body(ci, StructureMemory.look_of(unit), 0.0, px, col, _flash())
+
+
+## The Clover of `look` on `ci`, pointing along `rot`.
+static func paint_bay_body(ci: CanvasItem, look: Dictionary, rot: float, px: float, col: Color, flash: float) -> void:
+	var s := maxf(look["radius"], 9.0 * px)
 	var u := s * 2.0 / 36.0
-	AurelianPaint.draw_shape(ci, AurelianPaint.structure("repair_bay", b.team == Rules.CINDER), u, 0.0, px, col, 1.6, _flash(), 0.5)
+	AurelianPaint.draw_shape(ci, AurelianPaint.structure("repair_bay", look["team"] == Rules.CINDER), u, rot, px, col, 1.6, flash, 0.5)
+
+
+## A remembered structure's record `look` on `ci` (StructureMemory's picture, at the structure's place): the body and all
+## the rest, with no hit flash and no kick.
+static func paint_record(ci: CanvasItem, look: Dictionary, px: float) -> void:
+	var col := Palette.team(look["team"])
+	match int(look["kind"]):
+		Unit.K_TURRET:
+			paint_turret_body(ci, look, look["rot"], px, col, 0.0)
+			paint_turret(ci, look, px, col, null)
+		Unit.K_POST:
+			paint_post(ci, look, px, col, 0.0)
+		Unit.K_BAY:
+			paint_bay_body(ci, look, look["rot"], px, col, 0.0)
+			paint_bay(ci, look, px, col, null)
 
 
 ## A mothership's body on `ci` (its kept picture), the ship pointing along +x: the
@@ -938,20 +968,26 @@ func _draw_mothership_body(ci: CanvasItem, px: float, col: Color) -> void:
 ## its minions launch), faded and with a "REBUILDING" countdown while it is being
 ## built, and a hull bar. It has no gun, so nothing else is drawn.
 func _draw_post(px: float, col: Color) -> void:
-	var p := unit as DefensePost
-	var s := maxf(p.radius, 10.0 * px)
-	var a := 1.0 if p.is_built() else 0.45
+	shown_look = StructureMemory.look_of(unit)
+	paint_post(self, shown_look, px, col, _flash())
+
+
+## The post of `look` on `ci`, its outline flashing by `flash`.
+static func paint_post(ci: CanvasItem, look: Dictionary, px: float, col: Color, flash: float) -> void:
+	var s := maxf(look["radius"], 10.0 * px)
+	var a := 1.0 if look["built"] else 0.45
+	var rot: float = look["rot"]
 	var hex: Array = []
 	for i in 6:
 		hex.append(Vector2.from_angle(PI / 6.0 + PI / 3.0 * float(i)))
-	_poly(hex, s, Palette.with_alpha(Palette.HULL_FILL.lerp(col, 0.25), a), Palette.with_alpha(col, a), 2.5 * px)
-	draw_arc(Vector2.ZERO, s * 0.5, 0.0, TAU, 24, Palette.with_alpha(col, a), 1.6 * px, true)
+	paint_poly(ci, hex, s, rot, Palette.with_alpha(Palette.HULL_FILL.lerp(col, 0.25), a), Palette.with_alpha(col, a), 2.5 * px, flash, px)
+	ci.draw_arc(Vector2.ZERO, s * 0.5, 0.0, TAU, 24, Palette.with_alpha(col, a), 1.6 * px, true)
 	for i in 5:
-		draw_circle(Vector2(s * 0.78, (float(i) - 2.0) * s * 0.26).rotated(CameraRig.rot(p)), maxf(s * 0.07, 1.5 * px), Palette.with_alpha(col, a))
-	_bar(s + 6.0 * px, s * 2.4, p.hull_frac(), col, px, 0.9, p.team)
-	if not p.is_built():
+		ci.draw_circle(Vector2(s * 0.78, (float(i) - 2.0) * s * 0.26).rotated(rot), maxf(s * 0.07, 1.5 * px), Palette.with_alpha(col, a))
+	_bar_on(ci, s + 6.0 * px, s * 2.4, look["hull"], col, px, 0.9, look["team"])
+	if not look["built"]:
 		var font := ThemeDB.fallback_font
-		draw_string(font, Vector2(-70.0 * px, -s - 8.0 * px), "REBUILDING %ds" % int(ceil(p.build_left)), HORIZONTAL_ALIGNMENT_CENTER, 140.0 * px, int(10.0 * px), col)
+		ci.draw_string(font, Vector2(-70.0 * px, -s - 8.0 * px), "REBUILDING %ds" % int(ceil(look["left"])), HORIZONTAL_ALIGNMENT_CENTER, 140.0 * px, int(10.0 * px), col)
 
 
 ## A repair bay: the "Clover", four berth pads with a green end each round a hub
@@ -962,15 +998,21 @@ func _draw_post(px: float, col: Color) -> void:
 ## points to its `anchor` point.
 func _draw_bay(px: float, col: Color) -> void:
 	var b := unit as RepairBay
-	var s := maxf(b.radius, 9.0 * px)
-	var u := s * 2.0 / 36.0
+	shown_look = StructureMemory.look_of(b)
 	# (The body is on the kept picture: _draw_bay_body().)
-	TurretPaint.draw_unit_mounts(self, b.mounts, b.team, float(TurretShapes.HULL_TU["repair_bay"]) * u, px, CameraRig.rot(b), 1.0, _look_kicks(b.mounts))
-	if b.is_anchored():
-		draw_arc(Vector2.ZERO, float(Structures.REPAIR_BAY["range"]), 0.0, TAU, 64, Palette.with_alpha(Palette.REPAIR, 0.15 if b.can_repair() else 0.05), 2.0 * px, true)
+	paint_bay(self, shown_look, px, col, _look_kicks(b.mounts))
+
+
+## A bay's `look` without its body: the gun head, the range ring or the line to the anchor, and the hull bar.
+static func paint_bay(ci: CanvasItem, look: Dictionary, px: float, col: Color, kicks: GunKick) -> void:
+	var s := maxf(look["radius"], 9.0 * px)
+	var u := s * 2.0 / 36.0
+	TurretPaint.draw_unit_mounts(ci, look["guns"], look["team"], float(TurretShapes.HULL_TU["repair_bay"]) * u, px, look["rot"], 1.0, kicks)
+	if look["anchored"]:
+		ci.draw_arc(Vector2.ZERO, float(Structures.REPAIR_BAY["range"]), 0.0, TAU, 64, Palette.with_alpha(Palette.REPAIR, 0.15 if look["repairs"] else 0.05), 2.0 * px, true)
 	else:
-		draw_line(Vector2.ZERO, b.anchor - CameraRig.pos(b), Palette.with_alpha(col, 0.25), 1.0 * px)
-	_bar(s + 6.0 * px, s * 2.4, b.hull_frac(), col, px, 0.9, b.team)
+		ci.draw_line(Vector2.ZERO, (look["anchor"] as Vector2) - (look["pos"] as Vector2), Palette.with_alpha(col, 0.25), 1.0 * px)
+	_bar_on(ci, s + 6.0 * px, s * 2.4, look["hull"], col, px, 0.9, look["team"])
 
 
 ## A Scum den ship (a "derelict" camp in the code): the Scum Raider, or the Scum Carrier for the

@@ -125,14 +125,14 @@ func _on_box_input(event: InputEvent, slot: int) -> void:
 
 ## Write the key reminder for seat `role` ("admiral", "pilot" or
 ## "spectator"; a spectator only sees help, pause and the note key). The line is
-## made from the key list (KeyMapText.key_line), with the first key of each action as it is
-## now, so it follows the player's own changes; with the standard keys it reads
-## "Tab Admiral board · B hangar · ..." as it always did. The line is kept until a key changes.
+## made from the key list (KeyMapText.key_line), with a key that does each action right now
+## (the command card takes some), so it follows the player's own changes; a piece with no such
+## key is left out. The line is kept until the key list, the state or the card's page changes.
 ## `with_wing` (default false) is true for a pilot with a wing: the line then also
 ## ends with the order key, " · X wing orders (hold)", so the pilot sees it too.
 func refresh_keys(role: String, with_wing: bool = false) -> void:
-	var line := KeyMap.key_line(role)
+	var line := KeyMapText.key_line(role, hud)
 	# A pilot with a wing also sees the order key.
 	if with_wing and role == "pilot":
-		line += " · %s wing orders (hold)" % KeyMapText.key_of("wheel")
+		line += " · %s\u00a0wing orders (hold)" % KeyMapText.key_of("wheel")
 	UiKit.set_text(_keys, line)

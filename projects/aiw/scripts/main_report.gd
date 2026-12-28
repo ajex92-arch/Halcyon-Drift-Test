@@ -127,21 +127,6 @@ static func fleet_line(world: World) -> String:
 	return "FLEET {\"s\":%d,\"fleet\":[%d,%d]}" % [roundi(world.time), world.teams[0].production.capacity.alive(), world.teams[1].production.capacity.alive()]
 
 
-## The closing line of the squadrons called blocked, each number [team 0, team 1], whole numbers, with each team's word
-## of the switch aiw_noblock. For example `AIW_BLOCKED word=off,off {"blocked_n":[4,2],"blocked_moving_n":[3,1],
-## "blocked_s":[118,60],"blocked_goal_n":[3,2],"excused_n":[0,0],"excused_most":[0,0]}` (one line). blocked_n: squadrons
-## called blocked, each time; blocked_moving_n: those of them whose leader had moved 300 or more; blocked_s: seconds
-## squadrons stood held, a held squadron that fights counted too; blocked_goal_n: squadrons held at least once;
-## excused_n: the excuses of aiw_noblock; excused_most: the most one squadron had in a row.
-static func blocked_line(world: World) -> String:
-	var a := world.teams[0]
-	var b := world.teams[1]
-	return "AIW_BLOCKED word=%s,%s {\"blocked_n\":[%d,%d],\"blocked_moving_n\":[%d,%d],\"blocked_s\":[%d,%d],\"blocked_goal_n\":[%d,%d],\"excused_n\":[%d,%d],\"excused_most\":[%d,%d]}" % [
-		Game.variant_for(0, "aiw_noblock"), Game.variant_for(1, "aiw_noblock"), a.blocked_n, b.blocked_n, a.blocked_moving_n, b.blocked_moving_n,
-		roundi(a.blocked_ticks / 60.0), roundi(b.blocked_ticks / 60.0), a.blocked_ids.size(), b.blocked_ids.size(),
-		a.excused_n, b.excused_n, a.excused_most, b.excused_most]
-
-
 ## How many of team `ts`'s drone losses happened before match time `secs`, counted
 ## from its drone_loss_log (a loss that had no ore node id is not in the log, so this
 ## can be a little under TeamState.drones_lost).
@@ -174,7 +159,6 @@ func print_summary(world: World, result: String) -> void:
 			"mothership": world.mothership(t).hull_frac(), "unlocks": ts.unlock_times,
 			"ore_stolen": ts.ore_stolen, "ore_stolen_10m": ts.ore_stolen_10m,
 			"drones_lost": ts.drones_lost, "drones_lost_10m": _losses_before(ts, Economy.STEAL_EARLY_SECS)}
-		out[Rules.TEAM_NAMES[t]].merge(ts.part_report())
 		# The computer admiral's field trips (AdmiralField): how many, and how
 		# many seconds of match time it spent out (a trip still running counts
 		# up to now).
@@ -185,9 +169,8 @@ func print_summary(world: World, result: String) -> void:
 				secs += (float(rec["end"]) if float(rec["end"]) >= 0.0 else world.time) - float(rec["start"])
 			out[Rules.TEAM_NAMES[t]]["field_trips"] = ai.field.trips.size()
 			out[Rules.TEAM_NAMES[t]]["field_secs"] = snappedf(secs, 0.1)
-	# Step 2: print it as one JSON line, then the line of the blocked squadrons.
+	# Step 2: print it as one JSON line.
 	print("SUMMARY ", JSON.stringify(out))
-	print(blocked_line(world))
 	# Step 3: --report=<path>: also save it to that file (if it opens).
 	var path: String = str(Game.opt("report", ""))
 	if path != "":

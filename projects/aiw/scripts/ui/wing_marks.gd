@@ -5,6 +5,10 @@ extends Node2D
 ## each wingman to the leader and a small ring where each wingman's place is. Nothing is drawn
 ## otherwise.
 ##
+## An enemy turret, post, bay or ship the team does not see is bracketed where it was last seen (StructureMemory.mark_place;
+## a ship for as long as the minimap's mark of it lasts), and not at all when nothing of it is remembered. A minion out of
+## sight gets none. The enemy mothership out of sight is bracketed where the team knows it, not at all once it is lost.
+##
 ## HOW IT WORKS: a Node2D the HUD adds to the World next to the Admiral's overlay, drawn just under it
 ## (z_index 19). It reads the human pilot's wing record (the order that stands, the formation) and
 ## draws in world coordinates, with every size multiplied by `px` (how many world units one screen
@@ -30,6 +34,8 @@ const PAD_PX := 6.0
 var hud: Hud
 ## True when the last frame drew something (so one more redraw clears it).
 var _drawn := false
+## Where the last drawing put its brackets (Vector2.INF: it drew none). The check reads it.
+var shown_at := Vector2.INF
 
 
 ## Called by Hud.setup(): remember the HUD and sit just under the Admiral's overlay.
@@ -61,6 +67,7 @@ func _wants() -> bool:
 
 ## Draw the brackets and, while the key is held, the lines and rings.
 func _draw() -> void:
+	shown_at = Vector2.INF
 	if not _wants():
 		return
 	var w := hud.world
@@ -70,15 +77,16 @@ func _draw() -> void:
 	if kind == OrderKinds.ATTACK or kind == OrderKinds.GUARD:
 		var u := w.orders.unit_by_uid(int(lead.order.get("target", 0)))
 		if u != null:
-			_brackets(u, px)
+			shown_at = StructureMemory.mark_place(w, u, hud.minimap.last_seen)
+			if shown_at != Vector2.INF:
+				_brackets(u, shown_at, px)
 	if w.wheel_hold and not hud.team_wheel.is_open:
 		_held_marks(lead, px)
 
 
-## Two opposite corner brackets around unit `u`, 8 screen pixels long, in ICE.
-func _brackets(u: Unit, px: float) -> void:
+## Two opposite corner brackets the size of unit `u` around `c`, 8 screen pixels long, in ICE.
+func _brackets(u: Unit, c: Vector2, px: float) -> void:
 	var half := (u.radius + PAD_PX * px) if not (u is Mothership) else ((u as Mothership).half_len + PAD_PX * px)
-	var c := CameraRig.pos(u)
 	var leg := BRACKET_PX * px
 	var tl := c + Vector2(-half, -half)
 	var br := c + Vector2(half, half)
@@ -103,14 +111,11 @@ func _held_marks(lead: Squad, px: float) -> void:
 		var crew := Squads.crew_of(w, rec)
 		if crew == null:
 			continue
+		var slot_at := SquadEngine.slot_target(leader.global_position, leader.velocity, heading, shape, rec.slot_index, s)
+		draw_arc(slot_at, RING_PX * px, 0.0, TAU, 12, Palette.LINE, 1.0 * px, true)
 		var ship: Variant = crew.ship
-		var brain: WingmanAI = null
 		if ship != null and is_instance_valid(ship) and (ship as Ship).alive:
 			lines.append(CameraRig.pos(ship as Ship))
 			lines.append(CameraRig.pos(leader))
-			brain = (ship as Ship).controller as WingmanAI
-		# In a camp fight the ring is where the wingman really goes: its brain's shape, the wing's own, also in the jungle.
-		var slot_at := SquadEngine.slot_target(leader.global_position, leader.velocity, heading, brain.shape if brain != null and is_instance_valid(brain.fight_camp) else shape, rec.slot_index, s)
-		draw_arc(slot_at, RING_PX * px, 0.0, TAU, 12, Palette.LINE, 1.0 * px, true)
 	if not lines.is_empty():
 		draw_multiline(lines, Palette.with_alpha(Palette.ICE, LINE_ALPHA), 1.0 * px)

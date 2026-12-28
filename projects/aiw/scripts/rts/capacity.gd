@@ -13,8 +13,7 @@ extends RefCounted
 ## ships, the ships aboard, plus the places reserved by builds that have started and
 ## not yet arrived (a refit reserves a place for each ship it rebuilds); a ship that
 ## dies gives its place back by leaving its record. A held build keeps its reserved
-## place. With the tuned number "drone_fleet" on, a mining drone takes a place too: a started drone reserves one,
-## and from its arrival each living drone counts (drones()); ship_limit() is what the drones leave for ships.
+## place.
 ##
 ## WHO USES IT: Production (it asks room_for() before a build starts and calls
 ## reserve() and release()), the Yard tab (the "Fleet 12/63" line), the computer
@@ -50,22 +49,9 @@ func alive() -> int:
 	return n
 
 
-## The team's living mining drones that take a fleet place: all of them with "drone_fleet" on, else none.
-func drones() -> int:
-	return world.mining_drone_count(team) if Rules.drone_fleet() else 0
-
-
-## The places the drones leave for ships: the limit less the living and the queued drones, never below 0; the limit
-## itself with "drone_fleet" off. The computer Admiral plans its ships against it.
-func ship_limit() -> int:
-	if not Rules.drone_fleet():
-		return limit()
-	return maxi(0, limit() - (world.mining_drone_count(team) + world.teams[team].drones_queued()))
-
-
-## How many places are used: the living ships, the drones that take a place and the reserved places.
+## How many places are used: the living ships plus the reserved places.
 func used() -> int:
-	return alive() + drones() + reserved
+	return alive() + reserved
 
 
 ## Is there room for `units` more ships?
@@ -76,7 +62,7 @@ func room_for(units: int) -> bool:
 ## room_for() with the living ships already counted (`living` is what alive() said): for a caller that asks about
 ## many items in a row while no ship is born, lost, docked or launched. `reserved` is read fresh.
 func room_beside(living: int, units: int) -> bool:
-	return living + drones() + reserved + units <= limit()
+	return living + reserved + units <= limit()
 
 
 ## Take `units` places for a build that has started.

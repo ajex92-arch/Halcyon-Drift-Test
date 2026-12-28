@@ -48,16 +48,12 @@ static func wanted(n: ResourceNode, team: int) -> bool:
 
 
 ## The nearest living mining drone of `team` that has no order of its own, to world position `at`; null when there
-## is none. A tie goes to the lower unit number. A drone at a home field within that field's room is never taken: the
-## rule would empty the home fields one think at a time.
+## is none. A tie goes to the lower unit number.
 static func _free_drone_near(team: int, world: World, at: Vector2) -> MiningDrone:
 	var best: MiningDrone = null
 	var best_d := INF
 	for d in world.mining_drones:
 		if d.team != team or not d.alive or d.assign != "":
-			continue
-		var own := world.node_by_id(d.node_id)
-		if own != null and own.home != "" and int(own.numbers(team)["drones"]) <= own.room():
 			continue
 		var dist := d.global_position.distance_to(at)
 		if dist < best_d or (is_equal_approx(dist, best_d) and best != null and d.uid < best.uid):

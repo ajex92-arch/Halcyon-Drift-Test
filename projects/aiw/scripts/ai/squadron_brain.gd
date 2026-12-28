@@ -121,6 +121,11 @@ func update(ship: Ship, _dt: float) -> void:
 		_steer(ship)
 
 
+## A bought squadron on its order Retreat is getting away, though its ships never take the state "retreat".
+func leaving() -> bool:
+	return super() or (sq != null and str(sq.engine.get("mode", "")) == "retreat")
+
+
 ## The ship's own think: step away from a hunting turret (unless standing firm), note whether a rock lies across
 ## the line to its slot, and set the energy routing.
 func _think_ship(ship: Ship) -> void:
@@ -157,7 +162,7 @@ func _steer(ship: Ship) -> void:
 	evade_t = maxf(0.0, float(evade_until - tick) / 60.0)
 	if tick < evade_until:
 		var away := (ship.global_position - evade_from).normalized()
-		goal = evade_goal(ship, evade_from + away * 2600.0)
+		goal = evade_from + away * 2600.0
 		target = null
 		lock_target = null
 		intent = ""
@@ -321,7 +326,7 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 			vel = (led as Unit).velocity
 	var brake := minf(ship.f_reverse, ship.f_strafe)
 	if brake <= 0.0:
-		brake = ship.f_accel
+		brake = ship.f_accel * ship.push_factor()
 	var close := (slot - p) * SquadEngine.SLOT_PULL
 	close = close.limit_length(sqrt(2.0 * BRAKE_SHARE * brake * d))
 	# It follows the charge of an escort, or the guide while that one moves; the guide of a long Move boosts for itself.
@@ -341,7 +346,7 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 	else:
 		c.face_point = p + Vector2.from_angle(_place_heading()) * 400.0
 	c.aim_point = c.face_point
-	c.boost = (closing or (SquadEngine.may_boost(d, spacing_s, true, true) and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and ship.energy.fraction() > BOOST_ENERGY
+	c.boost = (closing or (SquadEngine.may_boost(d, spacing_s, true, true) and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and PilotFlight.boost_energy(ship, BOOST_ENERGY)
 	flight.avoid_rocks(ship)
 
 

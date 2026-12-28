@@ -6,9 +6,7 @@ extends Control
 ## its name is bright while it is in its place and grey while it is catching up, regrouping or going home; its
 ## border takes the interface colour while an attack, a guard or a hold stands; the bar goes to the danger
 ## colour with the danger triangle below 35 percent hull; the triangle also marks a wingman with an open breach (the damage
-## model on); a place with no wingman is a hollow chip with a dash. With the switch aiw_wing on "home" a wingman that
-## flies home hurt, or with every engine out, reads "Repair" in place of its hull's name, and the player hears of the
-## trip: a pop-up as it begins and one when it starts again (all the words of the trip are here).
+## model on); a place with no wingman is a hollow chip with a dash.
 ##
 ## HOW IT WORKS: it is a child of the ship readout (ShipStatus), so it sits over it, moves with it when the
 ## layout shifts it sideways, and is hidden with it. Hud._refresh() calls refresh() ten times a second: it
@@ -17,10 +15,8 @@ extends Control
 ## border in ICE that says an order was carried out (never repeated, and at most one in 334 ms: the flash
 ## table row "wing confirm").
 ##
-## WHO USES IT: Hud.setup() makes it and Hud._refresh() refreshes it and lets it watch the flights home
-## (watch_repairs(), also while the strip does not show); Hud.wing_command() asks it to confirm; Hud asks it what a
-## launch was (repaired_back()); HudLayout reads whether it shows to lift the pop-up hint above it; HelpPanel takes
-## HELP_HOME from it. It reads World.squads (the records) and, for the flights home, the wingmen's brains.
+## WHO USES IT: Hud.setup() makes it and Hud._refresh() refreshes it; Hud.wing_command() asks it to confirm; HudLayout
+## reads whether it shows to lift the pop-up hint above it. It reads World.squads (the records) only.
 
 ## Width of one chip (pixels).
 const CHIP_W := 64.0
@@ -43,18 +39,6 @@ const LOW_HULL := 0.35
 ## The height of a chip's hull bar (pixels).
 const BAR_H := 2.0
 
-## DRAFT (the designer's to read): the five texts below, the words of a wingman's flight home (the switch aiw_wing).
-## The pop-up as one of the player's wingmen turns home hurt or without an engine; its ship's short name goes in.
-const HOME_ONE := "Wingman flying home for repairs (%s)"
-## ... and as two or three turn home at once; their names go in.
-const HOME_MANY := "Wingmen flying home for repairs (%s)"
-## What its chip reads in place of the ship's name while that holds.
-const CHIP_REPAIR := "Repair"
-## The pop-up when it starts again while the others fly, in place of "Wing launched (1)".
-const BACK_REPAIRED := "Wingman back, repaired"
-## Behind the Help's "Wingmen" paragraph (HelpPanel.page_text() adds it, marks() fills {hurt_home}).
-const HELP_HOME := " Below {hurt_home}% ship function a wingman flies home by itself and comes back repaired when you launch or pass your mothership. Under Cover me, Attack my target, Guard that ship or Hold here it stays, unless all its engines are out."
-
 ## The HUD this belongs to.
 var hud: Hud
 ## The "Wing" button.
@@ -65,10 +49,6 @@ var _pulse_at := -10000
 var chips: Array = [{}, {}, {}]
 ## True when the standing order is an attack, a guard or a hold (the borders take the interface colour).
 var marked := false
-## For each place in the wing (slot_index) whose flight home has been said: the uid of the ship it was said for.
-var _said := {}
-## The uid of the player's ship at the last watch_repairs() (another one is a new launch).
-var _own_uid := -1
 
 
 ## Called by Hud.setup(): remember the HUD, make the button and put the strip above the readout.
@@ -103,72 +83,6 @@ func setup(h: Hud) -> void:
 ## The place of chip `i` (0 to 2) inside the strip (pixels).
 func chip_rect(i: int) -> Rect2:
 	return Rect2(BUTTON_W + GAP + float(i) * (CHIP_W + GAP), 0.0, CHIP_W, CHIP_H)
-
-
-## Is wingman ship `s` on its way home to be repaired? Its brain says home, and it is there for its hull or because
-## every engine is out. (The record says home alike for a dead leader and a stray, and `low_home` alone is true for a
-## wingman an order keeps out too.)
-static func flying_to_repair(s: Ship) -> bool:
-	var b := s.controller as WingmanAI
-	return b != null and b.mode == "home" and (b.low_home or (HurtRule.on(s) and HurtRule.engines_out(s)))
-
-
-## Say each flight home of the player's wingmen once, with the switch aiw_wing on "home" for their team. Nothing while
-## the player has no ship (one still on its way at the next launch is said then). Hud._refresh() calls it.
-func watch_repairs() -> void:
-	var w := hud.world
-	var h := w.human
-	if h == null or w.human_role != "pilot" or Game.variant_for(h.team, "aiw_wing") != "home":
-		return
-	if h.ship == null or not is_instance_valid(h.ship) or not h.ship.alive:
-		return
-	if h.ship.uid != _own_uid:
-		_own_uid = h.ship.uid
-		_said.clear()
-	var lead := Squads.lead_record(w, h.team, h.slot)
-	if lead == null:
-		return
-	var names := PackedStringArray()
-	for rec: Squad in Squads.wing_records(w, lead.wing_id):
-		var crew := Squads.crew_of(w, rec)
-		if crew == null:
-			_said.erase(rec.slot_index)
-			continue
-		# (A docked one is kept: it may come back repaired.)
-		if crew.ship == null or not is_instance_valid(crew.ship) or not crew.ship.alive:
-			continue
-		var ship: Ship = crew.ship
-		if flying_to_repair(ship):
-			if _said.get(rec.slot_index, 0) != ship.uid:
-				_said[rec.slot_index] = ship.uid
-				names.append(Formations.short_hull(rec.hull_id))
-		elif _said.get(rec.slot_index, 0) == ship.uid:
-			# The same ship has turned round: its next flight home is a new one.
-			_said.erase(rec.slot_index)
-	if not names.is_empty():
-		hud.toast((HOME_ONE if names.size() == 1 else HOME_MANY) % ", ".join(names))
-
-
-## A wingman of the player's wing has launched: is one whose flight home was said flying another ship now (it is back,
-## repaired; that place is forgotten)? In the first second of the player's own launch those are forgotten too but the
-## answer is false (they start with the player); one still on its way is kept, so it is not said twice. False, and all
-## is forgotten, while the player has no ship, and always without the switch aiw_wing on "home".
-func repaired_back() -> bool:
-	var w := hud.world
-	var h := w.human
-	if Game.variant_for(h.team, "aiw_wing") != "home" or h.ship == null or not is_instance_valid(h.ship) or not h.ship.alive:
-		_said.clear()
-		return false
-	var lead := Squads.lead_record(w, h.team, h.slot)
-	var back := false
-	for rec: Squad in Squads.wing_records(w, lead.wing_id):
-		var crew := Squads.crew_of(w, rec)
-		if not _said.has(rec.slot_index) or crew == null or crew.ship == null or not is_instance_valid(crew.ship) or not crew.ship.alive:
-			continue
-		if crew.ship.uid != _said[rec.slot_index]:
-			_said.erase(rec.slot_index)
-			back = true
-	return back and w.time - h.ship.launched_at > 1.0
 
 
 ## Look at the wing and redraw: shown only with a ship, a wing and no big panel open.
@@ -211,10 +125,7 @@ func _chip_of(w: World, rec: Squad) -> Dictionary:
 		state = "docked"
 	elif rec.state == Squads.STATE_HOME:
 		state = "home"
-	var label := Formations.short_hull(rec.hull_id)
-	if flying and Game.variant_for(rec.team, "aiw_wing") == "home" and flying_to_repair(s as Ship):
-		label = CHIP_REPAIR
-	return {"state": state, "name": label, "hull": hull, "leak": leak,
+	return {"state": state, "name": Formations.short_hull(rec.hull_id), "hull": hull, "leak": leak,
 		"in_slot": bool(rec.engine.get("in_slot", false)) and not bool(rec.engine.get("catching", false))}
 
 

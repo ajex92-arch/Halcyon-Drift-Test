@@ -408,6 +408,19 @@ func tick(dt: float, mult: float, delay_bonus: float = 0.0) -> void:
 		_ready_if_full()
 
 
+## Would tick(dt, ..., delay_bonus) put points back now? It asks what tick() asks, in tick()'s words, and changes
+## nothing. The energy pools pay for a refill only when this says so. False for a single pool.
+func wants_refill(dt: float, delay_bonus: float) -> bool:
+	if single or regen <= 0.0 or since_hit + dt < maxf(0.5, delay + delay_bonus):
+		return false
+	if gate_ready and caps_stamp == _full_stamp and max_total == _full_max and focus == _full_focus and values == _full_values:
+		return false
+	for z in 4:
+		if cap(z) - values[z] > 0.0:
+			return true
+	return false
+
+
 ## Remember this shield as one with nothing to fill (see tick()).
 func _keep_full() -> void:
 	_full_values = values.duplicate()

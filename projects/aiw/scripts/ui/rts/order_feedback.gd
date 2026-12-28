@@ -73,6 +73,10 @@ var _last_order := 0
 var _places := {}
 ## The tick _places is for.
 var _places_tick := -1
+## The answers of group_places() this tick.
+var _groups := {}
+## The tick _groups is for.
+var _groups_tick := -1
 
 
 ## The feedback of overlay `o`: made on first use and kept in the overlay's meta.
@@ -143,6 +147,19 @@ func _refused(world: World, now: int) -> void:
 	if p != null and now - _last_bad_ms >= RING_GAP_MS:
 		_last_bad_ms = now
 		bads = [{"p": p, "t0": now}]
+
+
+## The places a person's one Move of squadrons `ids` to `p` would give (MovePlaces.preview(), which says what `queued`
+## and `prior` are; {} when that rule does not act), by squadron id. Kept for one tick, as shown_place() is: the pause's
+## lines ask every frame, the minimap at every redraw.
+func group_places(world: World, team: int, ids: Array, p: Variant, mass: bool, queued: bool = false, prior: Dictionary = {}) -> Dictionary:
+	if world.tick_count != _groups_tick:
+		_groups_tick = world.tick_count
+		_groups.clear()
+	var key := [team, ids.duplicate(), p, mass, queued, prior.duplicate()]
+	if not _groups.has(key):
+		_groups[key] = MovePlaces.preview(world, team, ids, p, mass, queued, prior)
+	return _groups[key]
 
 
 ## Where `rec` goes for a person's order to the point `p`: the free place the rule takes it to (SquadOrders.free_point()),
