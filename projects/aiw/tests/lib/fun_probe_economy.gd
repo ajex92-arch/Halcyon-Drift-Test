@@ -528,7 +528,7 @@ func _hull_gap(open: Array, cash: float) -> int:
 ## The jungle pilot's corvette while it is short of it (pilot_shopping.gd _corvette_first(), read here): the shop's
 ## list holds it only once it can pay. Its hull id, else "". `wl` is the wish list as the shop gives it.
 func _short_of_corvette(brain: PilotAI, p: PilotProfile, ts: TeamState, wl: Array) -> String:
-	if wl != Ships.HULL_PREF[brain.temperament] or not JungleBigFeature.new_map_levels() or p.role != "jungle":
+	if wl != Ships.HULL_PREF[brain.temperament] or not JungleBigFeature.new_map_levels() or p.role != "jungle" or PilotGoals.fifth_word(p) != "off":
 		return ""
 	var hull := PilotShopping.jungle_corvette(ts)
 	if hull == "" or hull == p.hull_id or p.monster_kills < CORVETTE_KILLS:

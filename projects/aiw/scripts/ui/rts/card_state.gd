@@ -173,6 +173,8 @@ static func _drone(card: CommandCard, d: Dictionary) -> void:
 	var cap := ts.production.capacity
 	d["count"] = str(working + ts.drones_queued()) if fleet_drones else "%d/%d" % [working + ts.drones_queued(), most]
 	d["sub"] = str(cost)
+	if fleet_drones:
+		d["tip"] = "%s Takes one fleet place." % d["tip"]  # DRAFT
 	var why: String = view.world.command.drone_blocker(view.team)
 	if why != "":
 		d["state"] = "full"

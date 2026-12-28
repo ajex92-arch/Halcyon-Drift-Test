@@ -183,9 +183,12 @@ func setup(w: World, t: int, n: ResourceNode, slot_index: int, type_id: String, 
 	range_r = float(tdef["range"])
 	vision_radius = float(tdef["vision"])
 	display_name = tdef["label"]
-	# Step 2: stand on the slot, facing away from the node's centre.
+	# Step 2: stand on the slot, facing away from the node's centre. With the tuned number "turret_face" a turret on
+	# a lane site faces along its lane toward the enemy's end instead (an ore node's turret is not changed).
 	position = n.slot_pos[slot_index]
 	rotation = (position - n.global_position).angle()
+	if float(Rules.tune("turret_face", TurretData.FACE)) > 0.0 and MapLayout.is_lane_site_kind(n.node_kind):
+		rotation = MapLayout.lane_dir(n.lane, t, position).angle()
 	# Physics: collision_layer is a "bitmask" (a number whose binary digits
 	# are on/off switches); 4 switches on layer 3, the "structures" layer
 	# that pilot ships bump into. The mask is 0: the turret itself never

@@ -338,6 +338,9 @@ func _init(w: World, p: PilotProfile) -> void:
 		temperament = "lancer"
 	else:
 		temperament = "dog"
+	# (aiw_fifth "lane": the jungle seat buys and flies as the lancer does, the whole match.)
+	if PilotGoals.fifth_word(p) == "lane":
+		temperament = "lancer"
 	# Step 2: skill, between SEAT_LOW and SEAT_LOW + SEAT_SPAN (about 0.60 to
 	# 0.80), so the five pilots of a team are nearly equally good: they differ
 	# only a little, by design. It varies

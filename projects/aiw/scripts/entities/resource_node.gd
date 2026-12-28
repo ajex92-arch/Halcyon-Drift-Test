@@ -277,6 +277,8 @@ func build_blocker(team: int, ttype: String) -> String:
 	var holder := owner_team()
 	if holder >= 0 and holder != team:
 		return "The enemy has turrets here"
+	if slots.is_empty():
+		return "No turret can stand here"  # DRAFT: a home field has no slot
 	if free_slot() < 0:
 		return "Every turret slot here is taken"
 	# An enemy pilot ship or minion within the site's build circle.

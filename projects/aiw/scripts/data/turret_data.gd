@@ -93,6 +93,9 @@ const SEAT_AT := {"pd": [0.95, 0.95], "torp": [0.72, 0.56]}
 ## Above 0, every "inhibitor" lane site (the designer's third) has a pair of turrets, one on each side of the lane line,
 ## in place of its one. 0 = off. Tuned "turret_pair" (pair_on()).
 const PAIR := 0.0
+## Above 0, a turret on a lane site faces along its lane toward the enemy's end (MapLayout.lane_dir()), so its guns rest
+## that way and its batteries sit by that heading. 0 = off: it faces away from its node's centre. Tuned "turret_face".
+const FACE := 0.0
 ## How far (world units) off the lane line each turret of a pair stands, where the lane is wide enough.
 const PAIR_OFFSET := 900.0
 ## The least room (world units) between a turret of a pair's spot and the lane wall; in a narrower lane the pair stands

@@ -195,6 +195,8 @@ static func facts_of(brain: PilotAI, ship: Ship, entry: Dictionary) -> Dictionar
 		facts["help"] = str(ROLE_WORDS.get(brain.goals.helped_lane, "lane"))
 	var jungle: Variant = brain.world.features.get("jungle_scale")
 	facts["ambush"] = jungle != null and bool((jungle as Object).call("ambushing", brain))
+	# (aiw_fifth "hunt" from FIFTH_FROM: its prey is not the late ambush's, and a hidden one is not only behind rocks.)
+	facts["hunt"] = PilotGoals.fifth_word(brain.profile) == "hunt" and brain.world.time >= PilotGoals.FIFTH_FROM
 	var id := brain.home_reason.get_slice(":", 1)
 	if Ships.HULLS.has(id):
 		facts["hull_label"] = str((Ships.HULLS[id] as Dictionary).get("label", ""))
@@ -247,7 +249,7 @@ static func _with_article(label: String) -> String:
 
 ## The three parts of a line, as {"chose", "over", "why"}: what the pilot does, what it almost did (or stayed on)
 ## and why. `plan` is "state|mode"; `facts` is what facts_of() reads (the keys first, swap, hull_pct, total_pct,
-## hull_label, gear_label, part_label, tword, old_tword, old_state, mothership, opening, ambush and help). A swap (the same plan, another
+## hull_label, gear_label, part_label, tword, old_tword, old_state, mothership, opening, ambush, hunt and help). A swap (the same plan, another
 ## target) has its own words; `first` puts "launches and" in front of what the pilot does. Pure: no random
 ## number, no world read.
 static func words(plan: String, facts: Dictionary) -> Dictionary:
@@ -294,6 +296,8 @@ static func words(plan: String, facts: Dictionary) -> Dictionary:
 			"prey":
 				if bool(facts.get("ambush", false)):
 					parts = {"chose": "ambushes " + tword, "over": "farming minions", "why": "it is hurt and near a jungle exit"}
+					if bool(facts.get("hunt", false)):
+						parts["why"] = "the odds are even or better, and it is hurt or one of ours is near it"
 				else:
 					parts = {"chose": "hunts " + tword, "over": "farming minions", "why": "the fight is fair and it is not hiding under a turret"}
 			"farm":
@@ -329,6 +333,6 @@ static func _swap_words(mode: String, tword: String, facts: Dictionary) -> Dicti
 		"gone":
 			why = "that camp is cleared" if mode == "camp" else "its old target is gone"
 		"hidden":
-			why = "it gave up on the old one behind the rocks"
+			why = "it gave up on the old one" + ("" if bool(facts.get("hunt", false)) else " behind the rocks")
 	var chose := "goes to another derelict camp" if mode == "camp" else "switches to " + tword
 	return {"chose": chose, "over": over, "why": why}

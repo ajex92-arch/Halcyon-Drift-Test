@@ -51,6 +51,10 @@ static func best_node_for_drone(w: World, team: int, from: Vector2, asker: Minin
 		# A home field takes only so many free drones (the one asking does not count itself).
 		if n.home != "":
 			var others := working - (1 if asker != null and asker.team == team and asker.node_id == n.node_id else 0)
+			# A drone that waits at home (the rule "drone_safe": no node, the field kept) still has its place there.
+			for d in w.mining_drones:
+				if d != asker and d.alive and d.team == team and d.assign == "" and d.node_id == "" and d.kept == n.node_id:
+					others += 1
 			if others >= n.room():
 				continue
 		# How far each load has to travel home.

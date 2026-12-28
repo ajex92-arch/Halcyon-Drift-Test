@@ -48,7 +48,7 @@ const WAIT_REACH := MapLayout.NODE_RADIUS + 200.0
 ## What Help and the drone box say of the drones that stay (DRAFT).
 const STAY_WORDS := "A drone without your order stays at the first field it picks."
 ## The same with the rule "drone_safe" (DRAFT).
-const SAFE_WORDS := "A drone without your order stays at its field while the way there is safe."
+const SAFE_WORDS := "A drone without your order stays at its field while the way there is safe; with no safe way it waits at your mothership for up to 90 s, then flies anyway."
 
 ## The node id the admiral ordered it to, or "" to choose automatically.
 var assign := ""

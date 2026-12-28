@@ -567,3 +567,11 @@ static func lane_points(lane: String, team: int) -> PackedVector2Array:
 	if team == Rules.CINDER:
 		pts.reverse()
 	return pts
+
+
+## The arrow along lane `lane` toward the enemy's end, for `team`, at the point of the line nearest to `at` (the heading
+## of a lane turret with the tuned number "turret_face").
+static func lane_dir(lane: String, team: int, at: Vector2) -> Vector2:
+	var pts := lane_points(lane, team)
+	var s0 := float(Util.project_on_polyline(at, pts)["s"])
+	return (Util.polyline_at(pts, s0 + 1.0) - Util.polyline_at(pts, s0 - 1.0)).normalized()

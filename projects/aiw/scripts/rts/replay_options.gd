@@ -115,7 +115,7 @@ static func recorded_model(options: Dictionary) -> String:
 
 ## recorded_model() for any rule `key` that a recording made before it plays "off" (damage_model, order_hold,
 ## cpu_templates, move_free, move_dot, move_net, drone_stay, drone_hunt, ai_hunt_drones, drone_safe, deputy_hand,
-## jungle_roads).
+## jungle_roads, aiw_fleet, aiw_hunt, aiw_wing, wing_camp).
 static func recorded_key(options: Dictionary, key: String) -> String:
 	var file: Variant = options.get("replay")
 	if not (file is String) or (file as String) == "":

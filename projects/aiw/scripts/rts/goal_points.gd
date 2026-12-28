@@ -24,6 +24,9 @@ static func snap(w: World, p: Vector2) -> Vector2i:
 	var best_d := SNAP_RADIUS
 	if w != null and w.map != null:
 		for nd: Variant in w.map.nodes:
+			# (Not a home field: it lies beside the mothership, where a click means the place itself.)
+			if str((nd as Dictionary).get("home", "")) != "":
+				continue
 			var np: Vector2 = (nd as Dictionary)["pos"]
 			var d := p.distance_to(np)
 			if d <= best_d:

@@ -153,6 +153,9 @@ func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	team = t
 	profile = p if p != null else AdmiralProfile.for_team(t, Game.options)
 	plan_front = AdmiralProfile.plan_front(profile.profile_name)
+	# (The row plan_mining: Improved Mining, which PLAN does not hold, behind a preset's steps and so ahead of PLAN.)
+	if profile.on("plan_mining"):
+		plan_front.append(["t", "improvedMining"])
 	think_t = profile.f("think_start_s") + float(t) * profile.f("think_stagger_s")
 	ward_t = profile.f("ward_first_s")
 	waypoint_t = profile.f("waypoint_first_s")

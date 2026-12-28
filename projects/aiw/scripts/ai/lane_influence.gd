@@ -13,7 +13,8 @@ extends RefCounted
 ##   route danger    the enemy strength seen ahead of the front on the way to their base, and their standing turrets.
 ## score = own - enemy + COVER x cover - DANGER x (route enemy + TURRET x enemy turrets) + FRONT x front + STICKY (the
 ## lane held now). The goal lane changes at most once every fleet_goal_hold_s (60 s) unless the base alarm is on: then it
-## is the lane the defend point is on, at once. The lane's "front" is the place of our furthest minion (kept between 15% and
+## is the lane the defend point is on, at once. On an exact tie the first of top, middle, bottom wins; with the profile
+## row fleet_tie_mid the first of middle, top, bottom. The lane's "front" is the place of our furthest minion (kept between 15% and
 ## 85% of the lane; 30% when we have no minion there).
 ## The part draws no random number, reads no world state and sends no order.
 ##
@@ -51,6 +52,8 @@ const OPEN_LINE := 0.30  # a wave under this share of the middle has the road op
 ## it stands on THE LINE. (Without it the posture was asked about THE LINE and about the front of the wave by turns, and the
 ## fleet flew to and fro.) A guard that closes forgets it.
 const GUARD_WAVE_PAUSE_S := 60.0
+## The order in which a tie of the goal lane is settled with the profile row fleet_tie_mid.
+const TIE_MID := ["mid", "top", "bot"]
 
 ## The game world.
 var world: World
@@ -240,15 +243,15 @@ func score(lane: String, ships: Array) -> float:
 
 ## The goal lane to hold, from the scores (lane -> float). A base alarm with a known lane (`alarm_lane` not "") gives that
 ## lane at once. With no goal yet the best lane is taken. A goal younger than `hold` seconds (`now - since`) is kept.
-## Otherwise the best lane (the first in the lane order on a tie).
-static func pick(lane_scores: Dictionary, current: String, since: float, now: float, hold: float, alarm_lane: String) -> String:
+## Otherwise the best lane (the first in `order` on a tie).
+static func pick(lane_scores: Dictionary, current: String, since: float, now: float, hold: float, alarm_lane: String, order: Array = MapLayout.LANE_ORDER) -> String:
 	if alarm_lane != "":
 		return alarm_lane
 	if current != "" and now - since < hold:
 		return current
 	var best := current
 	var best_s := -INF
-	for lane: String in MapLayout.LANE_ORDER:
+	for lane: String in order:
 		if lane_scores.has(lane) and float(lane_scores[lane]) > best_s:
 			best_s = float(lane_scores[lane])
 			best = lane
@@ -347,17 +350,19 @@ func think(now: float, alarm: bool, defend_point: Vector2, siege: bool = false) 
 	var alarm_lane := lane_of_point(defend_point) if alarm and defend_point != Vector2.INF else ""
 	if alarm_lane == "" and guard_open:
 		alarm_lane = "mid"
+	# (With the row fleet_tie_mid a tie goes to the middle, then top, then bottom, in all three picks.)
+	var order: Array = TIE_MID if prof.on("fleet_tie_mid") else MapLayout.LANE_ORDER
 	# aiw_finish, part B: with no alarm and no guard the goal lane is one of THE DOOR's, at once.
 	var turned := false
 	if alarm_lane == "" and not door.is_empty():
-		var today := pick(scores, goal, goal_since, now, prof.f("fleet_goal_hold_s"), "")
+		var today := pick(scores, goal, goal_since, now, prof.f("fleet_goal_hold_s"), "", order)
 		var of_door := {}
 		for lane: String in door:
 			of_door[lane] = scores[lane]
-		# (pick() with no goal takes the best score, the lane order on a tie.)
-		alarm_lane = today if door.has(today) else pick(of_door, "", 0.0, 0.0, 0.0, "")
+		# (pick() with no goal takes the best score, `order` on a tie.)
+		alarm_lane = today if door.has(today) else pick(of_door, "", 0.0, 0.0, 0.0, "", order)
 		turned = alarm_lane != today
-	var chosen := pick(scores, goal, goal_since, now, prof.f("fleet_goal_hold_s"), alarm_lane)
+	var chosen := pick(scores, goal, goal_since, now, prof.f("fleet_goal_hold_s"), alarm_lane, order)
 	if chosen != goal:
 		if turned:
 			finish_lane_turns += 1

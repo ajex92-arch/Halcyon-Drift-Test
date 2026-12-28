@@ -1099,6 +1099,12 @@ const VARIANT_DEFAULTS := {
 	## team, with a Deputy too. Read by team (SquadronThink.noblock_rules), never FeatureRegistry.is_on_for(). No feature
 	## module. The words are checked (AIW_WORDS).
 	"aiw_noblock": "off",
+	## What the computer's jungle pilot does: "off" (today's: camps, and a corvette once it can) | "ship" (no corvette
+	## first, the whole match) | "lane" (that, a lancer's ships, and from 10:00 the middle lane instead of the camps)
+	## | "hunt" (no corvette, and from 10:00 it hunts enemy pilots between camps, JungleScaleFeature, with the jungle_scale
+	## switch on). Never a person's pilot or a crew's. Read by team (PilotGoals.fifth_word), never FeatureRegistry.is_on_for(). No
+	## feature module. The words are checked (AIW_WORDS).
+	"aiw_fifth": "off",
 }
 
 
@@ -1109,7 +1115,8 @@ const AIW_WORDS := {"aiw_hunt": ["off", "a", "a5", "s", "c", "b"], "aiw_ground":
 	"aiw_dock": ["off", "g3", "g4", "clear"], "aiw_keep": ["off", "st", "k", "k2"], "aiw_drone": ["off", "p", "c", "pc"],
 	"aiw_mid": ["off", "front", "save"], "aiw_leash": ["off", "full"], "aiw_wing": ["off", "home"],
 	"aiw_arrive": ["off", "help", "push", "both"], "aiw_lane": ["off", "mid", "turret"],
-	"aiw_rebuy": ["off", "front", "ship", "never"], "aiw_bay": ["off", "stay"], "aiw_finish": ["off", "hit"], "aiw_noblock": ["off", "on"]}
+	"aiw_rebuy": ["off", "front", "ship", "never"], "aiw_bay": ["off", "stay"], "aiw_finish": ["off", "hit"], "aiw_noblock": ["off", "on"],
+	"aiw_fifth": ["off", "ship", "lane", "hunt"]}
 
 
 ## Turn any size class into a list position 0..3 (small, medium, large,
@@ -1202,6 +1209,7 @@ const TUNABLES := {
 	"turret_hull_back": "multiplier on the full hull of a turret bought back, on every node, instead of its site's; above 0 only (TurretData.BACK_HULL)",
 	"turret_hull_twin": "multiplier on the full hull of each turret of a pair, on top of its site's or the back number; above 0 only (TurretData.TWIN_HULL)",
 	"turret_pair": "above 0, the inhibitor lane sites have a pair of turrets, one on each side of the lane line; 0 = off (TurretData.PAIR)",
+	"turret_face": "above 0, a turret on a lane site faces along its lane toward the enemy's end; 0 = off (TurretData.FACE)",
 	"turret_rate_outer": "multiplier on the rate of fire of a turret at an outer lane site (TurretData.SITE_RATE; Turret.rate_factor())",
 	"turret_rate_inner": "the same at an inner lane site, the designer's middle one (TurretData.SITE_RATE)",
 	"turret_rate_inhibitor": "the same at an inhibitor lane site, the designer's third one (TurretData.SITE_RATE)",

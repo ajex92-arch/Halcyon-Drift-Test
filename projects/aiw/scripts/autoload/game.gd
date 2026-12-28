@@ -108,13 +108,14 @@ extends Node
 ##                                    turret_hull_back and turret_rate_back; turret_kit (0: a lane turret has its main gun only;
 ##                                    above 0 the inner and inhibitor turrets have their batteries, at that share of their
 ##                                    damage), turret_size_inner and turret_size_inhibitor (radius factors, 1); turret_pair
-##                                    (0 = off) with turret_hull_twin; admiral_kill_pay (0), drone_price (200), drone_fleet (0),
+##                                    (0 = off) with turret_hull_twin; turret_face (0 = off: above 0 a lane turret faces the
+##                                    enemy along its lane); admiral_kill_pay (0), drone_price (200), drone_fleet (0),
 ##                                    ai_drone_cap (14), home_fields (0), home_a_room (3), home_b_room (2), home_a_refill (8),
 ##                                    home_b_refill (6), home_stock (1200) and home_cut (0.066) (Rules.ADMIRAL_KILL_PAY and on).
 ##                                    A value is a finite number, at least 0, above 0 for ore_per_rock, node_value_scale, the
-##                                    turret names but turret_kit and turret_pair, drone_price, home_a_refill, home_b_refill,
-##                                    home_stock and home_cut, and at most 1 for ore_treasury_share, escort_bonus (shares of
-##                                    delivered ore) and turret_kit. A pair that is not name:number, an unknown
+##                                    turret names but turret_kit, turret_pair and turret_face, drone_price, home_a_refill,
+##                                    home_b_refill, home_stock and home_cut, and at most 1 for ore_treasury_share, escort_bonus
+##                                    (shares of delivered ore) and turret_kit. A pair that is not name:number, an unknown
 ##                                    name, a value out of range, or any --tune in a match with the variant econ:play (whose
 ##                                    install() would write over the tuned numbers: tune_clash()) stops the match at its start (FeatureRegistry,
 ##                                    exit code 3). Without it every number is as it was. Read into Game.tune_pairs
@@ -531,7 +532,7 @@ var ai_set_error := ""
 ## True once a match was started in this run: the next one drops --ai-set (it sets one match).
 var _ai_set_used := false
 ## The tuned numbers --tune may set (each is a row of Rules.TUNABLES that the game reads).
-const TUNE_NAMES := ["ore_per_rock", "ore_regen", "node_value_scale", "passive_income", "ore_treasury_share", "escort_bonus", "turret_hull", "turret_hull_outer", "turret_hull_inner", "turret_hull_inhibitor", "turret_hull_back", "turret_rate_outer", "turret_rate_inner", "turret_rate_inhibitor", "turret_rate_back", "turret_kit", "turret_size_inner", "turret_size_inhibitor", "turret_pair", "turret_hull_twin",
+const TUNE_NAMES := ["ore_per_rock", "ore_regen", "node_value_scale", "passive_income", "ore_treasury_share", "escort_bonus", "turret_hull", "turret_hull_outer", "turret_hull_inner", "turret_hull_inhibitor", "turret_hull_back", "turret_rate_outer", "turret_rate_inner", "turret_rate_inhibitor", "turret_rate_back", "turret_kit", "turret_size_inner", "turret_size_inhibitor", "turret_pair", "turret_hull_twin", "turret_face",
 	"admiral_kill_pay", "drone_price", "drone_fleet", "ai_drone_cap", "home_fields", "home_a_room", "home_b_room", "home_a_refill", "home_b_refill", "home_stock", "home_cut"]
 ## The names of TUNE_NAMES whose number must be above 0 (a rock with no ore, a node worth nothing or a turret with no
 ## hull or size is not a setting, nor a free drone or an empty or dead home field); every other name allows 0.
@@ -545,7 +546,7 @@ const TUNE_DEFAULTS := {"ore_per_rock": MapLayout.ORE_PER_ROCK, "ore_regen": Map
 	"passive_income": Rules.PASSIVE_INCOME, "ore_treasury_share": Rules.ORE_TREASURY_SHARE, "escort_bonus": Rules.ESCORT_BONUS, "turret_hull": 1.0,
 	"turret_hull_outer": TurretData.SITE_HULL["outer"], "turret_hull_inner": TurretData.SITE_HULL["inner"], "turret_hull_inhibitor": TurretData.SITE_HULL["inhibitor"], "turret_hull_back": TurretData.BACK_HULL,
 	"turret_rate_outer": TurretData.SITE_RATE["outer"], "turret_rate_inner": TurretData.SITE_RATE["inner"], "turret_rate_inhibitor": TurretData.SITE_RATE["inhibitor"], "turret_rate_back": TurretData.BACK_RATE,
-	"turret_kit": TurretData.KIT, "turret_size_inner": TurretData.SITE_SIZE["inner"], "turret_size_inhibitor": TurretData.SITE_SIZE["inhibitor"], "turret_pair": TurretData.PAIR, "turret_hull_twin": TurretData.TWIN_HULL,
+	"turret_kit": TurretData.KIT, "turret_size_inner": TurretData.SITE_SIZE["inner"], "turret_size_inhibitor": TurretData.SITE_SIZE["inhibitor"], "turret_pair": TurretData.PAIR, "turret_hull_twin": TurretData.TWIN_HULL, "turret_face": TurretData.FACE,
 	"admiral_kill_pay": Rules.ADMIRAL_KILL_PAY, "drone_price": Structures.MINING_DRONE["cost"], "drone_fleet": Rules.DRONE_FLEET, "ai_drone_cap": Rules.AI_DRONE_CAP,
 	"home_fields": Rules.HOME_FIELDS, "home_a_room": Rules.HOME_A_ROOM, "home_b_room": Rules.HOME_B_ROOM, "home_a_refill": Rules.HOME_A_REFILL,
 	"home_b_refill": Rules.HOME_B_REFILL, "home_stock": Rules.HOME_STOCK, "home_cut": Rules.HOME_CUT}
@@ -875,12 +876,12 @@ func _read_tune() -> void:
 		tune_error = tune_clash(tune_pairs)
 
 
-## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand" and "jungle_roads" rules it was made with
+## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand", "jungle_roads", "aiw_fleet", "aiw_hunt", "aiw_wing" and "wing_camp" rules it was made with
 ## (ReplayOptions.recorded_key()): one that names none was made before the standard rules had it on. Only a --variant that
 ## names the rule itself wins over the recording. It covers what the recording's rules cannot carry over: a header without
 ## a variants word or without the name, and a replay that is given other rules by hand.
 func _apply_recorded_model() -> void:
-	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand", "jungle_roads"]:
+	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand", "jungle_roads", "aiw_fleet", "aiw_hunt", "aiw_wing", "wing_camp"]:
 		var recorded := ReplayOptions.recorded_key(options, key)
 		if recorded != "" and not str(options.get("variant", "")).contains(key + ":"):
 			variants[key] = recorded

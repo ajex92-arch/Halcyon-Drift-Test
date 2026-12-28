@@ -271,6 +271,7 @@ func _think_home(ship: Ship) -> void:
 	mode = "home"
 	state = "home"
 	on_camp = false
+	fight_camp = null  # (the order key's rings show the wing's own shape while it fights a camp: not for one going home)
 	target = null
 	lock_target = null
 	intent = ""

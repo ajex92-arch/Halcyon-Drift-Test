@@ -95,6 +95,8 @@ const OPENING_FALLBACK := 2200.0
 const FLEX_ROTATION_SHIFT := 2
 ## (aiw_bay "stay".) The most match seconds a stop at a repair bay goes on only because of that word.
 const BAY_STAY_S := 20
+## (aiw_fifth.) The match second from which the words "lane" and "hunt" change what the computer's jungle pilot does.
+const FIFTH_FROM := 600.0
 
 ## Which side of the lane station each of the 5 pilot seats parks on: 0 = on
 ## the lane's middle line, -1 and +1 = 450 world units to one side or the
@@ -977,6 +979,19 @@ static func flies_jungle(ship: Ship) -> bool:
 	return ship.is_small() or (JungleBigFeature.new_map_levels() and PilotAI.level_of(ship) == RouteGraph.LEVEL_CORVETTE)
 
 
+## The word of the switch aiw_fifth for pilot `p`: the team's own for a computer pilot with the job "jungle" (never a
+## crew's), else "off".
+static func fifth_word(p: PilotProfile) -> String:
+	if p.role != "jungle" or p.is_human or p.is_crew:
+		return "off"
+	return Game.variant_for(p.team, "aiw_fifth")
+
+
+## (aiw_fifth "lane".) Is `p` at match second `now` a lane pilot in the jungle seat?
+static func fifth_on_lane(p: PilotProfile, now: float) -> bool:
+	return now >= FIFTH_FROM and fifth_word(p) == "lane"
+
+
 ## Jungle state. Ships that cannot fly the jungle (flies_jungle: frigates and capital ships, and corvettes on the standard map) go back to the
 ## lane. Ships that fly it pick a derelict camp (the nearest, with camps on the
 ## enemy's half counting 6,000 further), fly to 450 from it, and shoot it
@@ -984,6 +999,14 @@ static func flies_jungle(ship: Ship) -> bool:
 ## the lane.
 func think_jungle(ship: Ship) -> void:
 	var brain := ai
+	# (aiw_fifth "lane": from FIFTH_FROM the lane job on the middle for good; the camp is dropped and a help is over.)
+	if fifth_on_lane(brain.profile, brain.world.time):
+		brain.camp = null
+		set_helping(false)
+		brain.state = "lane"
+		brain.consider_fallback(ship)
+		think_lane(ship)
+		return
 	if not flies_jungle(ship):
 		brain.state = "lane"
 		return

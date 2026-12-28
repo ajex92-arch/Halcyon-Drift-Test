@@ -141,6 +141,10 @@ static func plan_route(route: RouteGraph, ship: Ship, from: Vector2, to: Vector2
 		var usual_no_entry := route.no_entry
 		var second := JungleRoads.team_map(ship.world, ship.team)
 		road = JungleRoads.choose(ship, usual, _plan_on(second, ship, from, to, strict, banned, lv, see), from, to)
+		# A road whose last dot sees the goal is not traded for one that does not (the ships' map may have no seeing road
+		# of its own within Rules.MOVE_DOT_MAX_EXTRA): a ship stopped on its last leg would press the same rock again.
+		if road != usual and route.sees_end(usual, see) and not second.sees_end(road, see):
+			road = usual
 		route.no_entry = usual_no_entry and second.no_entry
 	if JungleRoads.watch.is_valid():
 		JungleRoads.watch.call(ship, road, from, to, "")

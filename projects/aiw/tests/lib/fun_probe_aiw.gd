@@ -58,6 +58,9 @@ extends RefCounted
 ##     tower_wide_s                  as tower_s, but within TOWER_WIDE_R of the turret
 ##     squad1_s, squad1_gone_s       first second with a living ship of a bought squadron; the second when that record
 ##                                   had no living ship, none aboard and no refit (-1 for never)
+##     squad1_mid_s                  first second with a living ship of a bought squadron at the middle: its nearest lane
+##                                   the middle, within SQUAD_MID_NEAR of its line and farther than HOME_R from the own
+##                                   mothership's hull (-1 for never)
 ##   The leash_* numbers, of the bought squadrons only (the record's kind "squadron" or "ship") with a living ship, from one
 ## look to the next (a regular think lies between two looks); "the mark" is the arrived mark (engine["anchored"]):
 ##     leash_breaks                  how often the mark fell although there was an enemy: it stood at the look before and
@@ -79,6 +82,12 @@ extends RefCounted
 ## than HOME_R from the own mothership's hull.
 ##     mid_look_s                    seconds of the match from MID_FROM to MID_TO that were looked at
 ##     mid_seat_s                    of these, the seconds with a ship of a pilot with the role "mid" at the middle
+##     fifth_fly_s                   seconds from MID_FROM to MID_TO with a ship of the computer pilot of role "jungle"
+##                                   (the switch aiw_fifth's measure; counted with every word)
+##     fifth_lane_s                  of these, its brain in "lane", or in "jungle" while it helps a lane
+##     fifth_hunt_s                  of these, its last think that hunted (JungleScaleFeature.ambush_t) under 0.5 s old
+##     fifth_camps_10, _20           that pilot's monster kills (from its profile, with or without a ship) at the last
+##                                   look up to MID_FROM and up to MID_TO; a match that ends before keeps its last value
 ##     turrets_lost_10, _20          own turrets destroyed on lane sites up to MID_FROM and up to MID_TO, by lane
 ##     fall_look_s                   seconds looked at within FALL_S after an own turret of the middle's lane sites was
 ##                                   destroyed (up to MID_TO) while another one still stood and the own mothership's
@@ -170,6 +179,8 @@ const MID_FROM := 600.0
 const MID_TO := 1200.0
 ## "At the middle": within this of the middle lane's line.
 const MID_NEAR := 2500.0
+## The same for squad1_mid_s.
+const SQUAD_MID_NEAR := 3000.0
 ## The seconds looked at after a turret of the middle fell.
 const FALL_S := 120.0
 ## The own mothership's hull (a fraction) such a fall needs to be counted.
@@ -281,8 +292,8 @@ func _init() -> void:
 		var row := {"launches": 0, "lost": 0, "lost_minion": 0, "lost_first_20": 0, "lost_first_30": 0, "lost_alone": 0,
 			"lost_ms": 0, "crew_lost": 0, "crew_lost_ms": 0, "ms_dmg": 0.0, "dmg_ships": 0.0, "ms_hit_s": -1.0,
 			"hull_max": 0.0, "ms_5min": 0.0, "ms_all": 0.0, "wave_n": 0, "wave_ships": 0,
-			"turrets": {"top": 0, "mid": 0, "bot": 0}, "squad": -1, "squad1_s": -1.0, "squad1_gone_s": -1.0,
-			"mid_look": 0, "mid_seat": 0, "lost_10": {"top": 0, "mid": 0, "bot": 0}, "lost_20": {"top": 0, "mid": 0, "bot": 0},
+			"turrets": {"top": 0, "mid": 0, "bot": 0}, "squad": -1, "squad1_s": -1.0, "squad1_gone_s": -1.0, "squad1_mid_s": -1.0,
+			"mid_look": 0, "mid_seat": 0, "fifth_fly": 0, "fifth_lane": 0, "fifth_hunt": 0, "fifth_camps_10": 0, "fifth_camps_20": 0, "lost_10":{"top": 0, "mid": 0, "bot": 0}, "lost_20": {"top": 0, "mid": 0, "bot": 0},
 			"fall_until": -1.0, "fall_look": 0, "fall_pilot": 0, "falls": [], "turret_dmg": HITTERS.duplicate(), "tower": 0, "tower_free": 0, "tower_free_t": 0, "tower_wide": 0,
 			"bought_lost": 0, "leash_breaks": 0, "leash_turret_falls": 0,"leash_out": 0, "leash_first": -1.0, "on_bought": 0,
 			"bought_dmg": {"ship": 0.0, "minion": 0.0},
@@ -461,8 +472,13 @@ func results() -> Array:
 		r["turrets_lost"] = (row["turrets"] as Dictionary).duplicate()
 		r["squad1_s"] = snappedf(float(row["squad1_s"]), 0.1)
 		r["squad1_gone_s"] = snappedf(float(row["squad1_gone_s"]), 0.1)
+		r["squad1_mid_s"] = snappedf(float(row["squad1_mid_s"]), 0.1)
 		r["mid_look_s"] = snappedf(float(row["mid_look"]) * STEP_S, 0.1)
 		r["mid_seat_s"] = snappedf(float(row["mid_seat"]) * STEP_S, 0.1)
+		for key: String in ["fifth_fly", "fifth_lane", "fifth_hunt"]:
+			r[key + "_s"] = snappedf(float(row[key]) * STEP_S, 0.1)
+		r["fifth_camps_10"] = int(row["fifth_camps_10"])
+		r["fifth_camps_20"] = int(row["fifth_camps_20"])
 		r["turrets_lost_10"] = (row["lost_10"] as Dictionary).duplicate()
 		r["turrets_lost_20"] = (row["lost_20"] as Dictionary).duplicate()
 		r["fall_look_s"] = snappedf(float(row["fall_look"]) * STEP_S, 0.1)
@@ -593,7 +609,9 @@ func _look(world: World) -> void:
 			_look_ship(world, s, ships, now)
 	_look_home(world, ships)
 	_look_middle(world, ships, now)
+	_look_fifth(world, ships, now)
 	_look_squads(world, crews, now)
+	_look_squad_mid(world, ships, now)
 	_look_towers(world, ships)
 	_look_leash(world, now)
 	_look_trips(world, ships, now)
@@ -1332,6 +1350,45 @@ func _look_middle(world: World, ships: Array[Ship], now: float) -> void:
 		if fall:
 			row["fall_look"] += 1
 			row["fall_pilot"] += three
+
+
+## Each team's computer pilot of role "jungle": its camps' kills, and in the minutes counted its seconds in the air, of
+## them on a lane and on a hunt.
+func _look_fifth(world: World, ships: Array[Ship], now: float) -> void:
+	var jungle: Variant = world.features.get("jungle_scale")
+	for p: PilotProfile in world.profiles:
+		if p.role != "jungle" or not p.is_ai_pilot() or p.team > 1:
+			continue
+		var row: Dictionary = _teams[p.team]
+		if now <= MID_FROM:
+			row["fifth_camps_10"] = p.monster_kills
+		if now <= MID_TO:
+			row["fifth_camps_20"] = p.monster_kills
+		var s: Variant = p.ship
+		if now <= MID_FROM or now > MID_TO or s == null or not is_instance_valid(s) or not ships.has(s):
+			continue
+		row["fifth_fly"] += 1
+		var brain := world.pilot_ai.get(p) as PilotAI
+		if brain != null and (brain.state == "lane" or (brain.state == "jungle" and brain.goals.helping_lane)):
+			row["fifth_lane"] += 1
+		if jungle != null and now - float((jungle as JungleScaleFeature).ambush_t.get(p.team * 100 + p.slot, -1.0)) < 0.5:
+			row["fifth_hunt"] += 1
+
+
+## Each team: when a ship of a bought squadron first is at the middle.
+func _look_squad_mid(world: World, ships: Array[Ship], now: float) -> void:
+	for s: Ship in ships:
+		var row: Dictionary = _teams[s.team]
+		if float(row["squad1_mid_s"]) >= 0.0 or not _is_crews(s):
+			continue
+		var q := world.squads.get(s.profile.squad_id) as Squad
+		if q == null or q.kind != "squadron":
+			continue
+		var at := s.global_position
+		var home := world.mothership(s.team)
+		if world.map.lane_for(at) != "mid" or Util.dist_to_polyline(at, MapLayout.lane_points("mid", s.team)) > SQUAD_MID_NEAR or (home != null and home.hull_dist(at) <= HOME_R):
+			continue
+		row["squad1_mid_s"] = now
 
 
 ## Each team's first bought squadron: when it first had a ship, and when it had none left anywhere.

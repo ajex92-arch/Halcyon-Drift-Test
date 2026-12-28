@@ -85,6 +85,7 @@ const TABLE := {
 	"plan_gap_s": [0, 0, 90000, 0, 3600000, true, "seconds between two plan steps (0 = none)"],
 	"plan_reserve": [500, 500, 500, 0, 1000, true, "fraction of the next plan step's price kept back from spare spending"],
 	"plan_lookahead": [4000, 4000, 4000, 1000, 50000, true, "unfinished plan steps the Admiral may look at (a count)"],
+	"plan_mining": [0, 0, 0, 0, 1, true, "switch: the Improved Mining research is put at the end of the steps in front of the plan, so it is taken as soon as it can be; off in every profile"],
 	# --- the waypoint, repair bays and wards -----------------------------------------------------------
 	"waypoint_frac": [550, 550, 550, 0, 1000, true, "how far down the pushed lane the waypoint goes (a fraction)"],
 	"waypoint_late_frac": [660, 660, 660, 0, 1000, true, "...and once the wave is past the middle late in the match"],
@@ -174,6 +175,7 @@ const TABLE := {
 	# --- fleet play (RT8 build 8a; AdmiralFleet): the switch is off in the table and on for the computer seats of a match since T-144; the numbers are the same in every profile ---
 	"fleet_play": [0, 0, 0, 0, 1, true, "switch: the computer Admiral plays its fleet (goal lane, attack or retreat, help for outnumbered pilots) in a layer after the buying; off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
 	"fleet_goal_hold_s": [60000, 60000, 60000, 1000, 3600000, true, "seconds the goal lane is held before it may change (a base alarm changes it at once)"],
+	"fleet_tie_mid": [0, 0, 0, 0, 1, true, "switch: when lanes score exactly alike the goal lane is the middle, then top, then bottom, in place of top, middle, bottom; a really better score still wins; off in every profile"],
 	"fleet_retreat_below": [350, 350, 350, 0, 1000, true, "own / (own + enemy) strength in the fight area below which the fleet falls back (a fraction)"],
 	"fleet_return_above": [600, 600, 600, 0, 1000, true, "...and above which it goes back in (a fraction)"],
 	"fleet_lockout_s": [10000, 10000, 10000, 0, 600000, true, "seconds after a posture switch before the next one (counted from the switch)"],

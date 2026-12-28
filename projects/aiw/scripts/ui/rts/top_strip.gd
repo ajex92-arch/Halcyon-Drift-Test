@@ -151,6 +151,8 @@ func refresh() -> void:
 	var fleet := "FLEET %d/%d" % [cap.used(), cap.limit()]
 	if not compact:
 		fleet += "  %d out" % cap.alive()
+		if Rules.drone_fleet():
+			fleet += " · %d drones" % cap.drones()  # DRAFT: they take places of the first figure
 		if cap.reserved > 0:
 			fleet += " · %d reserved" % cap.reserved
 		if waiting > 0:

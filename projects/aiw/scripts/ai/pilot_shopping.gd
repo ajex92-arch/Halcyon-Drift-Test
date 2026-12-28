@@ -440,10 +440,11 @@ static func jungle_corvette(ts: TeamState) -> String:
 ## "jungle": the corvette (jungle_corvette) goes first when the pilot flies it already (so the next dock keeps it), or when the pilot has killed at
 ## least one jungle monster and shop()'s own rule can pay for it (credits plus the trade-in of the hull it owns, with the 120 reserve left over).
 ## Otherwise, and on the standard map, `list` as it is. wish_list returns the Admiral's fleet-call list before it gets here.
+## With any word of the switch aiw_fifth but "off" (PilotGoals.fifth_word) no corvette goes first either.
 func _corvette_first(list: Array) -> Array:
 	var brain := ai
 	var profile := brain.profile
-	if not JungleBigFeature.new_map_levels() or profile.role != "jungle":
+	if not JungleBigFeature.new_map_levels() or profile.role != "jungle" or PilotGoals.fifth_word(profile) != "off":
 		return list
 	var hull := jungle_corvette(brain.world.teams[profile.team])
 	if hull == "":

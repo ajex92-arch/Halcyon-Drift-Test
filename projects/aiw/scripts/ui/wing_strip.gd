@@ -53,7 +53,7 @@ const CHIP_REPAIR := "Repair"
 ## The pop-up when it starts again while the others fly, in place of "Wing launched (1)".
 const BACK_REPAIRED := "Wingman back, repaired"
 ## Behind the Help's "Wingmen" paragraph (HelpPanel.page_text() adds it, marks() fills {hurt_home}).
-const HELP_HOME := " Below {hurt_home}% a wingman flies home by itself and comes back repaired when you launch or pass your mothership. Under Cover me, Attack my target, Guard that ship or Hold here it stays, unless all its engines are out."
+const HELP_HOME := " Below {hurt_home}% ship function a wingman flies home by itself and comes back repaired when you launch or pass your mothership. Under Cover me, Attack my target, Guard that ship or Hold here it stays, unless all its engines are out."
 
 ## The HUD this belongs to.
 var hud: Hud
