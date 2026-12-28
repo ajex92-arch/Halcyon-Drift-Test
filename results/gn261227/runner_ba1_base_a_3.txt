@@ -1,0 +1,6 @@
+cores: 4
+setup: os=Windows image=win25-vs2026-20261213.340.1 cpu="Intel(R) Xeon(R) 6973P-C" godot=4.7.2 cache=on godot_cache=hit import_cache=miss godot_s=1 import_s=12 setup_s=23 timeout=timeout
+seed 2014 exit 0 wall_s 971
+seed 2013 exit 0 wall_s 981
+seed 2016 exit 0 wall_s 1161
+seed 2015 exit 0 wall_s 1493
