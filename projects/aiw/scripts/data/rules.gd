@@ -1105,6 +1105,12 @@ const VARIANT_DEFAULTS := {
 	## switch on). Never a person's pilot or a crew's. Read by team (PilotGoals.fifth_word), never FeatureRegistry.is_on_for(). No
 	## feature module. The words are checked (AIW_WORDS).
 	"aiw_fifth": "off",
+	## May the computer's jungle pilot fly home for gear from far out? "off" (today's: a trip home for gear alone only
+	## from within 9,000 of the mothership) | "far" (also from farther out, while it stands between two camps: its camp
+	## fallen or none, no wave call or middle hold, not on a lane by aiw_fifth; the bank rule is today's). Never a
+	## person's pilot, a wingman or a crew. Read by team (Game.variant_for). No feature module. The words are checked
+	## (AIW_WORDS).
+	"aiw_shop": "off",
 }
 
 
@@ -1116,7 +1122,7 @@ const AIW_WORDS := {"aiw_hunt": ["off", "a", "a5", "s", "c", "b"], "aiw_ground":
 	"aiw_mid": ["off", "front", "save"], "aiw_leash": ["off", "full"], "aiw_wing": ["off", "home"],
 	"aiw_arrive": ["off", "help", "push", "both"], "aiw_lane": ["off", "mid", "turret"],
 	"aiw_rebuy": ["off", "front", "ship", "never"], "aiw_bay": ["off", "stay"], "aiw_finish": ["off", "hit"], "aiw_noblock": ["off", "on"],
-	"aiw_fifth": ["off", "ship", "lane", "hunt"]}
+	"aiw_fifth": ["off", "ship", "lane", "hunt"], "aiw_shop": ["off", "far"]}
 
 
 ## Turn any size class into a list position 0..3 (small, medium, large,

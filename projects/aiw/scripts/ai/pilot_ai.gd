@@ -256,8 +256,20 @@ var doomed := false
 ## think.
 var no_gun := false
 ## What this brain decided because of damage, counted by kind ("trip leak", "doomed", "fall gun", "fall tail", "kit
-## breach" and so on), for the fun meter; no rule reads it.
+## breach" and so on), for the fun meter; no rule reads it. The far gear trips of aiw_shop are counted here too
+## ("shop_far_trips", "shop_far_spent", "shop_far_s", "shop_far_empty", "shop_far_missed").
 var hurt_count := {}
+## (aiw_shop.) The open far gear trip: the match second it began (-1: none), the life it began in
+## (PilotProfile.deaths) and what shop() has spent on gear since. Only a trip that the word "far" began has one.
+var far_t0 := -1.0
+var far_life := 0  # the life of that trip
+var far_spent := 0.0  # shop()'s gear credits since that start
+## (aiw_shop.) True when a chance for such a trip was refused between two camps and no next camp is chosen yet.
+var far_lost := false
+## (aiw_shop.) The instance ids of the camp we hold or last held, and of the one whose chance is used (a trip began)
+## or lost (refused): one camp is never counted as both.
+var far_camp := 0
+var far_used := 0  # 0: none yet
 ## Only the computer admiral's ship: the lane it stands in while it fills in
 ## for pilots who are down ("top", "mid" or "bot"; "" = the mid lane, which
 ## is what it holds when it defends the mothership). AdmiralField sets it;
@@ -401,6 +413,9 @@ func update_docked(dt: float) -> void:
 	# only when AdmiralField says so (it shops and launches there).
 	if profile.role == "admiral":
 		return
+	# (aiw_shop: a death ended the far gear trip; nothing bought at this dock belongs to it.)
+	if far_t0 >= 0.0 and profile.deaths != far_life:
+		_end_far_trip(false)
 	# (aiw_dock: a pilot that waits in the team's group keeps its timer; GroundRule.dock_tick() launches it.)
 	if world.teams[profile.team].dock_group.has(profile):
 		return
@@ -560,6 +575,10 @@ func _reset_after_launch() -> void:
 	path = PackedVector2Array()
 	path_goal = Vector2.INF
 	launched_at = world.time
+	# (aiw_shop: this launch ends the far gear trip.)
+	if far_t0 >= 0.0:
+		_end_far_trip(profile.deaths == far_life)
+	far_lost = false
 
 
 # --- flying ------------------------------------------------------------------------------
@@ -662,6 +681,15 @@ func _think(ship: Ship) -> void:
 				_count("kit cockpit")
 			else:
 				_count("kit " + ["nothing", "breach", "engine", "gun", "armour", "rest"][work[0]])
+	# (aiw_shop: a chance lost is counted once the next camp is chosen; an open far gear trip is broken off when we
+	# are no longer flying home, before a new one can begin.)
+	if camp != null and is_instance_valid(camp):
+		far_camp = camp.get_instance_id()
+		if far_lost and camp.alive:
+			_count("shop_far_missed")
+			far_lost = false
+	if far_t0 >= 0.0 and (state != "home" or profile.deaths != far_life):
+		_end_far_trip(false)
 	# Step 2: is a shopping trip home worth it (PilotShopping)? The admiral's
 	# ship never shops in flight (it shops when AdmiralField launches it), and
 	# a recalled one is already on its way home: nothing sends it back out.
@@ -674,6 +702,17 @@ func _think(ship: Ship) -> void:
 			# (No trip starts while an engine pod is out: ShipSystems.captain_holds().)
 			if home_reason != "" and (ship.parts == null or not ship.parts.captain_holds()):
 				state = "home"
+				if shopping.far_trip:
+					far_t0 = world.time
+					far_life = profile.deaths
+					far_spent = 0.0
+					far_lost = false
+					far_used = far_camp
+					_count("shop_far_trips")
+			# (A chance is a fallen camp we still hold; is_same: a freed camp is not null either.)
+			elif home_reason == "" and not is_same(camp, null) and (far_used == 0 or far_used != far_camp) and shopping.far_chance(ship):
+				far_lost = true
+				far_used = far_camp
 	elif state == "home" and world.teams[ship.team].siege_lane != "" and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
 		# A siege started while we were flying home to shop (big ships and
 		# bombers only): join it instead.
@@ -800,9 +839,18 @@ func _forget_trip() -> void:
 	bay_kept = false
 
 
-## Count one decision of kind `key` in hurt_count.
-func _count(key: String) -> void:
-	hurt_count[key] = int(hurt_count.get(key, 0)) + 1
+## (aiw_shop.) End the open far gear trip and count it: what it spent on gear, or an empty one, and, when it
+## `launched` again in the same life, its whole seconds from start to launch.
+func _end_far_trip(launched: bool) -> void:
+	_count("shop_far_spent", roundi(far_spent))
+	_count("shop_far_empty", int(far_spent <= 0.0))
+	_count("shop_far_s", int(world.time - far_t0) if launched else 0)
+	far_t0 = -1.0
+
+
+## Count `n` (one, unless told otherwise) of kind `key` in hurt_count.
+func _count(key: String, n: int = 1) -> void:
+	hurt_count[key] = int(hurt_count.get(key, 0)) + n
 
 
 ## Fall back for 4 seconds because of damage (`cause`, "gun" or "tail"); a new fall-back is counted.

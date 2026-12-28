@@ -61,6 +61,8 @@ var bomber_call := ""
 var bomber_call_life := -1
 ## Match time of our last bomber purchase.
 var bomber_bought_at := -999.0
+## (aiw_shop.) True when the last wants_shopping() said "gear:" only because the word "far" let it.
+var far_trip := false
 
 
 ## Remember which brain we belong to.
@@ -116,6 +118,7 @@ func shop() -> void:
 		buy_modules(profile, reserve, brain.temperament)
 	# Step 5: then as much gear as we can afford (one slot stays free for
 	# the kit stack; see next_gear).
+	var held := profile.credits
 	var g := next_gear()
 	while g != "" and profile.credits - float(Items.ITEMS[g]["price"]) > reserve:
 		if profile.buy_gear(g) != "":
@@ -125,6 +128,8 @@ func shop() -> void:
 	# upgrade items to Mk II in list order while the reserve stays.
 	if g == "" and FeatureRegistry.active_for(brain.world, profile.team, "gear_mk2"):
 		GearMk2Feature.ai_upgrade(profile, reserve, GEAR_SMALL if profile.hull_id == "" or Ships.size_of(profile.hull_id) == Rules.SIZE_SMALL else GEAR_BIG)
+	# (aiw_shop: what steps 5 and 6 cost; the brain reports it for a far gear trip that ends at this dock.)
+	brain.far_spent += held - profile.credits
 
 
 ## The build record a computer pilot of the given temperament buys on the given hull: the first
@@ -486,6 +491,7 @@ func wants_shopping(ship: Ship) -> String:
 	var brain := ai
 	var world := brain.world
 	var profile := brain.profile
+	far_trip = false
 	# Step 1: never in the opening (the first minutes, until our first
 	# wave reaches its lane's anchor: PilotGoals.opening_active()). A pilot has
 	# shopped at the mothership before it launched, so the opening needs no
@@ -545,14 +551,43 @@ func wants_shopping(ship: Ship) -> String:
 	if g == "" and not far and FeatureRegistry.active_for(world, profile.team, "gear_mk2"):
 		return GearMk2Feature.ai_trip_reason(profile, ship, GEAR_SMALL if ship.is_small() else GEAR_BIG)
 	# Gear isn't worth a trip across the map (playtest: two frigates spent a
-	# whole siege flying home for gear, 25,000 away).
-	if g == "" or far:
+	# whole siege flying home for gear, 25,000 away). Except, with aiw_shop
+	# "far", for a jungle pilot that stands between two camps (_far_fits).
+	if g == "" or (far and not _far_fits(ship)):
 		return ""
-	# Pilots shop every time they respawn anyway, so a gear-only trip needs
-	# a big bank: at least 2,500 credits and twice the price plus 400, or
-	# (below half hull) the price plus 100. (Playtest: 3-4 per team were
-	# always flying home for gear.)
-	var price := float(Items.ITEMS[g]["price"])
-	if profile.credits >= maxf(2500.0, price * 2.0 + 400.0) or (ship.hull_frac() < 0.5 and profile.credits >= price + 100.0):
+	if _bank_met(ship, g, far):
+		far_trip = far
 		return "gear:" + g
 	return ""
+
+
+## Pilots shop every time they respawn anyway, so a gear-only trip for gear `g` needs a big bank: at least 2,500
+## credits and twice the price plus 400, or (below half hull) the price plus 100. (Playtest: 3-4 per team were
+## always flying home for gear.) From `far` out the half-hull branch asks more than the price plus 240: shop() buys
+## two kits first and keeps 120, so with less the flight across the map would buy no gear.
+func _bank_met(ship: Ship, g: String, far: bool) -> bool:
+	var price := float(Items.ITEMS[g]["price"])
+	var half := ai.profile.credits > price + 240.0 if far else ai.profile.credits >= price + 100.0
+	return ai.profile.credits >= maxf(2500.0, price * 2.0 + 400.0) or (ship.hull_frac() < 0.5 and half)
+
+
+## (aiw_shop "far".) May this pilot fly home for gear from far out: the switch is on for its team, it is a computer's
+## jungle pilot in a ship that may fly the jungle, it stands between two camps (none, or its camp fallen), no wave
+## call or middle hold wants it at a fight, aiw_fifth has not put it on a lane, and it follows no order of a
+## person's (a trip home would break it: PilotPings).
+func _far_fits(ship: Ship) -> bool:
+	var brain := ai
+	var p := brain.profile
+	if Game.variant_for(ship.team, "aiw_shop") != "far" or not p.is_ai_pilot() or p.role != "jungle" or not PilotGoals.flies_jungle(ship):
+		return false
+	var ts := brain.world.teams[ship.team]
+	return not (brain.camp != null and is_instance_valid(brain.camp) and brain.camp.alive) and not ts.waves.holds(p) \
+		and not ts.mid.holds(p) and not PilotGoals.fifth_on_lane(p, brain.world.time) and not ts.mid._ordered(ts, p)
+
+
+## (aiw_shop.) Asked when wants_shopping() said no: do the pilot, the place and the bank fit the far gear trip, so that
+## only the launch timer, an enemy near or a siege held it back? (The brain counts a chance lost.)
+func far_chance(ship: Ship) -> bool:
+	var ms := ai.world.mothership(ship.team)
+	return _far_fits(ship) and (ms == null or ms.hull_dist(ship.global_position) > 9000.0) and Game.pilot_save_target(ai.profile.slot) == "" \
+		and next_gear() != "" and _bank_met(ship, next_gear(), true)

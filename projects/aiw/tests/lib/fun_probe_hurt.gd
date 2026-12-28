@@ -101,6 +101,9 @@ func sample(world: World) -> void:
 			continue
 		var seen: Dictionary = _seen.get_or_add(brain.get_instance_id(), {})
 		for key: String in brain.hurt_count:
+			# (The far gear trips of aiw_shop are kept there too: no decision made because of damage. fun_probe_aiw counts them.)
+			if key.begins_with("shop_far_"):
+				continue
 			var more := int(brain.hurt_count[key]) - int(seen.get(key, 0))
 			if more > 0:
 				_add(counts, who + " " + key, more)

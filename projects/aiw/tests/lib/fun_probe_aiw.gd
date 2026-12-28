@@ -127,6 +127,12 @@ extends RefCounted
 ##     bay_forced_lost               of bay_forced_bad, those lost inside the range
 ##     bay_wait_s                   ship seconds in a stop at a bay that repairs while each of its living drones (at
 ##                                   least one) had another ship
+##     shop_far_trips                trips home for gear that the word "far" of aiw_shop began (the brain's own counts,
+##     shop_far_spent, shop_far_s    as the next three); the credits spent on gear at the docks that ended them; the
+##                                   seconds from start to launch of those that reached it unbroken
+##     shop_far_empty                of those trips, the ones that ended with nothing spent on gear
+##     shop_far_missed               chances lost: a far trip held back between two camps (just launched, an enemy
+##                                   near, a siege) until the next camp was chosen
 ##   The open-lane numbers, of this team (X) against the other side (E), by seconds (world.tick_count / 60). A second's state
 ## is taken at the first look in it; a lane of E is OPEN while no finished turret of E stands on its lane sites (one being
 ## built does not close it). A second without a look adds no seconds, and its hull goes by the state before.
@@ -214,7 +220,8 @@ const STOOD_LEAST := 60.0  # finished seconds from which it stood
 ## The hull (a fraction) a ship is fit with.
 const FIT := 0.85
 ## The brain's own counts (PilotAI.hurt_count) that the part adds up, and their names here.
-const BRAIN_KEYS := {"bay stay": "bay_stay"}
+const BRAIN_KEYS := {"bay stay": "bay_stay", "shop_far_trips": "shop_far_trips", "shop_far_spent": "shop_far_spent",
+	"shop_far_s": "shop_far_s", "shop_far_empty": "shop_far_empty", "shop_far_missed": "shop_far_missed"}
 ## The brain's counts of what ended a stop, and their names here: the last one of a retreat's last stop is counted.
 const END_KEYS := {"bay end calm": "bay_end_calm", "bay end drone": "bay_end_drone", "bay end time": "bay_end_time",
 	"bay end out": "bay_end_out", "bay end soft": "bay_end_soft"}
@@ -307,6 +314,8 @@ func _init() -> void:
 			"bay_end_soft": 0, "bay_forced": 0, "bay_forced_bad": 0, "bay_forced_lost": 0, "bay_wait": 0,
 			"open_lane_s": 0, "open_building_s": 0, "open_near_s": 0, "open_quiet_s": 0, "open_hull": 0.0, "closed_hull": 0.0,
 			"rebuilt_seen": 0}
+		for key: String in BRAIN_KEYS:
+			row[BRAIN_KEYS[key]] = 0
 		for kind: String in KINDS:
 			row[kind] = {"n": 0, "s": 0.0, "lost": 0, "lost_after": 0, "dmg30": 0.0, "more": 0, "more_lost": 0}
 		_teams.append(row)
@@ -506,6 +515,8 @@ func results() -> Array:
 		r.merge(_lane_counts(t))
 		r.merge(_open_counts(t))
 		r.merge(_bay_counts(t))
+		for key: String in ["shop_far_trips", "shop_far_spent", "shop_far_s", "shop_far_empty", "shop_far_missed"]:
+			r[key] = int(row[key])
 		out.append(r)
 	return out
 
