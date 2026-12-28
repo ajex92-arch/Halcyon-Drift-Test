@@ -78,11 +78,13 @@ func is_team_key(event: InputEvent) -> bool:
 	if not (event is InputEventKey or event is InputEventMouseButton):
 		return false
 	var docked := hud.world.human_role == "admiral" and hud.world.teams[hud.world.human_team].admiral_docked
+	# With a hold key a release counts whatever is held by then, so the wheel never stays open (HoldKey.exact()).
+	var exact := HoldKey.exact(event.is_pressed())
 	if not docked:
-		return InputMap.has_action("team_wheel") and event.is_action("team_wheel", true)
+		return InputMap.has_action("team_wheel") and event.is_action("team_wheel", exact)
 	for text: String in KeyMap.effective_keys("home", "team_wheel"):
 		var ev := KeyCodes.make_event(text)
-		if ev != null and ev.is_match(event, true):
+		if ev != null and ev.is_match(event, exact):
 			return true
 	return false
 

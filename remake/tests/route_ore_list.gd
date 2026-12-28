@@ -70,6 +70,8 @@ func _run() -> void:
 	if nodes.is_empty():
 		print("FAIL no nodes")
 		_fails += 1
+	else:
+		print("PASS the map has nodes | %d" % nodes.size())
 	var total := _part_a(nodes)
 	var roads := _part_b()
 	_part_d()
@@ -141,6 +143,8 @@ func _part_d() -> void:
 			if not (_holds(own, np) and _holds(copy, MapLayout.partner(np))):
 				print("FAIL ore_move %s %d not applied" % [pid, k])
 				_fails += 1
+			else:
+				print("PASS ore_move %s %d applied" % [pid, k])
 
 
 ## The ore list of the built node `id` ([] when there is no such node).

@@ -362,6 +362,8 @@ var separation: WorldSeparation
 ## damage parts let go of each other, so that a match's memory is freed with its world.
 func _exit_tree() -> void:
 	speed.restore_physics()
+	# Quit, restart or a new match: the energy pools' keys do not outlast their world.
+	KeyMap.set_pools(false)
 	if orders != null:
 		orders.flush()
 	if vision != null:
@@ -471,9 +473,10 @@ func spawn_bay(team: int, target: Vector2) -> RepairBay:
 	return spawner.spawn_bay(team, target)
 
 
-## Launch a ward that flies from the mothership to `target`.
-func spawn_ward(team: int, target: Vector2) -> Ward:
-	return spawner.spawn_ward(team, target)
+## Launch a ward that flies from the mothership to `target`; `placed_by` says
+## who placed it (Ward.BY_*).
+func spawn_ward(team: int, target: Vector2, placed_by := Ward.BY_ADMIRAL) -> Ward:
+	return spawner.spawn_ward(team, target, placed_by)
 
 
 ## Make a practice range's target drone of kind `kind_id` (a key of
@@ -602,7 +605,7 @@ func _physics_process(dt: float) -> void:
 		return
 	# World speed: a slowed world takes its tick on some frames only. The tick
 	# itself is never shortened (WorldSpeed says why).
-	ticked = speed.step()
+	ticked = speed.step(mode3())
 	if not ticked:
 		return
 	# For the pictures only: every unit remembers where it stands before this tick moves it, and the tick is stamped (CameraRig's render

@@ -77,8 +77,11 @@ func _pick_test_ground() -> void:
 
 ## Print one PASS or FAIL line for check `name` and count the failures.
 func check(name: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", name, detail])
-	if not ok:
+	if ok:
+		# The label is `name` up to its first " ("; the whole name and the detail follow " | ".
+		print("PASS %s | %s %s" % [name.get_slice(" (", 0), name, detail])
+	else:
+		print("FAIL %s %s" % [name, detail])
 		fails += 1
 
 

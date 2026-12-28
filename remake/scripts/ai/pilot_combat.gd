@@ -362,7 +362,7 @@ func _drift_wanted(ship: Ship, err: float, why: bool) -> bool:
 	# A pilot under the middle skill books its next asking time before the start conditions are read.
 	if brain.skill < drift_mid_skill:
 		_drift_ask = now + drift_slow_gap
-	if not why or not _drift_able(ship) or ship.energy.value < float(row.get("drift_drain", 0.0)) + drift_reserve or _path_hot(ship):
+	if not why or not _drift_able(ship) or ship.engine_energy().value < float(row.get("drift_drain", 0.0)) + drift_reserve or _path_hot(ship):
 		return false
 	_drift_for = brain.target.get_instance_id()
 	_drift_from = now
@@ -374,7 +374,7 @@ func _drift_wanted(ship: Ship, err: float, why: bool) -> bool:
 func _drift_able(ship: Ship) -> bool:
 	var target := ai.target
 	var seen := target != null and target.visible_to(ship.team)
-	return seen and ship.can_boost and not ship.systems_off() and not ship.run_locked() and ship.energy.value > ShipFlight.DRIFT_MIN_ENERGY and ship.velocity.length() >= ShipFlight.drift_floor(ship)
+	return seen and ship.can_boost and not ship.systems_off() and not ship.run_locked() and ship.engine_energy().value > ShipFlight.DRIFT_MIN_ENERGY and ship.velocity.length() >= ShipFlight.drift_floor(ship)
 
 
 ## Every tick: fight the target, or fly to the goal.
@@ -1091,7 +1091,8 @@ func fight(ship: Ship) -> void:
 			if d > reach * 0.9:
 				# Out of reach: full ahead (boost when far and lined up).
 				c.forward = 1.0
-				c.boost = d > reach * 1.8 and ang_err < 0.25
+				# With energy pools the closing boost keeps a share of the main pool back, for the guns' refill, and none starts in a Vent.
+				c.boost = d > reach * 1.8 and ang_err < 0.25 and not PilotFlight.vent_bars_boost(ship) and (ship.pools == null or ship.main_energy().fraction() > float(PilotEnergyRules.POOLS["close_main"]))
 				c.strafe = 0.0
 			elif d < desired * 0.6:
 				# Too close: back off while sliding.
@@ -1119,7 +1120,7 @@ func fight(ship: Ship) -> void:
 			# range rules, the fire line and the special rules above. A small craft that is behind us, within
 			# 1.2 times our reach, with its nose on us, starts a break when none is running and the cooldown is
 			# over; for BREAK_SECS the face point is across the line to it on the side picked at the start,
-			# at full thrust and boost (a Fighter may drift instead, below), with no fire and no special (never the Snap turn).
+			# at full thrust and boost (a Fighter may drift instead, below; in a Vent too: the getaway is paid from the engines' pool), with no fire and no special (never the Snap turn).
 			var now := brain.world.time
 			var to_t := tp - ship.global_position
 			if (now >= _break_until and now >= _break_cool_until and not hidden

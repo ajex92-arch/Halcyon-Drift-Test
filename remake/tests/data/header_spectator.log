@@ -1,0 +1,1 @@
+log v2 seed=4242 preset=none variants={"buy_repeat":"off","damage_model":"off","order_hold":"off"} role=spectator team=0 rocks=1 nodes=1 camps=1 route_nodes=1 wings=off cwings=0 map=standard play=difficulty:hard,unlock:0,dmg:1,flight:1 opts=no-jungle screen=fog:0 fp0=1,2 build=abc

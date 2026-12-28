@@ -101,9 +101,28 @@ func facility_blocker(id: String) -> String:
 	return ""
 
 
+## Is research `id` no part of this team's match: a row with a "switch" (the wing research) while that rule variant is not
+## "on" for the team. The research boards leave such a row out, and tech_blocker() refuses it.
+func hidden(id: String) -> bool:
+	var sw := str(Tech.TECHS[id].get("switch", ""))
+	return sw != "" and Game.variant_for(ts.team, sw) != "on"
+
+
+## Why research `id` is shut whatever this team owns, or "" when it is not: its switch is off, or its clock gate (the
+## row's "open_at", match seconds) is not reached yet. It is asked before "Unlock everything" lets anything pass, and the
+## computer Admiral's list skips a shut step (AdmiralPlan).
+func gate_blocker(id: String) -> String:
+	if hidden(id):
+		return Squads.TEXT_SHOP_OFF
+	var at := float(Tech.TECHS[id].get("open_at", 0.0))
+	if at > 0.0 and ts.world.time < at:
+		return "From %s" % Util.clock(at)
+	return ""
+
+
 ## Why research `id` can't be queued now, or "" if it can. The cost is not
 ## checked here. The reasons, checked in this order: finished or queued
-## already; Tech's rules say no (it needs the Research Module, the
+## already; shut for everyone (gate_blocker()); Tech's rules say no (it needs the Research Module, the
 ## facility of its column, and its earlier research finished or queued; not
 ## asked while the Admiral is unlocked, UnlockAll); the research queue
 ## already holds 3.
@@ -111,6 +130,10 @@ func tech_blocker(id: String) -> String:
 	# Rule 1: never twice.
 	if ts.done.has(id) or is_researching(id):
 		return "Already researched or queued"
+	# Rule 1b: the switch and the clock gate, before the unlock bypass.
+	var shut := gate_blocker(id)
+	if shut != "":
+		return shut
 	# Rule 2: everything it needs (Tech.tech_blocker).
 	var b := "" if UnlockAll.is_unlocked(ts) else Tech.tech_blocker(id, ts.facilities, planned_tech())
 	if b != "":
@@ -253,6 +276,9 @@ func apply_effect(effect: Dictionary) -> void:
 				ts.minion_buff += float(v)
 			"wave_corvette":
 				ts.wave_corvettes += int(v)
+			# The wing research (stage 4 part 2).
+			"wing_place":
+				ts.wing_places += int(v)
 
 
 # --- progress ------------------------------------------------------------------------

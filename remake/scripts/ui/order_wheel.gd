@@ -174,7 +174,7 @@ func _gui_input(event: InputEvent) -> void:
 	if mb.button_index != MOUSE_BUTTON_LEFT or not mb.pressed:
 		return
 	accept_event()
-	click_at(mb.position, mb.shift_pressed, mb.alt_pressed)
+	click_at(mb.position, HoldKey.shift_of(mb), HoldKey.alt_of(mb))
 
 
 ## A left click at point `p` (the HUD's space) while the wheel is open: a cell of the build strip queues its hull

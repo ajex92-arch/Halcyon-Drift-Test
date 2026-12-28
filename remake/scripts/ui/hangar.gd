@@ -98,6 +98,13 @@ var _reveal_in := 0
 ## The uids (unique id numbers) of the repair bays and turrets shown in _bay_row (and minus the number of turrets
 ## left out), so the row is only rebuilt when that list changes.
 var _bay_launch_ids: Array = []
+## The file of the saved builds the Ships tab lists (the switch saved_builds; a check points it elsewhere).
+var builds_path := BuildsFile.PATH
+## The pinned build: [hull id, its place among that ship's saved builds], [] for none. Kept here alone: never in the
+## profile, the file or a recording.
+var pin: Array = []
+## One entry per listed build, in the order on screen: {"key" (as pin), "build", "button", "plan"} (HangarShips).
+var _build_rows: Array = []
 
 
 ## Godot calls this when the hangar joins the HUD (the frame is already
@@ -108,6 +115,7 @@ func _ready() -> void:
 	# Step 1: Launch launches (its true / false answer is not needed),
 	# Close sends `closed`, and each tab button opens the tab whose key is
 	# its node name (its text is only what the pilot reads).
+	UiKit.mark_more(_card_scroll)
 	_launch.pressed.connect(launch)
 	$Col/Head/Close.pressed.connect(func() -> void: closed.emit())
 	for b in _tab_buttons:
@@ -204,6 +212,7 @@ func _set_tab(t: String) -> void:
 	for c in _content.get_children():
 		c.queue_free()
 	_cards.clear()
+	_build_rows.clear()
 	_shown_hull = "?"
 	# Step 3: build the new tab with its library.
 	match t:
@@ -258,6 +267,20 @@ func _make_card(parent: Control, id: String, title: String, sub: String, w: floa
 	return c
 
 
+## Ctrl+B on the Ships tab pins the next saved build. The key is used up here, or the HUD would read B and shut the
+## hangar; on another tab, with the hangar shut, the HUD's note box open (the keys are its text's) or the switch
+## saved_builds off it is left alone.
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	var hud := get_parent() as Hud
+	if hud != null and hud._note_is_open():
+		return
+	if k != null and k.pressed and is_visible_in_tree() and tab == "Ships" and BuildsFile.on() and BuildsPlan.key_is(k, "builds", "pin"):
+		get_viewport().set_input_as_handled()
+		if not k.echo:
+			HangarShips.pin_next(self)
+
+
 ## Every frame while the hangar is shown: count `dt` (seconds since the
 ## last frame) down and refresh every 0.25 seconds.
 func _process(dt: float) -> void:
@@ -291,6 +314,10 @@ func _reveal_chosen() -> void:
 func _refresh() -> void:
 	if profile == null:
 		return
+	# The Wing tab's place cards are made once: a research that opens a place builds the tab again.
+	if tab == "Wing" and HangarWing.stale(self):
+		_set_tab("Wing")
+		return
 	var m := mode()
 	var shop := can_shop()
 	var goods := can_shop_goods()
@@ -301,7 +328,16 @@ func _refresh() -> void:
 	var said := HangarLaunch.status_text(self, m)
 	# The Ships tab, with a ship to change from, says what changing it gives back.
 	if tab == "Ships" and profile.hull_id != "" and shop:
-		said += "\nChanging ships sells your ship for %d%% and its parts for %d%%. You keep gear." % [roundi(Rules.HULL_TRADE_IN * 100.0), roundi(Rules.MODULE_TRADE_IN * 100.0)]
+		said += "\nChanging ships sells your ship for %d%% and its parts for %d%%." % [roundi(Rules.HULL_TRADE_IN * 100.0), roundi(Rules.MODULE_TRADE_IN * 100.0)]
+		# With the ledger in the hangar a part sold by itself gives more back than in a ship change; that sentence takes the
+		# place of "You keep gear." (the gear slots' heading says it), so that the line stays short enough.
+		## DRAFT: the ledger's words until the user has seen them.
+		said += " Sell parts first: you get more for them." if Game.variant_for(profile.team, "hangar_ledger") == "on" else " You keep gear."
+	# With kept_parts on, the parts stay: that sentence takes the place of the one above, with the ledger on too (there
+	# is no part to sell first, so "You keep gear." stays).
+	if tab == "Ships" and profile.hull_id != "" and shop and KeptParts.on(profile.team):
+		## DRAFT.
+		said = HangarLaunch.status_text(self, m) + "\nChanging ships sells your ship for %d%%. Your parts stay yours for ships of this size. You keep gear." % roundi(Rules.HULL_TRADE_IN * 100.0)
 	UiKit.set_text(_sub, said)
 	HangarLaunch.refresh_button(self, m)
 	HangarLaunch.refresh_bay_row(self, m == "dock" and ts.facilities.has("hyperspace"))
@@ -322,7 +358,9 @@ func _refresh() -> void:
 			HangarKits.refresh_card(self, c, goods)
 		elif key.begins_with("wing:") or key.begins_with("place:"):
 			HangarWing.refresh_card(self, c, key)
-	# Step 3: the Parts tab's note, then the gear slots.
+	# Step 3: the saved builds' block, the Parts tab's note, then the gear slots.
+	if not _build_rows.is_empty():
+		HangarShips.refresh_builds(self, ts)
 	if _cards.has("note"):
 		HangarParts.refresh_note(self, _cards["note"], m)
 	HangarGear.refresh_slots(self, shop)

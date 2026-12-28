@@ -30,7 +30,8 @@ extends RefCounted
 ##  the 4,000. A last hit by the structure's own side or by the Scum pays nobody.
 ##  With bounties:equal the pilots' part is split
 ##  equally among all its pilots, alive or dead, with no contributor share.
-##  A gold ring and a banner show both teams which structures pay.
+##  A gold ring shows both teams which structures pay. No news line is sent
+##  about the pay (not when it starts, pays or is used up).
 ##  The AI uses it: it scores those enemy turrets 1.5 times better when
 ##  choosing a turret to push (World.push_weight_hooks), and the flex pilot
 ##  and the junglers within 8,000 of one fly off to attack it
@@ -195,7 +196,8 @@ func minimap_marks(vt: int) -> Array:
 	return out
 
 
-## The news line when team `team` is paid `due` credits for the `what` it destroyed ("turret" or "repair bay").
+## The words for team `team` being paid `due` credits for the `what` it destroyed ("turret" or "repair bay"). No news
+## line is sent; the checks read them.
 static func paid_text(team: int, due: float, what: String) -> String:
 	return "Catch-up pay: %s are paid %s for the %s." % [Rules.TEAM_NAMES[team], Util.money(roundf(due)), what]
 
@@ -253,12 +255,10 @@ func _on_unit_killed(unit: Node, info: RefCounted) -> void:
 			p.earn(helper_pool / float(helpers.size()) / p.income_mult, "comeback")
 		for p: PilotProfile in pilots:
 			p.earn(everyone_pool / float(pilots.size()) / p.income_mult, "comeback")
-	# Step 3: the treasury, the news, the banner and rings, and the counters.
+	# Step 3: the treasury, the banner words and rings, and the counters.
 	world.teams[team].earn(total * TREASURY_PART / world.teams[team].income_mult)
-	Events.feed.emit(paid_text(team, due, "turret" if s.kind == Unit.K_TURRET else "repair bay"), "info", -1)
 	director.refresh()
 	if emptied:
-		Events.feed.emit("Catch-up pay used up: %s have had all 4,000 for this match." % Rules.TEAM_NAMES[team], "info", -1)
 		_spent(team)
 	Game.count_usage("bounty_structure_kills")
 	Game.count_usage("bounty_structure_credits", roundi(due))

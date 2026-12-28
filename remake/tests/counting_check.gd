@@ -6,7 +6,8 @@ extends Node
 ## own function and reads its counts. Nothing ticks between the calls, so a ship stands still. A tool is made from its
 ## file and freed again. A count that a tool does not have reads as null and fails its case.
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --sim-only --seed=7 --map=standard --no-pilots --no-jungle --no-admiral-ai --test=counting_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --sim-only --seed=7 --map=trace --no-pilots --no-jungle --no-admiral-ai --test=counting_check
+## The cases stand at the map's middle (MapLayout.CX, CY), which on the drawn map (Halcyon Trace) is on the mid lane.
 ## Add --counting-case=captain for the captain check's late start, which needs a match nothing else has started late.
 ## The last line is "counting_check: N failures".
 ## WHO USES IT: main.gd loads it for --test=counting_check, a check for changes to the counting tools under tests/.
@@ -40,6 +41,8 @@ var fails := 0
 func setup(w: World) -> void:
 	world = w
 	process_physics_priority = 100
+	var mid := Vector2(MapLayout.CX, MapLayout.CY)
+	print("counting_check: INFO map %s, the middle %s, the game's free point for it %s" % [str(Game.opt("map")), str(mid), str(SquadOrders.free_point(world, Vector2i(mid), "fighter", 3))])
 	if str(Game.opt("counting-case", "")) == "captain":
 		_start_case("D2", CAPTAIN)
 		return
@@ -214,10 +217,13 @@ func _start_case(label: String, path: String) -> void:
 	second.free()
 
 
-## Count one check; print a FAIL line when it does not hold.
+## Count one check; print a PASS line, or a FAIL line when it does not hold. In a PASS line " | " stands before the
+## detail.
 func _expect(label: String, ok: bool, detail: String) -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		print("PASS %s | %s" % [label, detail])
+	else:
 		fails += 1
 		print("FAIL %s: %s" % [label, detail])
 

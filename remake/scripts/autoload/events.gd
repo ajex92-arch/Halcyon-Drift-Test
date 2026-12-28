@@ -54,6 +54,9 @@ signal credits_earned(profile: RefCounted, amount: float, reason: String)
 ## A dead pilot (`profile`, a PilotProfile) is back in the hangar, ready to
 ## launch. Sent by MatchRules (match_rules.gd); the HUD listens.
 signal respawned(profile: RefCounted)
+## A person's hyperspace jump was called off: the pilot (`profile`) is docked again and nothing launched (the switch
+## "hangar_mends"). Sent by RedeployFeature.finish(); the HUD listens (it opens the hangar again for its own seat).
+signal jump_called_off(profile: RefCounted)
 ## The match is over. `winner` is the winning team (0 = Aurelian,
 ## 1 = Vhorr); `reason` is the text, such as "The Cinder mothership was
 ## destroyed." (internal label; the end screen swaps it for Vhorr). Sent by MatchRules; main.gd and the HUD listen.

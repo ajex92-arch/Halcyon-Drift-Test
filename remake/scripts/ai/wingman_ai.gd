@@ -34,7 +34,7 @@ const STEER_EVERY := 2
 const ORBIT_FLIP_TICKS := 150
 ## A prime that spreads the orbit flips of different wingmen apart.
 const ORBIT_SPREAD := 37
-## Boost only with at least this fraction of the battery.
+## Boost only with at least this fraction of the battery (with energy pools PilotFlight.boost_energy() asks the main pool).
 const BOOST_ENERGY := 0.5
 ## The longest straight line to the place that is checked for rocks (world units). A wingman farther away than this is
 ## treated as having a rock in the way, so it flies the route.
@@ -184,7 +184,13 @@ func _think(ship: Ship) -> void:
 		_count("wing home")
 	# With the test option wing_home_hull a badly hurt one goes home in the same way.
 	var low := _low_hull(ship)
-	var strag := SquadEngine.straggler_ticks(int(rec.engine.get("strag", 0)), 0.0 if anchored or hurt or low else dist_leader, THINK_EVERY)
+	# A wingman called out from the field (Squads.call_wing()) flies from the mothership: the straggler rule leaves it
+	# alone until it has joined its leader (or the leader is gone).
+	var called := bool(rec.engine.get("called", false))
+	if called and (leader == null or dist_leader < SquadEngine.STRAGGLER_DIST * 0.5):
+		rec.engine.erase("called")
+		called = false
+	var strag := SquadEngine.straggler_ticks(int(rec.engine.get("strag", 0)), 0.0 if anchored or hurt or low or called else dist_leader, THINK_EVERY)
 	rec.engine["strag"] = strag
 	if SquadEngine.is_straggler(strag):
 		rec.engine["strayed"] = true
@@ -195,6 +201,7 @@ func _think(ship: Ship) -> void:
 		# That sortie is over: a wingman that strayed from it follows again in the next.
 		rec.engine.erase("strayed")
 		rec.engine.erase("strag")
+		rec.engine.erase("called")
 	if leader_gone or hurt or low or bool(rec.engine.get("strayed", false)):
 		if leader_gone:
 			Squads.note_home(w, lead)
@@ -535,7 +542,7 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 		c.face_point = p + Vector2.from_angle(_place_heading()) * 400.0
 	c.aim_point = c.face_point
 	var far_enough := d > 2.0 * SquadEngine.IN_SLOT if mode == "regroup" else SquadEngine.may_boost(d, spacing_s, true, true)
-	c.boost = (closing or (far_enough and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and ship.energy.fraction() > BOOST_ENERGY
+	c.boost = (closing or (far_enough and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and PilotFlight.boost_energy(ship, BOOST_ENERGY)
 	flight.avoid_rocks(ship)
 
 

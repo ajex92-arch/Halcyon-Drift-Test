@@ -133,7 +133,7 @@ static func _bounty_mult(p: PilotProfile) -> float:
 ## last hit was within `window` seconds. Each attacker's share is their
 ## damage of that window (recent_damage) / all attackers' damage of that
 ## window. Returns pilot profile -> share (a 0..1
-## fraction), for every pilot attacker whose share is at least `min_frac`.
+## fraction), for every pilot attacker whose share is at least `min_frac` and above 0.
 ## Damage from attackers that aren't pilots (turrets, minions) counts in
 ## the total, but nobody gets their share (the crew of a bought ship is not a
 ## pilot, so it counts like a turret here). A pilot who hit it with two
@@ -156,7 +156,8 @@ static func contributors(w: World, victim: Unit, window: float, min_frac: float)
 		if w.time - float(e[1]) > window or e[2] == null or (e[2] as PilotProfile).is_crew:
 			continue
 		var frac := recent_damage(e, w.time, window) / total
-		if frac >= min_frac:
+		# A share of 0 is no share (an ion hit no shield took, with "ion_share" on), even with no smallest share asked.
+		if frac >= min_frac and frac > 0.0:
 			var p: PilotProfile = e[2]
 			out[p] = float(out.get(p, 0.0)) + frac
 	return out
@@ -367,7 +368,8 @@ static func grown_kills(p: PilotProfile, now: float) -> int:
 
 ## A pilot's ship was destroyed. The bounty is Rules.KILL_BASE (100,
 ## "kill_base") plus Rules.KILL_VALUE_SHARE (12%, "kill_value_share") of
-## what the ship was worth (Ship.bounty_value: hull + module prices), plus
+## what the ship was worth to a kill (Ship.kill_value: hull + module prices,
+## the hull alone with the switch kept_parts "on"), plus
 ## Rules.SHUTDOWN_PER_STREAK (50, "shutdown_per_streak") for each kill in
 ## the victim's streak after the first (ending a streak pays more). A kill of
 ## the streak counts only once it is Rules.BOUNTY_GROW_DELAY (5 s,
@@ -400,7 +402,7 @@ static func _ship_killed(w: World, ship: Ship, info: DamageInfo, killer: PilotPr
 	# Step 1: how much the kill is worth.
 	var victim: PilotProfile = ship.profile
 	var value := ship.bounty_value()
-	var bounty := float(Rules.tune("kill_base", Rules.KILL_BASE)) + value * float(Rules.tune("kill_value_share", Rules.KILL_VALUE_SHARE))
+	var bounty := float(Rules.tune("kill_base", Rules.KILL_BASE)) + ship.kill_value() * float(Rules.tune("kill_value_share", Rules.KILL_VALUE_SHARE))
 	# An abandoned ship's wreck (ShipWreck): its pilot lives, so the streak parts stay on their head, no death is counted,
 	# the helpers and the insurance are those fixed when they left.
 	var wreck := ship.wreck

@@ -10,15 +10,19 @@ extends Node
 ## "dronesend2_check: FAIL <name>: <what>"; N counts what has to have happened for the case to mean anything, and 0 fails
 ## it. The last lines are "dronesend2_check: <n> checks, <k> failures" and, only when k is 0, "dronesend2_check: 0
 ## failures". With --order-log=<file> it runs only p1's recording; with --replay=<file> only p1's playback, which compares
-## its printed lines with the ones the recording wrote beside the log (<file>.lines). On Halcyon Trace (the map a launch
-## plays when it names none) it runs only the trace case.
+## its printed lines with the ones the recording wrote beside the log (<file>.lines). With --ds2-trace it runs only the
+## trace case, on the map as it is.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai
-##   --force-hud --seed=7 --map=standard --test=dronesend2_check
-## and the same without --map=standard for Halcyon Trace.
+##   --force-hud --seed=7 --map=trace --test=dronesend2_check
+## and the trace case with --ds2-trace added. The drawn map (Halcyon Trace) has no shared ore field, so the check makes
+## one on each side before the cases.
 ##
 ## WHO USES IT: main.gd loads it for --test=dronesend2_check.
+
+## A shared ore field for a map that has none.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 
 ## The window size the screen cases run at.
 const WINDOW := Vector2i(1280, 720)
@@ -69,9 +73,24 @@ func _process(_dt: float) -> void:
 		get_tree().quit()
 
 
+## The drawn map has no shared ore field: make one of team 0's own fields and its partner on team 1's side shared
+## (tests/lib/shared_site.gd), so that each team keeps three fields of its own. A map with a shared node is left as it is.
+func _make_shared() -> void:
+	if SharedSite.has_shared(world):
+		return
+	var mine: ResourceNode = SharedSite.own_fields(world, 0).back()
+	var other := SharedSite.partner_of(world, mine)
+	SharedSite.make(mine)
+	SharedSite.make(other)
+	print("dronesend2_check: INFO map %s, made shared: %s and %s" % [str(Game.opt("map")), mine.node_id, other.node_id])
+
+
 ## Pick the mode of this run, run it, print the total and quit.
 func _run() -> void:
 	await get_tree().physics_frame
+	# The trace case (--ds2-trace) looks at the map as it is.
+	if Game.opt("ds2-trace") == null:
+		_make_shared()
 	for n: ResourceNode in world.nodes:
 		if n.ore.size() == 0:
 			continue
@@ -98,7 +117,7 @@ func _run() -> void:
 		add_child(sfx)
 		sfx.setup(world)
 		await _ticks(30)
-		if str(Game.opt("map")) == "trace":
+		if Game.opt("ds2-trace") != null:
 			await _case_trace()
 			Game.fog_off = fog_was
 		else:
@@ -565,6 +584,10 @@ func _case_regrow() -> void:
 	var f := ours[0]
 	_hold(true)
 	var saved := f.ore.duplicate()
+	# Nine drones are what the case is about. On the drawn map the hauls are longer and the Deputy has bought fewer by
+	# now, so the missing ones are built for it.
+	while _drones().size() < 9:
+		world.spawn_mining_drone(0, "")
 	var list := _drones()
 	for i in list.size():
 		_put(list[i], f.global_position + Vector2(300.0 + 500.0 * i, 0.0), "", f.node_id)

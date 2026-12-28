@@ -152,12 +152,19 @@ func _run() -> void:
 				text.append("ENB %d %s: %d" % [k, str(small), g.entry(p, b, small, r, ban)])
 				var rtb := g.path(p, g.pos[b], small, r, ban)
 				text.append("PAB %d %s: %s %s" % [k, str(small), str(g.no_entry), _route(rtb)])
+	print("PASS the graph has a clear_pad_fn")
 	if n < MIN_DOTS:
 		fails.append("only %d dots (needs at least %d)" % [n, MIN_DOTS])
+	else:
+		print("PASS enough dots | %d, needs at least %d" % [n, MIN_DOTS])
 	if pairs < MIN_PAIRS:
 		fails.append("only %d pairs (needs at least %d)" % [pairs, MIN_PAIRS])
+	else:
+		print("PASS enough pairs | %d, needs at least %d" % [pairs, MIN_PAIRS])
 	if banned_count == 0:
 		fails.append("no banned question was asked")
+	else:
+		print("PASS a banned question was asked | %d" % banned_count)
 	var sha := "\n".join(text).sha256_text()
 	print("ROUTE FP %s dots=%d links=%d pairs=%d banned=%d sha=%s" % [map_name, n, links, pairs, banned_count, sha])
 	for f in fails:

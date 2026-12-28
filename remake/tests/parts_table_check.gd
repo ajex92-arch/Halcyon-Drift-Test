@@ -56,7 +56,7 @@ func _run() -> void:
 	# (a) and (b): the id lists and the row counts.
 	_expect(Parts.ORDER == Modules.ORDER, "ORDER differs from the module list")
 	_expect(Parts.ORDER.size() == 8, "ORDER has %d entries, wanted 8" % Parts.ORDER.size())
-	_expect(Parts.ROWS.size() == 32, "ROWS has %d keys, wanted thirty-two (the eight of ORDER, standard, the three Standard core rows, the two engine rows, the five stat parts, the three utility parts and the ten gun parts built ahead of their sale)" % Parts.ROWS.size())
+	_expect(Parts.ROWS.size() == 34, "ROWS has %d keys, wanted thirty-four (the eight of ORDER, standard, the three Standard core rows, the two engine rows, the five stat parts, the three utility parts, the ten gun parts built ahead of their sale and the two paid guns)" % Parts.ROWS.size())
 	# (c): every field of every row.
 	for id: String in Parts.ORDER:
 		var pr: Dictionary = Parts.ROWS[id]

@@ -30,6 +30,17 @@ extends Node
 ## capital ships and the defend call run within the first minutes;
 ## --secs then counts from 25:00.
 ##
+## --fell=<seconds> destroys, at that game time and every 60 s after it, every
+## turret, defense post and repair bay that the other team has seen and does not
+## see now, each with its news line (with --late the time counts from 25:00).
+## It changes the match, the same way in every build, and is for comparing two
+## builds where such falls must happen. Without it nothing is destroyed.
+##
+## --det-board (the Admiral's seat with the HUD on) opens the Admiral board on its
+## Build tab and keeps it open, so that what the screen reads there is read during
+## the match. It prints once that the board is open (a run without that line has
+## not read it). It must change no hash.
+##
 ## HOW TO READ THE OUTPUT:
 ##   "hash t=5 412 units, 1a2b3c4d"  at game time 5 s there were 412 units
 ##       in the match, and the state's hash was 1a2b3c4d (8 hex digits).
@@ -51,6 +62,10 @@ var secs := 600.0
 var next_t := 5.0
 ## True with --det-extra: print the second line after each hash line.
 var extra := false
+## Game time (seconds) of the next --fell, or -1 without the option.
+var fell := -1.0
+## With --det-board: has the line that says the board is open been printed? (Once a run.)
+var _board_said := false
 
 
 ## main.gd calls this once, right after the World is built. Read --secs and,
@@ -59,6 +74,9 @@ func setup(w: World) -> void:
 	world = w
 	secs = float(Game.opt("secs", 600.0))
 	extra = bool(Game.opt("det-extra", false))
+	fell = float(Game.opt("fell", -1.0))
+	if fell >= 0.0 and Game.opt("late", false):
+		fell += LateGame.START
 	# With --late: the late-game setup (tests/lib/late_game.gd); --secs
 	# and the hash lines then count from 25:00.
 	if Game.opt("late", false):
@@ -72,12 +90,21 @@ func setup(w: World) -> void:
 func _physics_process(_dt: float) -> void:
 	if world == null:
 		return
+	if Game.opt("det-board", false):
+		_keep_board_open()
+	if fell >= 0.0 and world.time >= fell:
+		fell += 60.0
+		print("FELL t=%d %d structures the other team had lost sight of" % [int(world.time), _fell_unseen()])
 	if world.time >= next_t:
 		next_t += 5.0
 		print("hash t=%d %s" % [int(world.time), _fingerprint()])
 		if extra:
 			print(_extra_line())
 	if world.time >= secs or world.phase != "play":
+		# A match with a screen that remembers the enemy's structures says what its memory did.
+		if world.has_meta(StructureMemory.META):
+			var m := StructureMemory.of(world)
+			print("MEMORY taken %d, dropped by a feed line %d" % [m.taken, m.dropped_by_feed])
 		print("DET_HASH END t=%d %s" % [int(world.time), _fingerprint()])
 		if extra:
 			print(_extra_line())
@@ -85,6 +112,30 @@ func _physics_process(_dt: float) -> void:
 		# lines, both at this moment.
 		world.orders.close(world)
 		get_tree().quit()
+
+
+## For --det-board: the Admiral board open on its Build tab, opened again when something closed it.
+func _keep_board_open() -> void:
+	var hud := get_tree().root.find_child("Hud", true, false) as Hud
+	if hud != null and hud.panels != null and (hud.board == null or not hud.board.visible):
+		hud.panels.open_board_at("Build")
+	if not _board_said and hud != null and hud.board != null and hud.board.is_visible_in_tree():
+		_board_said = true
+		print("det_hash: --det-board: the Admiral board is open (t=%.1f)" % world.time)
+
+
+## For --fell: destroy every turret, post and bay the other team has seen and does
+## not see now. Returns how many.
+func _fell_unseen() -> int:
+	var n := 0
+	for u: Unit in world.units.duplicate():
+		if not u.alive or u.team < 0 or not [Unit.K_TURRET, Unit.K_POST, Unit.K_BAY].has(u.kind):
+			continue
+		var bit := 1 << Rules.enemy_of(u.team)
+		if (u.seen_mask & bit) != 0 and (u.visible_mask & bit) == 0:
+			world.combat.kill(u, DamageInfo.new())
+			n += 1
+	return n
 
 
 ## With --det-extra: one more line after each hash line, about the order queue and the
@@ -107,6 +158,8 @@ func _fingerprint() -> String:
 	# Every pilot: "callsign:credits:state".
 	for p: PilotProfile in world.profiles:
 		parts.append("%s:%d:%s" % [p.callsign, roundi(p.credits), p.state])
+	# Kept parts (the switch kept_parts): the pilots' stores, only while one owns a part.
+	parts.append_array(KeptParts.marks(world))
 	# Both treasuries, and how many shots are in flight.
 	for t in 2:
 		parts.append("tr%d:%d" % [t, roundi(world.teams[t].treasury)])

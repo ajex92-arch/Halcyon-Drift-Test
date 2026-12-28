@@ -100,6 +100,19 @@ const FREE_STEP := 25.0
 const FREE_RINGS := 100
 ## at this many places on each ring.
 const FREE_SPOKES := 48
+## The rocks for those rings are fetched this far out first, which covers most walks and the places picked from round
+## them, and farther only when needed.
+const FAN_NEAR := 1500.0
+
+## Under "move_free" "way" a squadron picks from this many places at most: the nearest free one and one in each other part
+## of the circle round the click,
+const WAY_SPOTS := 4
+## none of them farther out than the nearest one and this much (world units),
+const WAY_BAND := 800.0
+## with at most this many route searches for one order; a squadron that would need more takes the best way it knows without
+## one (a clear line), else the place with the shortest straight line. (Few: a search costs time, and a pause can end with several orders in one step: 8 was the most with
+## which five such orders took no longer than under "move_free" "on" before "way".)
+const WAY_SEARCHES := 8
 
 ## Goal order words (the same words as the order kinds).
 const GOAL_KINDS := [OrderKinds.DEFEND, OrderKinds.ESCORT, OrderKinds.PUSH_LANE]

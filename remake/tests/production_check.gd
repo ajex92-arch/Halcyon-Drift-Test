@@ -98,8 +98,10 @@ func _physics_process(_dt: float) -> void:
 ## Print one PASS or FAIL line for the check `name` (`ok` = it passed), and count it.
 func _check(name: String, ok: bool, detail: String = "") -> void:
 	checks += 1
-	print("%s %s %s" % ["PASS" if ok else "FAIL", name, detail])
-	if not ok:
+	if ok:
+		print("PASS %s%s" % [name, (" | " + detail) if detail != "" else ""])
+	else:
+		print("FAIL %s %s" % [name, detail])
 		fails += 1
 
 

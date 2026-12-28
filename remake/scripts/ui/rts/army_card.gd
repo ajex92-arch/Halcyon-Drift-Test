@@ -142,4 +142,4 @@ func _on_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			clicked.emit(mb.shift_pressed, mb.double_click)
+			clicked.emit(HoldKey.shift_of(mb), mb.double_click)

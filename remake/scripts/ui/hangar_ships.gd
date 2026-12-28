@@ -20,14 +20,21 @@ extends RefCounted
 ##     a hull, the old one is traded in: they get back
 ##     Rules.HULL_TRADE_IN (half) of its price and Rules.MODULE_TRADE_IN
 ##     (40%) of its modules' prices, so the footer adds the price after
-##     trade-in, and how much is missing if they can't afford it.
+##     trade-in, and how much is missing if they can't afford it. With the
+##     switch kept_parts on, the modules are no part of the sum.
 ## A card that can't be bought right now is dim (see-through, ignores
 ## clicks). Clicking a card buys that hull (buy()).
+## With the switch saved_builds on and at least one saved build, one block "Saved
+## builds" stands above the classes: a button per build, "<ship>: <name>". A press
+## pins that build (one pin in the whole tab; a second press unpins) and shows in
+## the block what the ship and each part would take today (BuildsPlan.plan_lines),
+## rewritten by refresh_builds(). The block takes every press on it, and the cards
+## hold nothing of it. Nothing is bought.
 ## This is a "static library": plain functions with no state of their
 ## own. As a part of Hangar it reads the panel's fields directly.
 ##
-## WHO USES IT: Hangar._set_tab() calls build() and Hangar._refresh() calls
-## refresh_card() for every "ship:" card. Buying goes through
+## WHO USES IT: Hangar._set_tab() calls build(), Hangar._refresh() calls
+## refresh_card() for every "ship:" card and refresh_builds() for the block, and Ctrl+B calls pin_next(). Buying goes through
 ## PilotProfile.buy_hull(), which does the same trade-in sums.
 
 
@@ -87,6 +94,8 @@ static func build(h: Hangar) -> void:
 ## check tests/ships_grid_check.gd calls it with longer lists.
 static func build_list(h: Hangar, order: Array) -> void:
 	var room := h._card_width(1)
+	# The saved builds, read once as the tab is built (empty, and nothing opened, with the switch off).
+	_add_builds(h, order, BuildsFile.load_file(h.builds_path)["builds"])
 	for group: Dictionary in groups(order):
 		var ids: Array = group["ids"]
 		h._content.add_child(UiKit.heading(String(group["heading"])))
@@ -103,6 +112,95 @@ static func _add_grid(h: Hangar, ids: Array, cols: int) -> void:
 		var d: Dictionary = Ships.HULLS[id]
 		var hid := id
 		h._make_card(g, "ship:" + id, String(d["label"]), card_text(id), w, func() -> void: buy(h, hid))
+
+
+## The "Saved builds" block above the classes, when a ship of `order` has a build in `saved`: one button per build, in
+## the cards' order, wrapping in rows, and under them the pinned build's plan, whose place keeps its height whatever is
+## pinned, so no card moves with the pin. The block stops the mouse, margins too: no press on it goes further.
+static func _add_builds(h: Hangar, order: Array, saved: Array) -> void:
+	var rows: Array = []   # [key, the button's words, build]
+	for group: Dictionary in groups(order):
+		for id: String in group["ids"]:
+			var mine := saved.filter(func(e: Dictionary) -> bool: return e["build"]["hull"] == id)
+			for i in mine.size():
+				rows.append([[id, i], "%s: %s" % [Ships.HULLS[id]["label"], mine[i]["name"]], mine[i]["build"]])
+	if rows.is_empty():
+		return
+	var block := PanelContainer.new()
+	block.mouse_filter = Control.MOUSE_FILTER_STOP
+	block.add_theme_stylebox_override("panel", UiKit.box(Palette.INK, Palette.LINE, 4))
+	block.set_meta("saved_builds", true)
+	h._content.add_child(block)
+	var column := UiKit.vbox(2)
+	block.add_child(column)
+	var names := HFlowContainer.new()
+	names.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	names.add_theme_constant_override("h_separation", 6)
+	names.add_theme_constant_override("v_separation", 3)
+	column.add_child(names)
+	names.add_child(UiKit.heading("Saved builds"))
+	var plan := UiKit.label("", 12, Palette.ICE, true)
+	UiKit.pin_width(plan, h._card_width(1) - 12.0)
+	column.add_child(plan)
+	var plain := UiKit.box(Palette.PANEL, Palette.LINE, 2)
+	var marked := UiKit.box(Palette.INK, UiKit.accent(), 2)
+	var most := 1   # the plan's lines: the ship and the most parts of any build
+	for r: Array in rows:
+		var key: Array = r[0]
+		most = maxi(most, 1 + (r[2]["parts"] as Dictionary).size())
+		var b := UiKit.button(String(r[1]), func() -> void: pin(h, key), 0.0)
+		b.toggle_mode = true
+		b.add_theme_font_size_override("font_size", 12)
+		for look: String in ["normal", "hover"]:
+			b.add_theme_stylebox_override(look, plain)
+		for look: String in ["pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(look, marked)
+		for ink: String in ["font_pressed_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(ink, UiKit.accent())
+		names.add_child(b)
+		h._build_rows.append({"key": key, "build": r[2], "button": b, "plan": plan})
+	plan.set_meta("lines", most)
+	plan.text = "\n".repeat(most - 1)
+
+
+## A build's button was pressed: pin it, or unpin the pinned one.
+static func pin(h: Hangar, key: Array) -> void:
+	h.pin = [] if h.pin == key else key
+	h._refresh()
+
+
+## Ctrl+B: pin the next listed build (after the last, none) and scroll to it.
+static func pin_next(h: Hangar) -> void:
+	var keys: Array = h._build_rows.map(func(r: Dictionary) -> Array: return r["key"])
+	var at := keys.find(h.pin) + 1
+	h.pin = keys[at] if at < keys.size() else []
+	h._refresh()
+	if h.pin.is_empty():
+		return
+	var b: Button = h._build_rows[at]["button"]
+	var plan: Label = h._build_rows[at]["plan"]
+	for _i in 2:
+		await h.get_tree().process_frame
+	if is_instance_valid(b) and is_instance_valid(plan):
+		# The list's top, or as far down as shows the plan clear of the fade at the foot (20 pixels), the same for every
+		# pin; never past the pinned name.
+		var list := h._card_scroll
+		var zero := list.global_position.y - list.scroll_vertical
+		var need := int(plan.global_position.y + plan.size.y - zero + 20.0 - list.size.y)
+		list.scroll_vertical = mini(int(b.global_position.y - zero), maxi(0, need))
+
+
+## Mark the pinned build's button and write its plan in the block, filled up to the block's count of lines.
+static func refresh_builds(h: Hangar, ts: TeamState) -> void:
+	var lines := PackedStringArray()
+	for r: Dictionary in h._build_rows:
+		var pinned: bool = h.pin == r["key"]
+		(r["button"] as Button).set_pressed_no_signal(pinned)
+		if pinned:
+			lines = BuildsPlan.plan_lines(h.profile, ts, r["build"], HangarParts._loadout(h, h.mode()))
+	var plan: Label = h._build_rows[0]["plan"]
+	lines.resize(maxi(lines.size(), int(plan.get_meta("lines"))))
+	UiKit.set_text(plan, "\n".join(lines))
 
 
 ## The description of hull `id`'s card: its class name, its short text and, when
@@ -163,8 +261,8 @@ static func refresh_card(h: Hangar, c: CardButton, id: String, shop: bool, ts: T
 		var refund := 0.0
 		if p.hull_id != "":
 			refund = float(Ships.HULLS[p.hull_id]["price"]) * Rules.HULL_TRADE_IN
-			for mid: String in p.modules:
-				refund += Modules.price_for(mid, p.hull_id) * Rules.MODULE_TRADE_IN
+			for mid: String in ([] if KeptParts.holds(p) else p.modules):
+				refund += Parts.price_for(mid, p.hull_id) * Rules.MODULE_TRADE_IN
 		# Step 3: the price, the price after trade-in (or the money back
 		# when the trade-in is worth more), and any shortfall.
 		var price := p.pay_price(float(d["price"]))

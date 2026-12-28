@@ -24,6 +24,10 @@ extends RefCounted
 ## for-sale parts of a template picked from Builds.CPU_TEMPLATES instead (cpu_order), and wants_shopping() may ask
 ## for a trip home for one it lacks (missing_part).
 ##
+## With the wing_cpu rule on (wing_cpu_on(); off by default) a computer pilot also buys wingmen: at the dock after the
+## hull and the kits (_buy_wing()), and by a call in flight for one it lost (wing_think()). Two running totals, the
+## credits spent on the own ship (S) and on wingmen (W), hold W to a share f of S.
+##
 ## Words used here:
 ##   hull    the ship type a pilot flies (scout, fighter, destroyer...).
 ##   module  an upgrade bolted onto a hull (at most 2 per ship); it is sold
@@ -41,6 +45,13 @@ const GEAR_SMALL := ["stick_precision", "helm_target", "cockpit_capacitor", "imp
 ## toughness (armor, shields, damage resistance), then quicker systems and
 ## faster firing.
 const GEAR_BIG := ["suit_armored", "cockpit_shield", "chair_command", "helm_neural", "impl_stim", "stick_gunner"]
+## The wing_cpu rule's numbers. f, the most W may be as a share of S, by role, before and from "later" (match seconds);
+## "hold" is the match time from which the late choice may bind. For a call in flight: the ticks since the wing's last
+## loss, the leader's least hull, the most distance from home (lane turrets stand 10,000 to 18,400 out) and the room at
+## both ends that no enemy pilot may be in; and for the called ship to count as joined, how near its leader and in how
+## many ticks.
+const WING := {"lane": [0.6, 0.8], "jungle": [0.8, 1.0], "later": 480.0, "hold": 1080.0,
+	"wait": 600, "hull": 0.7, "home": 16000.0, "clear": 2500.0, "join": 3000.0, "join_ticks": 2700}
 
 ## The pilot brain this part belongs to (we read its profile, temperament
 ## and the clock). It is reached through a weak link: see `_ai_ref`.
@@ -82,11 +93,25 @@ func shop() -> void:
 	if saving != "":
 		_shop_saving(saving, profile, ts, reserve)
 		return
+	# (The wing_cpu rule: whether the late choice holds is judged from S and W before this dock's purchases.)
+	var wing := _wing_rule()
+	if wing:
+		wing_gone(brain.world, profile, "docked")
+	var held := wing and _wing_hold()
+	if held:
+		_wing_count(profile, "hold")
+	# (A dead pilot's rebuy is measured against the hull that was lost.)
+	var hull_was := profile.hull_id if profile.hull_id != "" else brain.hull_last
+	var bank := profile.credits
 	# Step 1: the hull. Take the first hull on our wish list that is
 	# unlocked and that we can afford (counting the trade-in value of the
 	# hull we own now) with the reserve left over.
+	# Under the hold: a paid hull stays; with none a Fighter if we can, else the free scout.
 	var want := ""
-	for h: String in wish_list():
+	if held:
+		var paid := profile.hull_id != "" and profile.hull_id != Ships.FREE_HULL
+		want = profile.hull_id if paid else (Ships.DEFAULT_HULL if _can_pay(Ships.DEFAULT_HULL) else Ships.FREE_HULL)
+	for h: String in ([] if held else wish_list()):
 		if h == profile.hull_id:
 			# Our current hull is the best we'd want right now: keep it.
 			want = h
@@ -107,6 +132,17 @@ func shop() -> void:
 	# 200 credits and room for them).
 	while profile.kit_count() < 2 and profile.kit_blocker() == "" and profile.credits > 200.0:
 		profile.buy_kit()
+	# Step 3b (the wing_cpu rule): wingmen, after the hull and the kits.
+	if wing:
+		_wing_spent(maxf(bank - profile.credits, 0.0), 0.0)
+		var dearer_than := maxf(float(Ships.HULLS.get(hull_was, {}).get("price", 0.0)), float(Ships.HULLS[Ships.DEFAULT_HULL]["price"]))
+		if brain.world.time >= WING["hold"] and _wing_paid() >= 2 and float(Ships.HULLS[profile.hull_id]["price"]) > dearer_than:
+			_wing_count(profile, "hull_late")
+		brain.hull_last = profile.hull_id
+		_buy_wing()
+		# (A dock ends the trip's mark, whatever it could pay: a third it could not buy may be asked for again.)
+		brain.hold_trip = false
+		bank = profile.credits
 	# Step 4: the parts that suit our hull and are for sale, if they still
 	# leave the reserve (see buy_modules).
 	if cpu_templates_on(profile.team):
@@ -125,6 +161,259 @@ func shop() -> void:
 	# upgrade items to Mk II in list order while the reserve stays.
 	if g == "" and FeatureRegistry.active_for(brain.world, profile.team, "gear_mk2"):
 		GearMk2Feature.ai_upgrade(profile, reserve, GEAR_SMALL if profile.hull_id == "" or Ships.size_of(profile.hull_id) == Rules.SIZE_SMALL else GEAR_BIG)
+	if wing:
+		_wing_spent(maxf(bank - profile.credits, 0.0), 0.0)
+
+
+## The wing_cpu rule (Rules.VARIANT_DEFAULTS), for team `team`: only with the wing shop open. Read by team.
+static func wing_cpu_on(team: int) -> bool:
+	return Squads.shop_on(team) and Game.variant_for(team, "wing_cpu") == "on"
+
+
+## A test option of the rule: the whole number 0 to `most` that `key` names for `team`, else `other`.
+static func _wing_number(team: int, key: String, most: int, other: int) -> int:
+	var word := Game.variant_for(team, key)
+	return int(word) if word.is_valid_int() and int(word) >= 0 and int(word) <= most else other
+
+
+## Count `n` for the rule under "wcpu_<what>" of the pilot's team and role (Game.usage).
+static func _wing_count(p: PilotProfile, what: String, n: int = 1) -> void:
+	Game.count_usage("wcpu_%s:team%d:%s" % [what, p.team, "jungle" if p.role == "jungle" else "lane"], n)
+
+
+## MatchRules: the wingman of record `rec` was shot down. For a computer pilot under the rule: the tick is noted (the
+## wait before a call) and a paid wingman counted.
+static func note_wing_lost(w: World, rec: Squad) -> void:
+	if not wing_cpu_on(rec.team):
+		return
+	var boss := Squads.leader_profile(w, rec)
+	if boss == null or not boss.is_ai_pilot():
+		return
+	(w.squads[rec.wing_id] as Squad).engine["lost_tick"] = w.tick_count
+	if rec.paid > 0:
+		_wing_count(boss, "lost")
+		# (The first paid loss of a sortie opens its count of what holds a call: wing_think() or wing_gone() closes it.)
+		var brain := w.pilot_ai.get(boss) as PilotAI
+		if brain != null and boss.state == "flying" and brain.after_flight != brain.launched_at:
+			brain.after_flight = brain.launched_at
+			brain.after_open = true
+			_wing_count(boss, "after_n")
+
+
+## Counters only: the sortie of pilot `p` ended before the first think after the wait, counted by how it ended ("dead",
+## "docked" or "retreat").
+static func wing_gone(w: World, p: PilotProfile, how: String) -> void:
+	if not wing_cpu_on(p.team):
+		return
+	var brain := w.pilot_ai.get(p) as PilotAI
+	if brain != null and brain.after_open:
+		brain.after_open = false
+		_wing_count(p, "after_gone_" + how)
+
+
+## Does the rule act for this pilot? Never for a person's record, the Admiral or a crew. The first time for a team it
+## also writes the two options, so that a mistyped one shows.
+func _wing_rule() -> bool:
+	var p := ai.profile
+	if not (p.is_ai_pilot() and wing_cpu_on(p.team)):
+		return false
+	if not Game.usage.has("wcpu_f:team%d" % p.team):
+		Game.count_usage("wcpu_f:team%d" % p.team, _wing_number(p.team, "wing_cpu_f", 200, 0))
+		Game.count_usage("wcpu_places:team%d" % p.team, _wing_number(p.team, "wing_cpu_places", 3, 3))
+	return true
+
+
+## Add the credits that left for the own ship (`own`) and for wingmen (`wing`) to S and W.
+func _wing_spent(own: float, wing: float) -> void:
+	var brain := ai
+	brain.spent_own += own
+	brain.spent_wing += wing
+	_wing_count(brain.profile, "s", roundi(own))
+	_wing_count(brain.profile, "w", roundi(wing))
+
+
+## The places this pilot fills: what the wing has, at most the test option wing_cpu_places.
+func _wing_places() -> int:
+	var p := ai.profile
+	return mini(Squads.wing_slots(ai.world, p), _wing_number(p.team, "wing_cpu_places", 3, 3))
+
+
+## How many of the live wingmen were paid for.
+func _wing_paid() -> int:
+	return Squads.wingmen_of(ai.world, ai.profile).filter(func(r: Squad) -> bool: return r.paid > 0).size()
+
+
+## May `cost` more credits go on wingmen: is W after it at most f x S? With the option wing_cpu_f the number holds once
+## W is above 0; before that (the opening Fighter) the table does.
+func _wing_fits(cost: float) -> bool:
+	var brain := ai
+	var p := brain.profile
+	var percent := _wing_number(p.team, "wing_cpu_f", 200, -1)
+	var f := percent / 100.0
+	if percent < 0 or brain.spent_wing <= 0.0:
+		f = WING["jungle" if p.role == "jungle" else "lane"][0 if brain.world.time < WING["later"] else 1]
+	return brain.spent_wing + cost <= f * brain.spent_own + 0.001
+
+
+## The late choice (the hold): from 18:00, three places, exactly two paid wingmen with the third place empty or its free
+## Scout docked, W under half of S, and a Fighter within the limit.
+func _wing_hold() -> bool:
+	var brain := ai
+	var w := brain.world
+	var p := brain.profile
+	if w.time < WING["hold"] or _wing_places() != 3 or brain.spent_wing >= brain.spent_own * 0.5 or not _wing_fits(Squads.wing_price(p, "fighter")):
+		return false
+	var rest := Squads.wingmen_of(w, p).filter(func(r: Squad) -> bool: return r.paid <= 0)
+	return _wing_paid() == 2 and rest.all(func(r: Squad) -> bool: return r.paid == 0 and Squads.crew_of(w, r).state == "docked")
+
+
+## Which wingman the dock buys next, or "" when not even a Fighter can be.
+func _wing_kind() -> String:
+	var brain := ai
+	var p := brain.profile
+	var want := "fighter"
+	if _wing_paid() > 0:
+		if p.hull_id == "destroyer" or p.hull_id == "battlecruiser":
+			if not Squads.wingmen_of(brain.world, p).any(func(r: Squad) -> bool: return r.hull_id == "bomber"):
+				want = "bomber"
+		elif p.role == "jungle" or p.hull_id == "fighter" or p.hull_id == "flak":
+			want = "lance"
+	for kind: String in [want, "fighter"]:
+		var price := Squads.wing_price(p, kind)
+		if p.hull_unlocked(kind, brain.world.teams[p.team]) and _wing_fits(price) and p.credits - price >= PilotChoiceRules.SHOP_RESERVE:
+			return kind
+	return ""
+
+
+## The wing step of shop(): fill the places, then put a paid wingman in the place of each docked free Scout.
+func _buy_wing() -> void:
+	var brain := ai
+	var w := brain.world
+	var p := brain.profile
+	var places := _wing_places()
+	while true:
+		var full := Squads.wingmen_of(w, p).size() >= places
+		var scouts := Squads.wingmen_of(w, p).filter(func(r: Squad) -> bool: return r.paid == 0 and r.hull_id == Ships.FREE_HULL and Squads.crew_of(w, r).state == "docked")
+		if full and scouts.is_empty():
+			# (A free Scout still out holds its place: the rebuy it blocks is counted.)
+			if _wing_kind() != "" and Squads.wingmen_of(w, p).any(func(r: Squad) -> bool: return r.paid == 0 and r.hull_id == Ships.FREE_HULL):
+				_wing_count(p, "nodock_scout")
+			return
+		# (Unlock, limit and money are asked before a Scout is sold.)
+		var kind := _wing_kind()
+		if kind == "":
+			break
+		var before := p.credits
+		if full:
+			Squads.sell_wingman(w, p, scouts[0].slot_index)
+		if Squads.buy_wingman(w, p, kind) != "":
+			return
+		_wing_spent(0.0, before - p.credits)
+		_wing_count(p, "bought")
+		if w.time >= WING["hold"] and _wing_paid() == 3:
+			_wing_count(p, "third")
+	# A place stayed empty: for the limit, or for the credits?
+	if Squads.wingmen_of(w, p).size() < places:
+		_wing_count(p, "nodock_money" if _wing_fits(Squads.wing_price(p, "fighter")) else "nodock_limit")
+
+
+## PilotAI._think() calls this at every think, in every state: it keeps the hold's mark and seconds, watches a called
+## ship, and calls a Fighter out for a paid wingman lost in this sortie.
+func wing_think(ship: Ship) -> void:
+	if not _wing_rule():
+		return
+	var brain := ai
+	var w := brain.world
+	var p := brain.profile
+	# (A new sortie: one still being counted ended at a dock.)
+	if brain.after_flight != brain.launched_at:
+		wing_gone(w, p, "docked")
+	# Step 1: the hold. Each think under it adds the time since the last such think of this sortie.
+	if not _wing_hold():
+		brain.hold_trip = false
+	else:
+		if brain.hold_flight == brain.launched_at:
+			var was := brain.hold_s
+			brain.hold_s += w.time - brain.hold_think_t
+			_wing_count(p, "hold_s", int(brain.hold_s) - int(was))
+		brain.hold_flight = brain.launched_at
+		brain.hold_think_t = w.time
+	# Step 2: has the called ship reached us in time? (A leader that dies first: never.)
+	if brain.join_rec != null:
+		var crew := Squads.crew_of(w, brain.join_rec)
+		if brain.call_flight != brain.launched_at or w.tick_count > brain.join_by:
+			brain.join_rec = null
+		elif crew != null and crew.state == "flying" and crew.ship.global_position.distance_to(ship.global_position) < WING["join"]:
+			_wing_count(p, "joined")
+			brain.join_rec = null
+	# Step 3: a call, while a paid wingman is missing (a launch turns older losses into free Scouts).
+	var lead := Squads.lead_record(w, p.team, p.slot)
+	if lead == null or not Squads.wing_records(w, lead.wing_id).any(func(r: Squad) -> bool: return r.paid > 0 and Squads.crew_of(w, r) == null):
+		return
+	var used := Squads.wingmen_of(w, p).map(func(r: Squad) -> int: return r.slot_index)
+	var place := 0
+	while used.has(place):
+		place += 1
+	var whys := _wing_refusals(ship, lead, place)
+	# (Counters only: what holds the call at the first think after the wait, once for the sortie.)
+	if brain.after_open and w.tick_count - int(lead.engine.get("lost_tick", 0)) >= WING["wait"]:
+		if brain.state == "retreat":
+			wing_gone(w, p, "retreat")
+		else:
+			brain.after_open = false
+			for why: String in (["clear"] if whys.is_empty() else whys):
+				_wing_count(p, "after_" + why)
+	if not whys.is_empty():
+		# (The first refusal of a sortie counts every condition that fails; later ones count nothing.)
+		if brain.why_sortie != brain.launched_at:
+			brain.why_sortie = brain.launched_at
+			for why: String in whys:
+				_wing_count(p, "no_" + why)
+		return
+	var before := p.credits
+	if Squads.call_wing(w, p, "fighter") != "":
+		return
+	_wing_spent(0.0, before - p.credits)
+	_wing_count(p, "called")
+	brain.call_flight = brain.launched_at
+	brain.join_by = w.tick_count + WING["join_ticks"]
+	for rec: Squad in Squads.wing_records(w, lead.wing_id):
+		if rec.slot_index == place:
+			brain.join_rec = rec
+
+
+## Why the call is not sent now: every condition that fails, by its wcpu_no_ name; empty when the call may go. `place`
+## is the lowest free place: the launch point is that called crew's own, not the pilot's seat's.
+func _wing_refusals(ship: Ship, lead: Squad, place: int) -> Array:
+	var brain := ai
+	var w := brain.world
+	var p := brain.profile
+	var ms := w.mothership(p.team)
+	if ms == null:
+		return ["shop"]
+	var price := Squads.call_price(p, "fighter")
+	var spot := ms.launch_point(Squads.CREW_SLOT_BASE + p.slot * 10 + place, float(Ships.get_def("fighter")["radius"]))
+	var out: Array = []
+	for row: Array in [
+			["state", (brain.state != "lane" and brain.state != "jungle") or brain.recalled or brain.doomed],
+			["once", brain.call_flight == brain.launched_at],
+			["wait30", w.tick_count - int(lead.engine.get("lost_tick", -WING["wait"])) < WING["wait"]],
+			["hurt", ship.hull_frac() < WING["hull"]],
+			["far", ms.hull_dist(ship.global_position) > WING["home"]],
+			["near", _wing_foes(ship.global_position)],
+			["homenear", _wing_foes(spot)],
+			["shop", Squads.wingmen_of(w, p).size() >= _wing_places()],
+			["limit", not _wing_fits(price)],
+			["money", p.credits - price < Squads.wing_price(p, "fighter") + PilotChoiceRules.SHOP_RESERVE],
+			["shop", Squads.call_blocker(w, p, "fighter") != ""]]:
+		if row[1] and not out.has(row[0]):
+			out.append(row[0])
+	return out
+
+
+## Does our team see an enemy pilot's ship within the clear room of `at`? (Minions do not stop a call.)
+func _wing_foes(at: Vector2) -> bool:
+	return int(ai.world.queries.enemy_ships_summary(at, WING["clear"], ai.profile.team, true)["pilots"]) > 0
 
 
 ## The build record a computer pilot of the given temperament buys on the given hull: the first
@@ -512,20 +801,35 @@ func wants_shopping(ship: Ship) -> String:
 	# plus half our ship's value as trade-in, with 200 to spare).
 	var save_hull := Game.pilot_save_target(profile.slot)
 	_expire_call()
+	var ask := ""
 	for h: String in wish_list():
 		if h == ship.hull_id:
 			break
 		if save_hull != "" and h != save_hull:
 			continue
 		if brain.temperament == "striker" and _is_bomber(h):
-			# A bomber is asked for with shop()'s own sum, and the choice is kept for the dock.
+			# A bomber is asked for with shop()'s own sum.
 			if _can_pay(h):
-				bomber_call = h
-				bomber_call_life = profile.deaths
-				return "hull:" + h
+				ask = h
+				break
 			continue
 		if ts.ship_unlocked(h) and profile.credits + ship.bounty_value() * Rules.HULL_TRADE_IN >= float(Ships.HULLS[h]["price"]) + 200.0:
-			return "hull:" + h
+			ask = h
+			break
+	if ask != "":
+		if not (_wing_rule() and _wing_hold()):
+			# A bomber's choice is kept for the dock.
+			if brain.temperament == "striker" and _is_bomber(ask):
+				bomber_call = ask
+				bomber_call_life = profile.deaths
+			return "hull:" + ask
+		# (The wing_cpu rule's hold: no hull trip. Instead one trip for the third wingman, when its place is empty (a
+		# free Scout relaunches by itself near home, and the hold would be gone) and it can be paid now, after the kits
+		# that are short.)
+		var left := profile.credits - float(Squads.wing_price(profile, "fighter"))
+		var empty := Squads.wingmen_of(world, profile).size() < Squads.WING_MAX
+		if empty and not brain.hold_trip and left >=PilotChoiceRules.SHOP_RESERVE + float(Items.KIT["price"]) * maxi(2 - profile.kit_count(), 0):
+			return "wing:third"
 	# A saving pilot buys no gear, so it never flies home for it.
 	if save_hull != "":
 		return ""

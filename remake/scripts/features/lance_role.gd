@@ -197,6 +197,7 @@ static func steer_behind(brain: PilotAI, ship: Ship) -> void:
 	c.aim_point = prey.global_position
 	c.forward = 1.0
 	c.strafe = 0.0
-	c.boost = ship.can_boost and ship.energy.fraction() > 0.3
+	# (The Lance's own share, 0.3: of the main pool with the energy pools, which also bars it in a Vent; else of the battery.)
+	c.boost = ship.can_boost and not PilotFlight.vent_bars_boost(ship) and ship.main_energy().fraction() > 0.3
 	c.fire = false
 	c.special = false

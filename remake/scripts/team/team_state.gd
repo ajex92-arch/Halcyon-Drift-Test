@@ -157,6 +157,9 @@ var minion_buff := 0.0
 ## first Patrol Leader of each lane's wave is upgraded instead
 ## (EscortWingFeature).
 var wave_corvettes := 0
+## Extra places for wingmen in every pilot's wing (the two Wing Command researches; Squads.wing_slots(), only while
+## the wing_shop switch is on).
+var wing_places := 0
 
 # --- feature hooks for the AI admiral (docs/FUN_PLAN.md, AdmiralSmartFeature) ---
 
@@ -237,7 +240,8 @@ var drone_queue: Array[String] = []
 ## Seconds until the drone at the front of the queue is finished.
 var drone_t := 0.0
 ## Seconds until the mothership builds a free drone. It only counts down
-## while we have fewer than 3 drones (living plus queued).
+## while we have fewer than 3 drones (living plus queued; with the switch
+## "hangar_mends" on, held orders are left out of that count).
 var free_drone_t := 0.0
 ## How many of our mining drones have been destroyed this match.
 var drones_lost := 0

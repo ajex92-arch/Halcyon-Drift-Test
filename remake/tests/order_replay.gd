@@ -333,19 +333,19 @@ func _exit_tree() -> void:
 		var logged_build := str((r.data["head"] as Dictionary).get("build", ""))
 		var live_build := BuildId.get_id()
 		var builds_known := logged_build != "" and logged_build != BuildId.UNKNOWN and live_build != BuildId.UNKNOWN
-		_check("the log was written by build %s, this run is build %s" % [logged_build, live_build], not builds_known or logged_build == live_build)
-		_check("the replay compared fingerprint lines (%d)" % r.compared, r.compared > 0)
+		_check("the log was written by this run's build", not builds_known or logged_build == live_build, "written by %s, this run is %s" % [logged_build, live_build])
+		_check("the replay compared fingerprint lines", r.compared > 0, "%d compared" % r.compared)
 		_check("the replay's header agreed with the match", r.header_ok)
-		_check("no fingerprint line differed (%d differ)" % r.mismatches, r.mismatches == 0)
-		_check("every order of the log was played (%d left over)" % r.left_over(), r.left_over() == 0)
+		_check("no fingerprint line differed", r.mismatches == 0, "%d differ" % r.mismatches)
+		_check("every order of the log was played", r.left_over() == 0, "%d left over" % r.left_over())
 		# A recording cut short has no whole end line ("<tick> <units> <hash8>"), and a playback of a human's recording that was
 		# not asked to stop early ends on that tick. (A computer Admiral's playback does not stop by itself.)
 		var end := str(r.data.get("end", ""))
 		var words := end.split(" ", false)
 		var whole := words.size() == 3 and words[0].is_valid_int() and words[1].is_valid_int() and words[2].length() == 8
-		_check("the recording's end line is whole (\"%s\")" % end, whole)
+		_check("the recording's end line is whole", whole, "\"%s\"" % end)
 		if whole and not r.as_computer and r.until < 0.0:
-			_check("the run ended on the recording's last tick (%d, recorded %s)" % [world.tick_count, words[0]], world.tick_count == int(words[0]))
+			_check("the run ended on the recording's last tick", world.tick_count == int(words[0]), "%d, recorded %s" % [world.tick_count, words[0]])
 		# The playback's own verdict is given when the queue closes (the first call wins): close it here, then read it.
 		q.close(world)
 		_check("the playback's own verdict", r.verdict_ok)
@@ -356,9 +356,9 @@ func _exit_tree() -> void:
 	print("order_replay: %d failures" % fails)
 
 
-## Count a failure and print a PASS or FAIL line.
-func _check(what: String, ok: bool) -> void:
-	print("%s %s" % ["PASS" if ok else "FAIL", what])
+## Count a failure and print a PASS or FAIL line; " | " stands before the measured `detail`.
+func _check(what: String, ok: bool, detail: String = "") -> void:
+	print("%s %s%s" % ["PASS" if ok else "FAIL", what, (" | " + detail) if detail != "" else ""])
 	if not ok:
 		fails += 1
 
@@ -394,12 +394,12 @@ func _check_fleet_log(q: OrderQueue) -> void:
 	for o: Dictionary in read["orders"]:
 		if o.has("decided"):
 			n += 1
-	_check("the log of a fleet-play match has delayed orders with a d word (%d)" % n, n > 0)
+	_check("the log of a fleet-play match has delayed orders with a d word", n > 0, str(n))
 	var goals := 0
 	for f: Dictionary in read["field"]:
 		if str(f["op"]) == "goal":
 			goals += 1
-	_check("the log of a fleet-play match has goal lane lines, the f line goal (%d)" % goals, goals > 0)
+	_check("the log of a fleet-play match has goal lane lines, the f line goal", goals > 0, str(goals))
 
 
 ## The scripted run's own log: every accepted order is in it, marked h; it has the header,

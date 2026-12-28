@@ -9,9 +9,11 @@ extends RefCounted
 ## point `toward` (the team's own mothership). A rock may be in the way, so
 ## find() tries that direction first and then turns away in steps of 40
 ## degrees (both ways) until the ship's circle fits between the rocks. If no
-## direction fits, the first one is used anyway. It draws no random numbers.
+## direction fits, find() uses the first one anyway, and free_spot() says so
+## (the rules with the switch "hangar_mends" on never put a ship there). It
+## draws no random numbers.
 ##
-## WHO USES IT: RedeployFeature.finish() and RespawnSiteFeature.
+## WHO USES IT: RedeployFeature (finish(), and the room test) and RespawnSiteFeature.
 
 ## The turn between two tried directions, in radians (40 degrees).
 const STEP := 0.698
@@ -22,12 +24,17 @@ const TRIES := 9
 
 ## A free spot `dist` world units from `site` on the side facing `toward`,
 ## big enough for a ship of radius `radius` (world units). `world` is the
-## match (it knows the rocks).
+## match (it knows the rocks). With no free direction, the wanted one.
 static func find(world: World, site: Vector2, toward: Vector2, dist: float, radius: float) -> Vector2:
+	var p := free_spot(world, site, toward, dist, radius)
+	return p if p != Vector2.INF else site + Vector2.from_angle((toward - site).angle()) * dist
+
+
+## As find(), but Vector2.INF when no direction is free.
+static func free_spot(world: World, site: Vector2, toward: Vector2, dist: float, radius: float) -> Vector2:
 	# Step 1: the wanted direction, then alternately 40 degrees to each side
 	# of it (+40, -40, +80, -80, ...).
 	var base := (toward - site).angle()
-	var first := site + Vector2.from_angle(base) * dist
 	for i in TRIES:
 		var turn := STEP * float((i + 1) >> 1) * (1.0 if i % 2 == 1 else -1.0)
 		var p := site + Vector2.from_angle(base + turn) * dist
@@ -36,4 +43,4 @@ static func find(world: World, site: Vector2, toward: Vector2, dist: float, radi
 			continue
 		if not world.asteroids.blocked(p, radius):
 			return p
-	return first
+	return Vector2.INF

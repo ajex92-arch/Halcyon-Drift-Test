@@ -2,9 +2,10 @@ extends Node
 ## WHAT THIS IS: a timer for the work one frame can carry while a person plays: the fog picture's
 ## repaint, the match series' once-a-minute save, the stats recorder's save and the ship ring's
 ## torpedo warning. It needs a run with a fog picture and a HUD (not --sim-only):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --seed=7 --map=standard --test=framecost_check
-## Each result is one line `framecost: <name> mean <us> worst <us>` in microseconds, then
-## "framecost_check: N failures" (a failure is a setup that did not hold, never a slow time).
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --seed=7 --map=trace --test=framecost_check
+## Each result is one line `framecost: <name> mean <us> worst <us>` in microseconds, each setup
+## one line "framecost_check: PASS <what>", then "framecost_check: N failures" (a failure is a
+## setup that did not hold, never a slow time).
 ## With --framecost-dir=<folder> the stats file it times is written there (else in user://).
 ##
 ## HOW IT WORKS: setup() lets the match run two seconds, then calls each piece of work by hand,
@@ -42,11 +43,14 @@ func _run() -> void:
 	get_tree().quit()
 
 
-## Count a setup that did not hold.
-func _need(what: String, ok: bool) -> void:
-	if not ok:
+## Count a setup that did not hold, and print a PASS or FAIL line for it (" | " stands before the `detail`).
+func _need(what: String, ok: bool, detail: String = "") -> void:
+	var tail := (" | " + detail) if detail != "" else ""
+	if ok:
+		print("framecost_check: PASS " + what + tail)
+	else:
 		_fails += 1
-		print("FAIL framecost_check: " + what)
+		print("FAIL framecost_check: " + what + tail)
 
 
 ## Print the mean and the worst of the microseconds in `times`.
@@ -176,7 +180,7 @@ func _marks() -> void:
 			for k in 24:
 				proj.vel[slots[k]] = -dirs[k] * 400.0
 		var count := ring.marks_of(me).size()
-		_need("the torpedoes give marks (%d)" % count, count > 0)
+		_need("the torpedoes give marks (all coming in)" if all_in else "the torpedoes give marks (a third each way)", count > 0, str(count))
 		var times: Array = []
 		for n in 200:
 			var t0 := Time.get_ticks_usec()

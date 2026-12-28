@@ -8,10 +8,10 @@ extends Control
 ## HOW IT WORKS: it belongs to the HUD and covers the whole screen (the mouse
 ## passes through it; it is hidden whenever there is nothing to show).
 ##   - Ten times a second it looks at every enemy Bomber that is on a torpedo run
-##     (Ship.run_on(), its rack whole) and asks whether any of the three lanes of its fan, as
-##     they would fly if it launched now, will cross the hit circle of the ship
-##     the human pilot flies, within the torpedoes' reach (a rock in the way
-##     stops a lane). The first time that is true in a run, the alarm plays once
+##     (Ship.run_on(), its rack whole) and asks whether any lane of its fan, as
+##     they would fly if it launched now, will hit the ship the human pilot flies
+##     with an armed torpedo, within the torpedoes' reach (a rock in the way
+##     stops a lane; a big ship is hit as the shape it is). The first time that is true in a run, the alarm plays once
 ##     ("alarm" cue, two short tones) and the Bomber is marked. A run is told
 ##     from the next by RunGun.serial, so each run alarms at most once.
 ##     Only a Bomber the pilot's side can see counts (_in_sight()), and the marks are built new at each look.
@@ -224,8 +224,8 @@ func _in_sight(b: Ship) -> bool:
 	return FogOff.is_on() or b.visible_to(world.human.ship.team)
 
 
-## Look at every enemy Bomber on a run: the first time a lane of its fan will cross
-## the hit circle of the human's ship in a run, sound the alarm and mark it.
+## Look at every enemy Bomber on a run: the first time a lane of its fan will hit
+## the human's ship in a run, sound the alarm and mark it.
 ## Only Bombers in sight count, and the marks are built new at each look.
 func _look() -> void:
 	var me := world.human
@@ -246,9 +246,11 @@ func _look() -> void:
 	_marks = found
 
 
-## Will a lane of Bomber `b`'s fan, if it launched now, cross `target`'s hit circle
-## within the torpedoes' reach? The torpedo's own radius counts as part of the
-## circle.
+## Will a lane of Bomber `b`'s fan, if it launched now, hit `target` with a live
+## torpedo? The lane is as long as the torpedoes reach, cut at the first rock; the
+## ship is asked with the torpedoes' own hit test (Ship.hit_t(), the torpedo's
+## radius as the pad), and a ship touched sooner than the weapon's arming distance
+## does not count: the torpedo that touches it there is a dud and stops there.
 func _lane_crosses(b: Ship, target: Ship) -> bool:
 	var m := b.run_mount
 	var life := float(m.def["life"]) * b.range_mult
@@ -261,7 +263,8 @@ func _lane_crosses(b: Ship, target: Ship) -> bool:
 		var rock := world.asteroids.segment_hit(from, from + unit * length, radius)
 		if not rock.is_empty():
 			length *= clampf(float(rock["t"]), 0.0, 1.0)
-		if Util.seg_hits_circle(from, from + unit * length, target.global_position, target.hit_radius() + radius):
+		var t := target.hit_t(from, from + unit * length, radius)
+		if t >= 0.0 and t * length >= float(m.def.get("arm", 0.0)):
 			return true
 	return false
 

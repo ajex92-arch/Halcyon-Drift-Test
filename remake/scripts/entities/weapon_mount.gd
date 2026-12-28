@@ -161,6 +161,8 @@ var out_latch := false
 var beam_on := 0.0
 ## Burst beams: seconds left of the rest between bursts.
 var beam_off := 0.0
+## Burst beams: how much faster that rest runs (overcharged guns; Ship._weapons() sets it). Never the burst's damage.
+var rest_mult := 1.0
 ## The share of full work this gun's crew does (1.0 = full, and for every gun with no crew): it lengthens a gun's
 ## reload and a burst beam's rest, never the damage of a shot or of a beam.
 var work := 1.0
@@ -403,9 +405,18 @@ func _auto_step(dt: float, turn_rate: float, aim_in: Vector2) -> Vector2:
 	# Choose a target every 0.25-0.35 s (the random part spreads
 	# the work over different ticks).
 	retarget_t -= dt
-	if retarget_t <= 0.0:
+	var looked := retarget_t <= 0.0
+	if looked:
 		retarget_t = 0.25 + randf() * 0.1
 		WeaponMountTargeting.pick_target(self, range_now)
+	# Hold fire (after the look, so that the random draws stay as they are): the gun takes no unit. Point defense still
+	# takes torpedoes: when its look found a ship, it asks for one in the whole reach; a torpedo already marked stays.
+	if owner is Ship and (owner as Ship).hold_quiet:
+		if str(def.get("prefer", "")) != "torp_small":
+			target_torp = -1
+		elif target != null and looked:
+			WeaponMountTargeting.pick_torpedo(self, range_now)
+		target = null
 	# Aim at where the target will be. INF means "no target".
 	var tp := WeaponMountTargeting.target_point(self)
 	if tp.x != INF:
@@ -667,7 +678,7 @@ func _update_beam(dt: float, fire: bool, dmg_mult: float, length: float, energy:
 	var off_time: float = float(def.get("off", 0.0))
 	beam_firing = false
 	if beam_off > 0.0:
-		beam_off -= dt
+		beam_off -= dt * rest_mult
 	var bonus := next_mult
 	if on_time > 0.0:
 		# Burst beams (ion): a trigger pull commits to a full burst, and a

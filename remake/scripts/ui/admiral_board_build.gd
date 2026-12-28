@@ -217,8 +217,8 @@ static func refresh(b: AdmiralBoard) -> void:
 
 ## Node `node_id`'s line `l`: name, who holds it ("ours", "ENEMY",
 ## "unclaimed"), turrets out of its slots (the bigger of the two teams'
-## counts) and the share of its ore left. The danger colour with its triangle when the
-## enemy holds it.
+## counts) and the share of its ore left (while b.team does not see the node, as it last saw it: StructureMemory). The
+## danger colour with its triangle when the enemy holds it.
 static func _refresh_node_line(b: AdmiralBoard, node_id: String, l: Label) -> void:
 	var n := b.world.node_by_id(node_id)
 	# Step 1: who holds it (owner_team is -1 for nobody).
@@ -229,7 +229,7 @@ static func _refresh_node_line(b: AdmiralBoard, node_id: String, l: Label) -> vo
 	elif holder >= 0:
 		who = "ENEMY"
 	# Step 2: the line and its colour.
-	l.text = "%s  ·  %s  ·  turrets %d/%d  ·  ore %d%%" % [Rules.display_label(n.node_name), who, maxi(n.turret_count(0), n.turret_count(1)), n.slots.size(), int(100.0 * n.total_ore() / maxf(1.0, n.total_ore_max()))]
+	l.text = "%s  ·  %s  ·  turrets %d/%d  ·  ore %d%%" % [Rules.display_label(n.node_name), who, maxi(n.turret_count(0), n.turret_count(1)), n.slots.size(), int(100.0 * StructureMemory.ore_left(b.world, b.team, n))]
 	# A shared jungle site, and any site being built or locked, adds its state
 	# word (the same word the map shows: SiteMarks).
 	var word := SiteMarks.word(SiteMarks.view(b.world, n, b.team))

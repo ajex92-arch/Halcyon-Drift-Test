@@ -252,7 +252,7 @@ static func key_toggles(event: InputEvent) -> bool:
 
 ## The practice_panel key opens or closes the panel.
 func _unhandled_input(event: InputEvent) -> void:
-	if key_toggles(event):
+	if key_toggles(HoldKey.read(event)):
 		toggle_open(true)
 		get_viewport().set_input_as_handled()
 

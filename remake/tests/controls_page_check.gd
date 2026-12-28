@@ -325,7 +325,7 @@ func _page() -> void:
 	# Step 9: resets ask once.
 	KeyMap.reset_all()
 	_choose(page, "flying", "use_kit", 0, "K")
-	_choose(page, "flying", "assist_toggle", 0, "J")
+	_choose(page, "flying", "assist_toggle", 0, "N")
 	page.ask_reset_mode()
 	_check("Reset this mode asks first", page._ask_box.visible and _key("flying", "use_kit") == "K")
 	page.confirm_no()

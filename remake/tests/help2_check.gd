@@ -421,7 +421,15 @@ func _rule_cases() -> void:
 	var wing_off := _headings(HelpPanel.page_entries("Flying")).has("Wingmen")
 	Game.test_wing = true
 	var wing_on := _headings(HelpPanel.page_entries("Flying")).has("Wingmen")
-	_expect(not wing_off and wing_on, "c13 wingmen: without a wing %s, with one %s" % [wing_off, wing_on])
+	# The wing shop alone (no test wing) shows the paragraph too, with the sentence on Call and the premium from the rule.
+	Game.test_wing = false
+	var shop_was := str(Game.variants.get("wing_shop", "off"))
+	Game.variants["wing_shop"] = "on"
+	var shop_on := _headings(HelpPanel.page_entries("Flying")).has("Wingmen")
+	var call_said := _page_words("Flying").contains("Call brings a new wingman from the mothership for its price plus %d." % Squads.CALL_PREMIUM)
+	Game.variants["wing_shop"] = shop_was
+	Game.test_wing = true
+	_expect(not wing_off and wing_on and shop_on and call_said, "c13 wingmen: without a wing %s, with one %s, with the wing shop %s, the sentence on Call %s" % [wing_off, wing_on, shop_on, call_said])
 	var a := str(panel.call("defenses_path", "A")) if _has("defenses_path") else "none"
 	var b := str(panel.call("defenses_path", "B")) if _has("defenses_path") else "none"
 	_expect(a == "Base → Defenses" and b == "Base → More → Defenses", "c14 defenses path: A '%s', B '%s'" % [a, b])

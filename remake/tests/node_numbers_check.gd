@@ -16,9 +16,14 @@ extends Node
 ## letter, INFO lines for the numbers a person may want to read, then "node_numbers_check: N failures (M checks)".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-admiral-ai --force-hud --seed=7 --test=node_numbers_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-admiral-ai --force-hud --seed=7 --map=trace --test=node_numbers_check
+## The drawn map (Halcyon Trace) has no shared ore field, so one of team 0's own fields is made one before cases
+## (c), (g) and (h).
 ##
 ## WHO USES IT: main.gd loads it for --test=node_numbers_check (it calls setup()); the lead's run_checks list.
+
+## A shared ore field for a map that has none.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 
 ## How far apart two look-alike colours must be: the game's own limit for team and highlight colours, as the flash check
 ## uses it (its LOOK_DISTANCE), measured in red, green and blue.
@@ -39,10 +44,13 @@ func setup(w: World) -> void:
 	_run()
 
 
-## Count one check; print a FAIL line (starting with the case letter in `what`) when it does not hold.
+## Count one check; print a PASS line, or a FAIL line (starting with the case letter in `what`) when it does
+## not hold. In a PASS line " | " stands before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		print("PASS ", what, (" | " + detail) if detail != "" else "")
+	else:
 		fails += 1
 		print("FAIL ", what, ("  (" + detail + ")") if detail != "" else "")
 
@@ -137,16 +145,16 @@ func _case_j() -> void:
 		Game.tunables.erase(tn)
 	# The defaults are today's numbers.
 	_check("(j) the constants are 1200 and 6", MapLayout.ORE_PER_ROCK == 1200.0 and MapLayout.ORE_REGEN == 6.0, "%f and %f" % [MapLayout.ORE_PER_ROCK, MapLayout.ORE_REGEN])
-	# A team node's id is built from the plan's id (map_builder_nodes.gd:78, MapLayout.copy_id), so only the nodes whose
-	# id is the plan's own are compared with the map file's value; the INFO (j) line names how many and which.
+	# A team node's id is built from the plan's id (map_builder_nodes.gd:78, MapLayout.copy_id), so the plan's node of a
+	# built one is asked from MapLayout.plan_node(); the INFO (j) line names how many and which.
 	var compared: Array = []
 	for node in world.nodes:
 		if node.ore.size() == 0:
 			continue
 		var from_map := -1.0
-		for nd: Dictionary in MapLayout.NODES:
-			if str(nd["id"]) == node.node_id:
-				from_map = float(nd["value"])
+		var planned := MapLayout.plan_node(node.node_id)
+		if planned.has("value"):
+			from_map = float(planned["value"])
 		if from_map >= 0.0:
 			_check("(j) %s: the value is the map file's, unscaled" % node.node_id, node.value == from_map, "%f vs %f" % [node.value, from_map])
 			compared.append(str(node.node_id))
@@ -154,6 +162,25 @@ func _case_j() -> void:
 		for i in node.ore_max.size():
 			full = full and float(node.ore_max[i]) == 1200.0 * node.value
 		_check("(j) %s: every rock holds 1200 x the value" % node.node_id, full)
+	_check("(j) the map file's value was compared on 8 ore nodes", compared.size() == 8, "%d compared" % compared.size())
+	# Every field of the drawn map has the value 1, so a game that ignored the file's value would pass the lines above:
+	# one plan node is given 1.25, the map is built once from the active plan (nothing waits), and the value is put back.
+	var planned_n := MapLayout.plan_node(n.node_id)
+	var plan_was: float = planned_n["value"]
+	planned_n["value"] = 1.25
+	var info := MapBuilder.build()
+	planned_n["value"] = plan_was
+	var built_value := -1.0
+	for made_node: Dictionary in info.nodes:
+		if str(made_node["id"]) == n.node_id:
+			built_value = float(made_node["value"])
+	_check("(j) a plan node of value 1.25 is built with that value", built_value == 1.25, "%f" % built_value)
+	# And the figure's refill follows a node's value.
+	var value_was := n.value
+	n.value = 1.25
+	var rich := float(n.numbers(0)["refill"])
+	n.value = value_was
+	_check("(j) a field of value 1.25 refills 6 x 1.25 x rocks", rich == 6.0 * 1.25 * float(n.ore.size()), "%f" % rich)
 	var rocks := float(n.ore.size())
 	var plain_refill := float(n.numbers(0)["refill"])
 	_check("(j) at the defaults the refill is 6 x value x rocks", plain_refill == 6.0 * n.value * rocks, "%f vs %f" % [plain_refill, 6.0 * n.value * rocks])
@@ -446,6 +473,9 @@ func _case_f() -> void:
 	if near == null:
 		_check("(f) setup: an ore node the team may mine", false)
 		return
+	# On the drawn map the nearest field is a long road from the mothership (it is entered by its own gate): the window
+	# for three trips is WINDOW seconds, the road players fly.
+	const WINDOW := 600.0
 	d.cargo = 0.0
 	d.send_to(near.node_id)
 	var times: Array[float] = []
@@ -453,7 +483,7 @@ func _case_f() -> void:
 	var prev := d.cargo
 	var start := world.time
 	var died := false
-	while times.size() < 3 and world.time - start < 240.0:
+	while times.size() < 3 and world.time - start < WINDOW:
 		await _tick()
 		if not d.alive:
 			died = true
@@ -482,6 +512,12 @@ func _case_g() -> void:
 	Game.fog_off = true
 	for kind in ["jungle_team", "jungle_shared"]:
 		var n := _first_of_kind(kind)
+		if kind == "jungle_team":
+			# The field with the most drones: with none, a key that always holds 0 for X would pass.
+			for m in world.nodes:
+				if n != null and m.node_kind == kind and m.side == n.side and int(m.numbers(world.viewer_team).get("drones", 0)) > int(n.numbers(world.viewer_team).get("drones", 0)):
+					n = m
+			_check("(g) jungle_team: a field with drones is asked", n != null and int(n.numbers(world.viewer_team).get("drones", 0)) > 0, "" if n == null else str(n.numbers(world.viewer_team).get("drones", 0)))
 		_check("(g) setup: the map has a %s node with ore" % kind, n != null)
 		if n == null:
 			continue
@@ -591,12 +627,21 @@ func _run() -> void:
 	_case_b()
 	_case_j()
 	_case_k()
+	# The drawn map has no shared ore field: team 0's last own field is one from here to the end of case (g).
+	var made: ResourceNode = null
+	var was_made := {}
+	if not SharedSite.has_shared(world):
+		made = SharedSite.own_fields(world, 0).back()
+		was_made = SharedSite.make(made)
+		print("INFO map %s, made shared for cases (c), (h), (g): %s" % [str(Game.opt("map")), made.node_id])
 	_case_c()
 	_case_d()
 	_case_h()
 	_case_i()
 	await _case_e()
 	await _case_g()
+	if made != null:
+		SharedSite.put_back(made, was_made)
 	await _case_f()
 	_finish()
 

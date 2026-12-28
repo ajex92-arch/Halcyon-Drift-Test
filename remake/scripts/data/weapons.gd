@@ -16,8 +16,8 @@ extends RefCounted
 ##     line a little every tick (one small step of the game clock).
 ##
 ## Fields:
-##   label     the weapon's name (for people reading this table; no script
-##             reads it at the moment)
+##   label     the weapon's name (for people reading this table; the Parts
+##             tab's gun slot line also shows the stock gun's)
 ##   kind      bolt | lance | torp | flak | pd | shell | ion  (Rules.KIND_IDS)
 ##             The kind picks the damage-table row (Rules.DAMAGE; not while
 ##             the damage modifiers are removed) and some behaviour whatever
@@ -163,6 +163,10 @@ const WEAPONS := {
 	# heavy_cannon: Destroyer and Battlecruiser. ion_turret: Battlecruiser.
 	"scout_gun": {"label": "Pulse gun", "kind": "bolt", "rate": 4.0, "dmg": 4.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1150.0, "life": 0.6, "spread": 0.05, "radius": 2.6, "pellets": 1, "energy": 2.5, "spray_tight": 2, "spray_open": 6, "spray_wait": 0.3, "spray_settle": 0.4},
 	"fighter_cannon": {"label": "Twin autocannon", "kind": "bolt", "rate": 6.5, "dmg": 5.5, "pierce": PIERCE_SLUG_LIGHT, "speed": 1200.0, "life": 0.65, "spread": 0.035, "radius": 3.2, "pellets": 1, "energy": 2.0, "small_bonus": 1.25, "spray_tight": 2, "spray_open": 8, "spray_wait": 0.3, "spray_settle": 0.4},
+	# needle_gun, scatter_gun: the two paid guns a person may fit on a Scout or a Fighter in place of the hull's own gun
+	# (the parts gun_needle and gun_scatter, the switch gun_parts). Start values, none is final. No spray, no small_bonus.
+	"needle_gun": {"label": "Needle", "kind": "bolt", "rate": 1.0, "dmg": 15.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1500.0, "life": 0.6, "spread": 0.0, "radius": 2.6, "pellets": 1, "energy": 12.0},
+	"scatter_gun": {"label": "Scattergun", "kind": "bolt", "rate": 2.0, "dmg": 5.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1050.0, "life": 0.4, "spread": 0.09, "radius": 2.6, "pellets": 4, "energy": 16.0},
 	"lance_beam": {"label": "Lance bolt", "kind": "lance", "beam": true, "dmg": 63.0, "delay": 0.1, "recharge": 1.5, "strength": 17.0, "pierce": PIERCE_BEAM, "range": 800.0, "width": 3.0, "energy": 22.0},
 	"torpedo": {"label": "Fusion torpedo", "kind": "torp", "rate": 1.0, "dmg": 100.0, "pierce": PIERCE_TORPEDO, "blast_size": 65, "blast_speed": 400, "blast_curve": 0, "speed": 520.0, "life": 2.3, "spread": 0.0, "radius": 6.0, "pellets": 1, "energy": 15.0, "torp_hp": 20.0, "homing": 0.0, "windup": 1.5, "ready": 1.5, "reload": 1.0, "lanes": 3, "lane_gap": 12.0, "fan_wide": 18.0, "fan_tight": 3.0, "fan_points": 360, "arm": 200.0},
 	"tail_gun": {"label": "Tail gun", "kind": "bolt", "rate": 5.0, "dmg": 3.0, "pierce": PIERCE_SLUG_LIGHT, "speed": 1300.0, "life": 0.45, "spread": 0.07, "radius": 2.4, "pellets": 1, "energy": 0.0, "turn": 4.0, "prefer": "small"},

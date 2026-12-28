@@ -55,9 +55,9 @@ static func note_append(ov: CommandOverlay) -> void:
 	ov.set_meta(META_UNTIL, Time.get_ticks_msec() + int(LINE_S * 1000.0))
 
 
-## Are the lines showing: the Shift key is held, or an order was added within LINE_S seconds?
+## Are the lines showing: the Shift key (or the hold key, HoldKey) is held, or an order was added within LINE_S seconds?
 static func shown(ov: CommandOverlay) -> bool:
-	if Input.is_key_pressed(KEY_SHIFT):
+	if HoldKey.shift_held():
 		return true
 	if ov.has_meta(META_UNTIL):
 		return Time.get_ticks_msec() < int(ov.get_meta(META_UNTIL))
@@ -121,14 +121,16 @@ static func place_of(world: World, team: int, entry: Dictionary) -> Vector2:
 	return Vector2.INF
 
 
-## Where an order of `kind` on lane `lane` shows for `team`: the point a push goes to, else the lane's anchor.
+## Where an order of `kind` on lane `lane` shows for `team`: the point a push goes to (as the screen remembers the enemy's
+## turrets and post), else the lane's anchor.
 static func lane_point(world: World, team: int, kind: String, lane: String) -> Vector2:
 	if kind == OrderKinds.PUSH_LANE:
-		return GoalPoints.push_point(world, team, lane)
+		return GoalPoints.push_point(world, team, lane, StructureMemory.lane_foes(world, team, lane))
 	return GoalPoints.lane_anchor(world, team, lane)
 
 
 ## The world point of the goal of squadron `rec` (a point, a unit, a lane's anchor or the point a push goes to), or Vector2.INF.
+## An enemy turret, post or bay the screen's team does not see is marked where it was last seen (StructureMemory.place_of).
 static func goal_point(world: World, rec: Squad) -> Vector2:
 	var g := rec.goal
 	if g.is_empty():
@@ -141,21 +143,29 @@ static func goal_point(world: World, rec: Squad) -> Vector2:
 		"unit":
 			var u: Variant = world.by_uid.get(int(t))
 			if u != null and is_instance_valid(u) and (u as Unit).alive:
-				return CameraRig.pos(u as Unit)
+				return StructureMemory.place_of(world, u as Unit)
 		"lane":
 			return lane_point(world, rec.team, str(g.get("kind", "")), str(t))
 	return Vector2.INF
 
 
 ## The marks of squadron `rec`: the standing order first (number 0), then each waiting order (numbers 1 to the list's size), each
-## {"n", "p" (Vector2.INF for none), "kind", "end" (true when the order ends the list)}.
+## {"n", "p" (Vector2.INF for none), "kind", "end" (true when the order ends the list)}, with "click" (the clicked point) for an
+## order that was given to several squadrons at once (MovePlaces).
 static func marks(world: World, rec: Squad) -> Array:
 	var out: Array = []
 	if not rec.order.is_empty():
-		out.append({"n": 0, "p": point_of(world, rec, rec.order), "kind": str(rec.order.get("kind", "")), "end": OrderKinds.ENDING_KINDS.has(str(rec.order.get("kind", "")))})
+		out.append(_mark(world, rec, 0, rec.order))
 	for i in rec.order_list.size():
-		var e: Dictionary = rec.order_list[i]
-		out.append({"n": i + 1, "p": point_of(world, rec, e), "kind": str(e.get("kind", "")), "end": OrderKinds.ENDING_KINDS.has(str(e.get("kind", "")))})
+		out.append(_mark(world, rec, i + 1, rec.order_list[i]))
+	return out
+
+
+## The mark number `n` of order record `entry` of squadron `rec` (see marks()).
+static func _mark(world: World, rec: Squad, n: int, entry: Dictionary) -> Dictionary:
+	var out := {"n": n, "p": point_of(world, rec, entry), "kind": str(entry.get("kind", "")), "end": OrderKinds.ENDING_KINDS.has(str(entry.get("kind", "")))}
+	if entry.has("click"):
+		out["click"] = Vector2(entry["click"])
 	return out
 
 
@@ -324,14 +334,45 @@ static func draw_mass(ov: CommandOverlay, px: float) -> void:
 	if which == "":
 		return
 	var tint := Palette.with_alpha(Palette.ICE, 0.8)
-	var ms := world.mothership(ov.team)
 	var target := Vector2.INF
 	if which == "rally":
-		var ts: TeamState = world.teams[ov.team]
-		target = ts.waypoint if ts.has_waypoint() else Vector2(ts.production.rally_point("mothership", 0, 0))
-	var drawn := 0
-	for id: int in RtsSquadOrders.mass_set(ov, which):
-		if drawn >= LINES_MAX_SQUADS:
+		target = _rally_point(ov)
+	var ends := mass_ends(ov)
+	for id: int in ends:
+		var to: Vector2 = ends[id]
+		ov.draw_dashed_line(RtsSelect.centre_of(world, world.squads[id]), to, tint, WIDTH * px, DASH * px)
+		ov.draw_circle(to, STAND_R * px, tint)
+	# Where the lines of this drawing end, per squadron (foglast1_check reads it).
+	ov.set_meta("mass_ends", ends)
+	if which == "rally" and target != Vector2.INF:
+		ov.draw_arc(target, RING_R * px, 0.0, TAU, 28, tint, WIDTH * px, true)
+
+
+## Where Gather fleet points: the team's waypoint when it has one, else the mothership's rally point.
+static func _rally_point(ov: CommandOverlay) -> Vector2:
+	var ts: TeamState = ov.world.teams[ov.team]
+	return ts.waypoint if ts.has_waypoint() else Vector2(ts.production.rally_point("mothership", 0, 0))
+
+
+## Where each squadron's line of the armed mass order ends, by squadron id (at most LINES_MAX_SQUADS; {} with none armed):
+## its dock point, the push point of its nearest lane or the rally target, which for a Gather fleet that gives each
+## squadron its own place (MovePlaces) is that place.
+static func mass_ends(ov: CommandOverlay) -> Dictionary:
+	var out := {}
+	var world := ov.world
+	var which := RtsSquadOrders.mass_armed(ov)
+	if world == null or which == "":
+		return out
+	var ms := world.mothership(ov.team)
+	var ids := RtsSquadOrders.mass_set(ov, which)
+	var target := Vector2.INF
+	var group := {}
+	if which == "rally":
+		target = _rally_point(ov)
+		if target != Vector2.INF:
+			group = OrderFeedback.for_overlay(ov).group_places(world, ov.team, ids, Order.point(target), true)
+	for id: int in ids:
+		if out.size() >= LINES_MAX_SQUADS:
 			break
 		var rec: Squad = world.squads.get(id)
 		if rec == null:
@@ -340,14 +381,12 @@ static func draw_mass(ov: CommandOverlay, px: float) -> void:
 		if which == "retreat" and ms != null and is_instance_valid(ms):
 			to = DockRefit.dock_point(ms, rec)
 		elif which == "assault":
-			to = GoalPoints.push_point(world, rec.team, RtsSquadOrders.nearest_lane(world, rec))
-		if to == Vector2.INF:
-			continue
-		drawn += 1
-		ov.draw_dashed_line(RtsSelect.centre_of(world, rec), to, tint, WIDTH * px, DASH * px)
-		ov.draw_circle(to, STAND_R * px, tint)
-	if which == "rally" and target != Vector2.INF:
-		ov.draw_arc(target, RING_R * px, 0.0, TAU, 28, tint, WIDTH * px, true)
+			to = lane_point(world, rec.team, OrderKinds.PUSH_LANE, RtsSquadOrders.nearest_lane(world, rec))
+		elif group.has(id):
+			to = Vector2(group[id]["target"])
+		if to != Vector2.INF:
+			out[id] = to
+	return out
 
 
 ## A numbered dot: a filled circle with the number in the dark colour, `px` keeping its screen size.

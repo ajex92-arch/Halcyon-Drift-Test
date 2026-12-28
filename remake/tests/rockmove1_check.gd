@@ -7,7 +7,7 @@ extends Node
 ## jungle) in which team 0 is made a person's team by hand: orders go in with human = true and are carried out at once; both
 ## switches are on unless a case says otherwise. A squadron that goes round and round is made by hand (its leader is put to
 ## and fro and its route is written for it). Some cases let the ships really fly: a big ship from the top lane to the mid
-## lane of the standard map, the same with a second click on the way, a point walled in with rocks of the check's own, and,
+## lane, the same with a second click on the way, a point walled in with rocks of the check's own, and,
 ## with move_net off (as the standard rules have it), each place where a whole match found the fault. With --order-log it is a match in which a person's orders go through the queue, and
 ## with --replay the same match from that log: both runs make the same ships at the same tick, and the playback's own
 ## lines say whether they stayed equal. With --rm-old besides, the match runs with move_free off and the recording run
@@ -17,7 +17,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=trace --test=rockmove1_check
-##   the same with --map=standard; and with --role=admiral --bot=input in place of --all-ai, once with --order-log=<file>
+##   and with --role=admiral --bot=input in place of --all-ai, once with --order-log=<file>
 ##   and once with --replay=<file>; the pair again with --rm-old, --variant=move_free:off on the first and
 ##   --replay=<file>.old on the second; with --rm-loop it prints the flight round a rock and judges nothing
 ##
@@ -32,6 +32,12 @@ const ALSO_SEEN := {Vector2(20302.0, 28002.0): Vector2(20558.0, 28383.0)}
 ## The places the point rule alone does not cure: the point was only just inside a rock's clearance, and the flight goes
 ## round the rock between (the pilots' route flying, not changed here). Their flight is printed and not judged.
 const NOT_REACHED: Array[Vector2] = [Vector2(3000.0, 8659.0)]
+## By map id, the top-lane place and the mid-lane place of the big ship's long way round (_case_lanes()). Standard: a little
+## left of the map's middle, so that the way round goes by our own base and not the enemy's.
+const LANE_WAY := {"standard": [Vector2(18000.0, 4200.0), Vector2(18800.0, 14200.0)], "trace": [Vector2(3840.0, 22000.0), Vector2(19500.0, 25100.0)]}
+## How much farther from the end than the start is (both in a straight line) the way's farthest point must be, or it is no
+## long way round.
+const LONG_BY := 3000.0
 ## The most a taken point may lie past the nearest free one (the test's clearance and step on top of the rule's).
 const SLACK := 90.0
 ## The clearance past a ship's radius that the nearest free point is measured with.
@@ -93,9 +99,8 @@ func _run() -> void:
 	_cases_mark()
 	_cases_net()
 	_case_new_leader()
-	if str(Game.opt("map", "standard")) == "standard":
-		await _case_lanes("f1", false)
-		await _case_lanes("f2", true)
+	await _case_lanes("f1", false)
+	await _case_lanes("f2", true)
 	await _case_found()
 	await _case_walled()
 	await _cases_parked()
@@ -660,20 +665,23 @@ func _case_new_leader() -> void:
 
 # --- a big ship from lane to lane, flown ------------------------------------------------
 
-## f1 and f2 (standard map): a big ship sent from the top lane to the mid lane goes a long way round; it is never blocked on
-## it and it arrives. With `again` (f2) it is clicked a second time, 1,500 from the first point, while it is still on its way
-## out: the pilot keeps the old route for so near a point, and the net must not measure that in a straight line.
+## f1 and f2: a big ship sent from the top lane to the mid lane goes a long way round (the two places of LANE_WAY); it is
+## never blocked on it and it arrives, and the way is long (LONG_BY). With `again` (f2) it is clicked a second time, 1,500
+## from the first point, while it is still on its way out: the pilot keeps the old route for so near a point, and the net must
+## not measure that in a straight line.
 func _case_lanes(case_name: String, again: bool) -> void:
 	_human()
-	# (A little left of the map's middle, so that the way round goes by our own base and not the enemy's.)
-	var from := _open(Vector2(18000.0, 4200.0), 250.0)
-	var to := _open(Vector2(18800.0, 14200.0), 250.0)
+	var way: Array = LANE_WAY[str(Game.opt("map", "standard"))]
+	var from := _open(way[0], 250.0)
+	var to := _open(way[1], 250.0)
+	print("rockmove1_check: note: %s from %s to %s, %.0f in a straight line" % [case_name, str(from), str(to), from.distance_to(to)])
 	var sq := _spawn(0, 1, from, "flak")
 	var cursor: int = world.events_rts.next_index(0)
 	_move(sq, to)
 	var at := -1
 	var widest := 0.0
-	var left := from.distance_to(to)
+	var straight := from.distance_to(to)
+	var left := straight
 	for i in 18000:
 		await get_tree().physics_frame
 		var lead := _lead(sq)
@@ -691,8 +699,8 @@ func _case_lanes(case_name: String, again: bool) -> void:
 		if left <= 1500.0:
 			at = i
 			break
-	_check("%s a big ship from the top lane to the mid lane%s is never blocked and arrives" % [case_name, ", clicked again on the way," if again else ""], at >= 0 and _blocked_since(cursor) == 0,
-		"arrived after %d ticks, %d alerts, %.0f left, farthest %.0f in a straight line" % [at, _blocked_since(cursor), left, widest])
+	_check("%s a big ship from the top lane to the mid lane%s is never blocked and arrives" % [case_name, ", clicked again on the way," if again else ""], at >= 0 and _blocked_since(cursor) == 0 and widest > straight + LONG_BY,
+		"arrived after %d ticks, %d alerts, %.0f left, farthest %.0f in a straight line, %.0f at the start" % [at, _blocked_since(cursor), left, widest, straight])
 	print("rockmove1_check: note: %s took %d ticks, the farthest point of the way %.0f in a straight line from the end" % [case_name, at, widest])
 
 

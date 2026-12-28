@@ -144,6 +144,15 @@ func _shown() -> Array[String]:
 	return out
 
 
+## The research rows our team has, in Tech.ORDER order: a row whose switch is off for it (the wing research) is not one.
+func _rows() -> Array[String]:
+	var out: Array[String] = []
+	for id: String in Tech.ORDER:
+		if not _ts().tech.hidden(id):
+			out.append(id)
+	return out
+
+
 ## The module cards that show now.
 func _shown_modules() -> int:
 	var n := 0
@@ -172,7 +181,7 @@ func _count_text() -> String:
 ## The ids of the research rows of research column `col`.
 func _rows_of(col: String) -> Array[String]:
 	var out: Array[String] = []
-	for id: String in Tech.ORDER:
+	for id: String in _rows():
 		if Tech.TECHS[id]["column"] == col:
 			out.append(id)
 	return out
@@ -219,9 +228,9 @@ func _part_a() -> void:
 	check("the board is open on the Research tab", board != null and board.visible and board.tab == "Research")
 	if board == null:
 		return
-	var total := Tech.ORDER.size()
+	var total := _rows().size()
 	var all_cards := true
-	for id: String in Tech.ORDER:
+	for id: String in _rows():
 		all_cards = all_cards and board._cards.has("tech:" + id)
 	check("every one of the %d research rows has its card" % total, all_cards)
 	await _shot("r01_research_tab")
@@ -300,7 +309,7 @@ func _part_a() -> void:
 	((_widgets()["flags"] as Dictionary)["undone"] as Button).button_pressed = true
 	_refresh()
 	var rest: Array[String] = []
-	for id: String in Tech.ORDER:
+	for id: String in _rows():
 		if id != finished:
 			rest.append(id)
 	check("Not done hides the finished row (%s) and nothing else" % finished, finished != "" and _same(_shown(), rest), "%d shown" % _shown().size())
@@ -311,7 +320,7 @@ func _part_a() -> void:
 	box.text_changed.emit(box.text)
 	_refresh()
 	var found: Array[String] = []
-	for id: String in Tech.ORDER:
+	for id: String in _rows():
 		if String(Tech.TECHS[id]["label"]).to_lower().contains("drive") or Tech.blurb(id).to_lower().contains("drive"):
 			found.append(id)
 	check("the search 'DRIVE' shows exactly the %d rows whose name or text holds it" % found.size(), found.size() > 3 and _same(_shown(), found), "%d shown" % _shown().size())

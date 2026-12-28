@@ -292,15 +292,15 @@ func _rocks_wrong(members: PackedInt32Array, steps: Array, emptied: Array = []) 
 			if at[v + k] != corner or not cols[v + k].is_equal_approx(fill):
 				return "rock %d: fill corner %d" % [i, k]
 			var q := v + n + k * 4
-			if ((at[q + 1] + at[q + 2]) * 0.5).distance_to(corner) > 0.01 or at[q + 1].distance_to(at[q + 2]) < 3.9:
+			if ((at[q + 1] + at[q + 2]) * 0.5).distance_to(corner) > 0.01 or at[q + 1].distance_to(at[q + 2]) < 2.8:
 				return "rock %d: edge corner %d" % [i, k]
 			if cols[q].a != 0.0 or cols[q + 3].a != 0.0 or not cols[q + 1].is_equal_approx(Palette.ROCK_EDGE):
 				return "rock %d: edge colours at corner %d" % [i, k]
-			# The clear border lies 3.25 to either side of the outline.
+			# The clear border lies 2.66 to either side of the outline.
 			var normal := (poly[(k + 1) % n] - poly[k]).normalized().orthogonal()
 			var one := (at[q] - corner).dot(normal)
 			var other := (at[q + 3] - corner).dot(normal)
-			if absf(absf(one) - 3.25) > 0.02 or absf(one + other) > 0.02:
+			if absf(absf(one) - 2.66) > 0.02 or absf(one + other) > 0.02:
 				return "rock %d: the border at corner %d is %.2f and %.2f off" % [i, k, one, other]
 		v += n * 5
 		t += inner + 18 * n

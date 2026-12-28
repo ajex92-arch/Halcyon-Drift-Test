@@ -248,14 +248,12 @@ func _sight_cases() -> void:
 	_expect(dropped, "k18: after the cap was spent the pilot still flies at it (locked %s, diverting %s)" % [_brain.lock_target != null, _feature.diverting.has(p)])
 
 
-## Cases t1 to t5: the news, the banner and the used-up line. `used_up` is the news of k4's payment.
+## Cases t1 to t5: the news words and the silent feed, the banner. `used_up` is the feed of k4's payment.
 func _word_cases(used_up: Array[String]) -> void:
-	var news := ""
-	for text in _news_after(0.0):
-		if text.begins_with("Catch-up pay:"):
-			news = text
+	var news := str(_director.call("news_text", 0))
+	var sent := _news_after(0.0).filter(func(t: String) -> bool: return t.contains("atch-up"))
 	_words["news"] = news
-	_expect(news.contains("1,000") and news.contains("4,000") and not news.contains("600"), "t1: the news is '%s'" % news)
+	_expect(news.contains("1,000") and news.contains("4,000") and not news.contains("600") and sent.is_empty(), "t1: the news words are '%s', sent to the feed %s" % [news, str(sent)])
 	_setup(0, 0.0)
 	var banner := _banner()
 	_words["banner"] = banner
@@ -264,17 +262,11 @@ func _word_cases(used_up: Array[String]) -> void:
 	var spent := _banner()
 	_words["used up"] = spent
 	_expect(spent.contains("used up"), "t3: the banner with the cap spent is '%s'" % spent)
-	var line := ""
-	for text in used_up:
-		if text.contains("used up") and text.contains("for this match"):
-			line = text
-	_words["feed"] = line
-	_expect(line != "", "t4: no news line says the bounties are used up for this match: %s" % str(used_up))
-	var promised := ""
-	for text in _news_after(4000.0):
-		if text.begins_with("Catch-up pay:"):
-			promised = text
-	_expect(promised == "", "t5: a team with its cap spent is promised extra pay: '%s'" % promised)
+	_expect(used_up.filter(func(t: String) -> bool: return t.contains("atch-up")).is_empty(), "t4: the feed speaks of the catch-up pay when it is used up: %s" % str(used_up))
+	# Twelve turrets behind, the biggest pot there is, and all 4,000 paid: the banner names no extra pay.
+	_setup(12, 4000.0)
+	var promised := str(_director.call("banner_text", 0))
+	_expect(not promised.contains("extra") and not promised.contains("pays up to"), "t5: a team with its cap spent is promised extra pay: '%s'" % promised)
 
 
 ## Case h1: the help page's paragraph names the four figures.

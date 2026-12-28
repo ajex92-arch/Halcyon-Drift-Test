@@ -6,8 +6,10 @@ extends RefCounted
 ## "Keys" help page, the HUD's key line and the key check all read this list;
 ## nothing else in the game keeps a second copy of a key.
 ##
-## HOW IT WORKS: the rows are grouped in five modes. "shared" keys work in every
-## mode. "home" is the docked command view (the Admiral at the mothership).
+## HOW IT WORKS: the rows are grouped in six modes. "shared" keys work in every
+## mode. "builds" is the start card and the Saved builds screen (switch
+## saved_builds): its rows are fixed, are not InputMap actions and stay out of
+## the clash check. "home" is the docked command view (the Admiral at the mothership).
 ## "flying" is the pilot's view with the board closed. "flying_board" is the
 ## command view opened while flying; it inherits "flying" and has rows only for
 ## what differs. "wheel" is the Admiral's fleet wheel being held open (X) while
@@ -56,7 +58,7 @@ extends RefCounted
 ## preset groups; they never edit a row of another stage.
 
 ## The modes, in the order the page shows them.
-const MODES := ["shared", "home", "flying", "flying_board", "wheel"]
+const MODES := ["shared", "home", "flying", "flying_board", "wheel", "builds"]
 
 ## The name of each mode as the page shows it.
 const MODE_LABELS := {
@@ -65,11 +67,16 @@ const MODE_LABELS := {
 	"flying": "Flying",
 	"flying_board": "Flying with the board open",
 	"wheel": "Holding X (build strip)",
+	"builds": "Saved builds",
 }
 
 ## The stages whose rows work now (only these become InputMap actions). A later
 ## stage appends its name here, which is the one edit that makes its rows live.
 const LIVE_STAGES := ["today", "RT2", "wingmen", "RT4", "RT6", "RT7", "S6", "RT10", "RT11", "RT13"]
+
+## Which key does Shift's work in the shortcuts, as a word of HoldKey.WORDS, or "off": Shift does, as always. The launch
+## option --shortcut-hold=<word> wins over it.
+const SHORTCUT_HOLD := "off"
 
 ## What the "comes with" column says for a row that is not live yet, by stage.
 const COMES_WITH := {
@@ -88,6 +95,37 @@ const COMES_WITH := {
 ## mode in every combination of presets by tests/key_map_check.gd (the wing preset B of
 ## the wingmen, which spends Y U I O K L N and Shift+N there, included). Not K.
 ##
+## With energy pools in the world (KeyMap.set_pools) these fields of these rows of ROWS differ: "mode/id" -> fields.
+## E and Q stop being slide keys (and so camera keys), 1 to 3 pick a system, and 4 overcharges the picked one. Words
+## are DRAFT.
+const POOL_ROWS := {
+	"flying/strafe_left": {"keys": "A"},
+	"flying/strafe_right": {"keys": "D"},
+	"flying/energy_weapons": {"label": "Pick guns", "route": "Click its bar on the readout"},
+	"flying/energy_shields": {"label": "Pick shields", "route": "Click its bar on the readout"},
+	"flying/energy_thrusters": {"label": "Pick engines", "route": "Click its bar on the readout"},
+	"flying/energy_balanced": {"label": "Overcharge the picked system", "route": "Overcharge button on the readout"},
+}
+
+## The rows only a world with energy pools has, listed after the row "after" ("mode/id"). The board's rows rest: the digits
+## are the command card's there, so they have no key and cannot be changed.
+const POOL_NEW_ROWS := [
+	{"id": "pool_up", "mode": "flying", "after": "flying/energy_balanced", "label": "Raise the picked system", "keys": "E", "route": "Left click on its bar", "since": "today", "group": "Pilot"},
+	{"id": "pool_down", "mode": "flying", "after": "flying/pool_up", "label": "Lower the picked system", "keys": "Q", "route": "Right click on its bar", "since": "today", "group": "Pilot"},
+	{"id": "energy_weapons", "mode": "flying_board", "after": "flying_board/strafe_right", "label": "Pick guns (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
+	{"id": "energy_shields", "mode": "flying_board", "after": "flying_board/energy_weapons", "label": "Pick shields (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
+	{"id": "energy_thrusters", "mode": "flying_board", "after": "flying_board/energy_shields", "label": "Pick engines (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
+	{"id": "energy_balanced", "mode": "flying_board", "after": "flying_board/energy_thrusters", "label": "Overcharge the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the Overcharge button."},
+	{"id": "pool_up", "mode": "flying_board", "after": "flying_board/energy_balanced", "label": "Raise the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
+	{"id": "pool_down", "mode": "flying_board", "after": "flying_board/pool_up", "label": "Lower the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
+]
+
+## The sentence every tab of the Controls page shows with the pools, as nothing is saved then (DRAFT).
+const POOL_CONTROLS_NOTE := "Energy pools are a trial: key changes made now last only for this match."
+
+## With the pools, words of a key set's description that are not true then: [old words, new words] (DRAFT).
+const POOL_TEXT_CHANGE := ["W A S D Q E", "W A S D"]
+
 ## The rows (see the header for the fields). Editing a key means editing its row.
 const ROWS := [
 	# --- shared: every mode ------------------------------------------------------
@@ -251,6 +289,24 @@ const ROWS := [
 	{"id": "hull_8", "mode": "wheel", "label": "Queue Ion frigate", "keys": "", "route": "Build strip (hold X, click a cell)", "since": "RT7", "group": "Build", "link": "hull_8"},
 	{"id": "hull_9", "mode": "wheel", "label": "Queue Destroyer", "keys": "", "route": "Build strip (hold X, click a cell)", "since": "RT7", "group": "Build", "link": "hull_9"},
 	{"id": "hull_10", "mode": "wheel", "label": "Queue Battlecruiser", "keys": "", "route": "Build strip (hold X, click a cell)", "since": "RT7", "group": "Build", "link": "hull_10"},
+
+	# --- builds: the start card and the Saved builds screen (BuildsPanel reads them; Esc is the shared cancel) -----
+	{"id": "open", "mode": "builds", "label": "Start card: open Builds", "keys": "B", "route": "Builds button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "seat_admiral", "mode": "builds", "label": "Start card: command as Admiral", "keys": "1", "route": "Role button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "seat_pilot", "mode": "builds", "label": "Start card: fly as a Pilot", "keys": "2", "route": "Role button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "ship_prev", "mode": "builds", "label": "Previous ship", "keys": "Left", "route": "< button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "ship_next", "mode": "builds", "label": "Next ship", "keys": "Right", "route": "> button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "name_prev", "mode": "builds", "label": "Open the saved build above", "keys": "Up", "route": "Click its name", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "name_next", "mode": "builds", "label": "Open the saved build below", "keys": "Down", "route": "Click its name", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "place_prev", "mode": "builds", "label": "Part place above", "keys": "W", "route": "Click a part", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "place_next", "mode": "builds", "label": "Part place below", "keys": "S", "route": "Click a part", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "part_prev", "mode": "builds", "label": "Previous part in the place", "keys": "A", "route": "Click a part", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "part_next", "mode": "builds", "label": "Next part in the place", "keys": "D", "route": "Click a part", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "name_field", "mode": "builds", "label": "Type a name", "keys": "N", "route": "Click the Name field", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "new", "mode": "builds", "label": "New build", "keys": "Ctrl+N", "route": "New button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "save", "mode": "builds", "label": "Save (in a question: yes)", "keys": "Enter|KPEnter", "route": "Save button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "remove", "mode": "builds", "label": "Remove", "keys": "Ctrl+R", "route": "Remove button", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
+	{"id": "pin", "mode": "builds", "label": "Hangar: pin the next saved build", "keys": "Ctrl+B", "route": "Click its name in Saved builds", "since": "today", "group": "Base", "fixed": true, "note": "Off while saved builds are off"},
 ]
 
 ## The key of Full assault in layouts A and B (it needs a second press to send). Set by the lead after the first play.

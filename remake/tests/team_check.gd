@@ -125,9 +125,9 @@ func setup(w: World) -> void:
 
 
 ## Print a PASS or FAIL line for the check `what` (`ok` = it passed), with the
-## measured `detail`, and count the failures.
+## measured `detail` behind " | ", and count the failures.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", what, detail])
+	print("%s %s%s" % ["PASS" if ok else "FAIL", what, (" | " + detail) if detail != "" else ""])
 	if not ok:
 		fails += 1
 
@@ -236,11 +236,11 @@ func _check_ship(seat: String, human_team: int) -> void:
 		return
 	var own_ms := world.mothership(human_team)
 	var enemy_ms := world.mothership(Rules.enemy_of(human_team))
-	var toward := 1.0 if human_team == Rules.HALCYON else -1.0
+	var toward := (Vector2(MapLayout.W, MapLayout.H) * 0.5 - own_ms.global_position).normalized()
 	_check("the human's ship is on team %d" % human_team, _ship.team == human_team, str(_ship.team))
 	_check("the human's ship flies under the keyboard and mouse", _ship.controller is PlayerController)
 	_check("the human's ship launched beside its own mothership", _ship.global_position.distance_to(own_ms.global_position) < _ship.global_position.distance_to(enemy_ms.global_position) and _ship.global_position.distance_to(own_ms.global_position) < 1500.0, "%.0f from it" % _ship.global_position.distance_to(own_ms.global_position))
-	_check("the human's ship points toward the middle of the map", Vector2.from_angle(_ship.rotation).x * toward > 0.9, "%.2f" % (Vector2.from_angle(_ship.rotation).x * toward))
+	_check("the human's ship points toward the middle of the map", Vector2.from_angle(_ship.rotation).dot(toward) > 0.9, "%.2f" % Vector2.from_angle(_ship.rotation).dot(toward))
 	var others_human := 0
 	for s: Ship in world.ships:
 		if s.team != human_team and (s.controller is PlayerController or (s.profile != null and s.profile.is_human)):

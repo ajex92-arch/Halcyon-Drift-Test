@@ -14,7 +14,9 @@ extends RefCounted
 ##      ore turn. If its price is more than the treasury plus HEAD_WAIT_S seconds of income,
 ##      it is put on hold (HOLD_ITEM) so the item behind it can start; a held item goes on
 ##      again (HOLD_ITEM) when it has become fundable. An item a person held or resumed (a
-##      deputy beside a human Admiral) is theirs: it is neither held nor let go here.
+##      deputy beside a human Admiral) is theirs: it is neither held nor let go here. An item
+##      the person ordered (the mark "own", switch "deputy_own") is never put on hold, so the
+##      list keeps the person's order, and what waits behind it waits too.
 ##   3. A capital ship (a Destroyer, or a Battlecruiser by _capital_hull's rule): once a Capital Ship Facility stands and a capital hull is unlocked,
 ##      the Admiral saves for one (no other ship is queued meanwhile). The ship is queued only
 ##      when its price is within the treasury plus HEAD_WAIT_S seconds of income, so it is
@@ -189,7 +191,9 @@ func release_holds() -> void:
 ## other item waits behind it (so that one may start), and let a held item go on when the
 ## treasury can pay it now or nothing waits behind it any more. An item the person has held or
 ## resumed is left alone, and so is one with a first order while the team earns anything: this
-## Admiral's own hold on such an item ends.
+## Admiral's own hold on such an item ends. An item the person ordered (the mark "own") is never
+## put on hold while the team's Admiral is a person; no hold of a deputy's is ever on one. When
+## the chair has passed to the computer (a mutiny), the mark no longer counts.
 func _head_rule(ts: TeamState, prod: Production, income: float) -> void:
 	var waiting := 0
 	for it: Dictionary in prod.items:
@@ -208,7 +212,7 @@ func _head_rule(ts: TeamState, prod: Production, income: float) -> void:
 	for it: Dictionary in prod.items:
 		if it["running"] or it["held"] or it["started"] or it["why"] != "ore" or str(it["id"]) == _ordered:
 			continue
-		if waiting > 1 and not (it.has("person") or (it.has("first") and roundi(income) > 0)) and not _fundable(float(it["price"]), ts.treasury, income):
+		if waiting > 1 and not (it.has("person") or (it.has("own") and world.teams[team].admiral == "human") or (it.has("first") and roundi(income) > 0)) and not _fundable(float(it["price"]), ts.treasury, income):
 			AdmiralLog.of(world).expect(team, "HOLD_ITEM", "yard.head", "holds %s (%d)" % [prod.label(it), int(it["price"])], "letting the next item start", "the treasury %d and the income %d a second do not pay it within %d seconds" % [int(ts.treasury), roundi(income), int(prof.f("head_wait_s"))])
 			if _send(OrderKinds.HOLD_ITEM, {"hold": 1}, "item", str(it["id"])) == "":
 				_held[str(it["id"])] = true

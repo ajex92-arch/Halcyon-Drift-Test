@@ -84,6 +84,8 @@ func launch(p: PilotProfile, at_bay: RepairBay = null, at_point: Vector2 = Vecto
 				m.out_latch = true
 	# Everything the pilot bought while docked has flown now: the ledger forgets it (CS2's flown mark).
 	p.ledger.clear()
+	# And the fitted parts have flown (the switch kept_parts).
+	KeptParts.launched(p)
 	if escape != null:
 		s.velocity = escape.velocity
 		s.escape_craft = true

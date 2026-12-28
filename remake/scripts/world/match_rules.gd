@@ -55,7 +55,8 @@ func respawn_time(p: PilotProfile) -> float:
 
 
 ## Called when pilot `p`'s ship dies: they are "dead", lose the hull and
-## modules they flew, and start the respawn countdown. A crew (the profile of a
+## modules they flew (with the switch kept_parts on the parts they paid for
+## stay theirs: KeptParts), and start the respawn countdown. A crew (the profile of a
 ## bought ship or a wingman) is not a pilot: it never respawns. Its squad record
 ## drops the ship, the world files one "ship_lost" event (the squad's id, and
 ## whether it was a wing ship) and the profile is erased.
@@ -66,14 +67,21 @@ func on_pilot_died(p: PilotProfile) -> void:
 		return
 	p.state = "dead"
 	p.ship = null
+	# Asked before the hull is cleared: only a wanted part of the lost ship's size comes back on the next one.
+	var back := p.is_human and KeptParts.wants(p, p.hull_id)
 	p.hull_id = ""
 	p.modules.clear()
+	if back:
+		## DRAFT.
+		Events.toast.emit("Your parts are kept. They come back on your next ship of the same size.")
 	p.respawn_t = respawn_time(p)
 	# An admiral shot down in their own ship is back in the chair at once.
 	if p.role == "admiral":
 		world.teams[p.team].admiral_docked = true
 	# The pilot's wingmen (if any) fly home.
 	Squads.on_leader_lost(world, p)
+	# (A wing_cpu counter: a sortie that lost a wingman may end here.)
+	PilotShopping.wing_gone(world, p, "dead")
 
 
 ## The ship of crew `p` was lost. Step 1: the profile is done (no respawn timer,
@@ -100,6 +108,9 @@ func _on_crew_died(p: PilotProfile) -> void:
 			ev["pos"] = RtsEvents.point_of(lost.global_position)
 			ev["uid"] = lost.uid
 		world.events_rts.push(ev)
+	# (The wing_cpu rule notes a computer pilot's lost wingman: the wait before a call, and the count.)
+	if wing == 1:
+		PilotShopping.note_wing_lost(world, squad)
 	# Step 4: gone from the list.
 	world.profiles.erase(p)
 

@@ -242,6 +242,8 @@ func _toggle(view: CommandView) -> void:
 	await _frames(2)
 	_check(not bool(view.yard["repeat"]), "toggle: a second press turns the Repeat cell off")
 	_clear_list(view)
+	# A hull's Repeat that is already on survives a plain buy (tests/small5_check.gd r3), so the Lance's is taken off first.
+	_prod(view).repeat.clear()
 	_press_cell(view, "lance")
 	await _frames(3)
 	_judge(view, "lance", "toggle")

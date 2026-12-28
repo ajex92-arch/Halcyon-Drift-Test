@@ -11,9 +11,11 @@ extends RefCounted
 ##   vent_load      a pilot vents when its battery's load (spent plus hard energy, as a
 ##                  share of the battery) is at least this [0..1]
 ##   safe_range     no enemy ship, turret, minion, armed repair bay or mothership may be within this distance [world
-##                  units]: a Vent leaves the ship unable to fire and shieldless
+##                  units]: a Vent leaves the ship unable to fire and shieldless (with energy pools: unfed)
 ##   target_bonus   how much better (lower) an enemy pilot that is overloaded or venting
-##                  scores when a pilot picks a target [world units of distance]
+##                  (with energy pools: whose shields are off) scores when a pilot picks a target [world units of distance]
+##   pool_main_pm   with energy pools: a pilot of any skill vents when its main pool holds less than this share of its
+##                  size [per mille]
 ##
 ## WHO USES IT: PilotVent (when to press Vent), PilotTargeting.pick_target() (the bonus)
 ## and tests/pilot_vent_check.gd.
@@ -24,6 +26,7 @@ const DEFAULT := {
 	"vent_load": 0.6,
 	"safe_range": 2400.0,
 	"target_bonus": 300.0,
+	"pool_main_pm": 250,
 }
 
 

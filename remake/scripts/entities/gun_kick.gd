@@ -58,10 +58,14 @@ const TURRET := {
 }
 ## How far the nose guns that are part of a hull's picture are pushed back, in the hull's
 ## 36-unit design units, and how long they take to slide home, in seconds, by weapon id.
-## A Fighter's twin cannons kick a little more than the Scout's single gun.
+## A Fighter's twin cannons kick a little more than the Scout's single gun. The two paid guns
+## (the switch gun_parts) have rows too, or the nose gun of a ship carrying one would stop
+## kicking and flashing.
 const FIXED := {
 	"scout_gun": {"dist": 1.6, "time": 0.10},
 	"fighter_cannon": {"dist": 2.0, "time": 0.12},
+	"needle_gun": {"dist": 1.6, "time": 0.10},
+	"scatter_gun": {"dist": 2.0, "time": 0.12},
 }
 ## How long, in seconds after a shot, the muzzle burns brighter.
 const FLASH_TIME := 0.04

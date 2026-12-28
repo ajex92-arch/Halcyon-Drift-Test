@@ -5,10 +5,13 @@ extends "res://tests/rockmove1_check.gd"
 ##
 ## HOW IT WORKS: it uses rockmove1_check.gd's helpers. Most cases look at the road a squadron's leading ship plans. A road
 ## "as before" ends at the dot nearest_level() takes. A ship may take the longer road only after it was stopped on the last
-## leg of its road; where a case is about what happens then, _stopped() tells the ships so by hand. The Trace cases and the
-## standard cases run on their own maps.
+## leg of its road; where a case is about what happens then, _stopped() tells the ships so by hand. The Trace cases run on
+## the Trace map; the Stop, Retreat and Escort cases run on both maps, each at its own point.
 ##
-## WHO USES IT: run by hand with --test=rockmove2_who_check, on --map=trace and on --map=standard.
+## HOW TO RUN IT:
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=trace --test=rockmove2_who_check
+##
+## WHO USES IT: run by hand with --test=rockmove2_who_check; the lead's check list runs it.
 
 ## Trace: where the reported squadron stood and the point none of the 8 nearest dots sees; the dot that sees it lies about
 ## 60,000 of road farther on.
@@ -17,6 +20,9 @@ const TRACE_FROM := Vector2(12710.0, 20336.0)
 const TRACE_POINT := Vector2(16448.0, 19916.0)
 ## Standard: a point whose road by the dot that sees it is about 10,100 longer than the near road.
 const STD_POINT := Vector2(18654.0, 17488.0)
+## Trace: the point of the Stop, the Retreat and the Escort, one a squadron does not get to without the longer road (the
+## first of STUCK).
+const OTHERS_POINT := Vector2(3750.0, 4250.0)
 ## Trace: points a Destroyer can stand at, whose road by a dot that sees them only 16 wide was taken before the mends.
 const BIG_POINTS: Array[Vector2] = [Vector2(3750.0, 4250.0), Vector2(12250.0, 1250.0)]
 ## Standard: places around that point, tried in turn until a squadron's road ends out of the near dot's sight.
@@ -43,8 +49,9 @@ func _run() -> void:
 		await _case_limit()
 		await _case_big()
 		await _case_crowd(TRACE_POINT, TRACE_FROM)
+		await _case_others(OTHERS_POINT)
 	else:
-		await _case_others()
+		await _case_others(STD_POINT)
 		await _case_crowd(STD_POINT, _near_of(STD_POINT))
 	await _case_none()
 	_end()
@@ -300,22 +307,23 @@ func _case_limit() -> void:
 		_check("w1 a long way round is not taken: the %s keeps the road it had" % kind, _as_before(road), str(road))
 
 
-## Standard: a Stop, a Retreat and an Escort plan as with the rule off, though the point they fly to is one that the 8
+## A Stop, a Retreat and an Escort plan as with the rule off, though `point`, where they fly to, is one that the 8
 ## nearest dots do not see.
-func _case_others() -> void:
-	var near := _near_of(STD_POINT)
+func _case_others(point: Vector2) -> void:
+	var near := _near_of(point)
+	print("rockmove2_who_check: note: Stop, Retreat and Escort at %s, its near dot %s" % [str(point), str(near)])
 	# Stop: the ships are moved off their stop points and fly back to them. (The leading ship is spawned 150 above the
 	# place given.)
 	var sq: Squad = null
 	var road := PackedVector2Array()
 	for off: Vector2 in OFFSETS:
 		_human()
-		sq = _spawn(0, 3, STD_POINT + off)
+		sq = _spawn(0, 3, point + off)
 		await _wait(30)
 		_order(OrderKinds.STOP, [sq.id], "none", 0)
 		await _wait(30)
 		_put(sq, _open(near, 200.0))
-		road = await _road_marked(sq, STD_POINT + off, 900.0)
+		road = await _road_marked(sq, point + off, 900.0)
 		if _for_rule(road):
 			break
 	_check("w2 a Stop, its ships marked, flies back by the road it had (to a place only a dot farther out sees)", _for_rule(road) and _as_before(road), "for the rule %s %s" % [str(_for_rule(road)), str(road)])
@@ -324,19 +332,19 @@ func _case_others() -> void:
 	sq = _spawn(0, 3, _open(near, 200.0))
 	var ms := world.mothership(0)
 	var home := ms.global_position
-	ms.global_position = STD_POINT - (DockRefit.dock_point(ms, sq) - home)
+	ms.global_position = point - (DockRefit.dock_point(ms, sq) - home)
 	_order(OrderKinds.RETREAT, [sq.id], "none", 0)
 	await _wait(30)
 	var way := PackedVector2Array()
 	for p: Vector2 in sq.engine.get("route", []):
 		way.append(p)
-	road = await _road_marked(sq, STD_POINT, 900.0)
+	road = await _road_marked(sq, point, 900.0)
 	_check("w3 a Retreat, its ships marked, plans the road it had", _as_before(way) and _for_rule(road) and _as_before(road), "dock route %s, the leader's %s" % [str(way), str(road)])
 	ms.global_position = home
 	# Escort: the charge stands by that point.
 	for off: Vector2 in OFFSETS:
 		_human()
-		var charge := _spawn(0, 1, STD_POINT + off)
+		var charge := _spawn(0, 1, point + off)
 		await _wait(30)
 		var lead := _ships(charge)[0]
 		sq = _spawn(0, 3, _open(near, 200.0))

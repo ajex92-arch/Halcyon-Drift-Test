@@ -32,12 +32,14 @@ extends RefCounted
 ##   3. It launches the ship (World.launch) and moves it to a free spot 300
 ##      world units from the site on the side facing the mothership (for the
 ##      waypoint: 300 units inside the ring's edge) and starts a fresh plan
-##      for the pilot's AI brain.
+##      for the pilot's AI brain. With the switch "hangar_mends" on and no free
+##      spot, the ship stays at the mothership's launch point.
 ## Usage counters in Game.usage: "forward_respawns" (all), "forward_respawns_bay"
 ## or "_waypoint", "shopless_respawns" (forward respawns of a pilot that
 ## carried fewer than 2 repair kits and so missed a purchase),
 ## "kit_purchases" (every repair kit bought by any pilot, so the report can
-## give kit purchases per death).
+## give kit purchases per death), "jump_no_room:team%d" (no free spot, with
+## "hangar_mends" on).
 ##
 ## WHO USES IT: FeatureRegistry installs it. Events.respawned calls
 ## _on_respawned(); World's tick_hooks call tick().
@@ -119,11 +121,20 @@ func _on_respawned(profile: RefCounted) -> void:
 	# Step 3: put the ship at the site and start a fresh plan.
 	var toward := ms.global_position
 	var pos: Vector2
+	var from := site
+	var dist := LANDING_DIST
 	if mode == "waypoint":
-		var inner := site + (toward - site).normalized() * (Rules.WAYPOINT_RADIUS - LANDING_DIST)
-		pos = LandingSpot.find(world, inner, toward, 0.0, ship.radius + 30.0)
+		from = site + (toward - site).normalized() * (Rules.WAYPOINT_RADIUS - LANDING_DIST)
+		dist = 0.0
+	if RedeployFeature.mends(p.team):
+		pos = LandingSpot.free_spot(world, from, toward, dist, ship.radius + 30.0)
+		# No free spot: the ship stays where the launch put it, at the mothership.
+		if pos == Vector2.INF:
+			Game.count_usage("jump_no_room:team%d" % p.team)
+			brain._reset_after_launch()
+			return
 	else:
-		pos = LandingSpot.find(world, site, toward, LANDING_DIST, ship.radius + 30.0)
+		pos = LandingSpot.find(world, from, toward, dist, ship.radius + 30.0)
 	ship.global_position = pos
 	ship.rotation = (world.map.mothership_pos[1 - p.team] - pos).angle()
 	ship.velocity = Vector2.from_angle(ship.rotation) * 120.0

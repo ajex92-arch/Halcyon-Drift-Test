@@ -17,7 +17,7 @@ extends RefCounted
 ##   validate(build)         {"errors": [...], "warnings": [...]}. Each error is
 ##                           {"code", "slot", "part", "msg"}. The codes, in the order the
 ##                           checks run: unknown_hull, unknown_part, slot_missing,
-##                           wrong_kind, too_big, mount_type, too_small_hull,
+##                           wrong_kind, too_big, mount_type, too_small_hull, wrong_hull,
 ##                           tonnage_over, empty_core_or_active, unique_twice, over_max,
 ##                           slot_full (a module build_from_modules found no free slot for).
 ##                           A stock fill (the stock gun, the special, the standard
@@ -37,8 +37,10 @@ extends RefCounted
 ##                           off, arc, face, id, battery, idle_boost), then one automatic
 ##                           gun for every fitted part that adds one, placed as Ship.setup()
 ##                           places it. The hull's own guns always come from the hull's
-##                           mounts; a gun slot named by the build is ignored until the
-##                           weapon rows exist. The stats are the fitted parts' stats added
+##                           mounts. One thing changes them: a paid gun (Parts.GUNS) in
+##                           a hull gun's slot, on a hull it may go on, gives that gun its
+##                           weapon (place, type, arc and id stay the hull's). A gun slot
+##                           naming any other gun part is ignored. The stats are the fitted parts' stats added
 ##                           key by key (a stat two parts share is the sum of both).
 ##                           base_count is how many of the mounts are the hull's own guns.
 ##                           options may hold "skip_w": a list of weapon ids; a hull gun
@@ -101,7 +103,7 @@ static func effective_parts(build: Dictionary) -> Dictionary:
 
 
 ## Is build `build` legal? {"errors": Array of {"code", "slot", "part", "msg"},
-## "warnings": Array of the same records, which never block}. See the header for the twelve
+## "warnings": Array of the same records, which never block}. See the header for the thirteen
 ## error codes and the one warning code. `context`
 ## may hold "parts" and "hull_tonnage" (test keys, see the header).
 static func validate(build: Dictionary, context: Dictionary = {}) -> Dictionary:
@@ -173,6 +175,15 @@ static func validate(build: Dictionary, context: Dictionary = {}) -> Dictionary:
 		var row: Dictionary = rows[pid]
 		if hull_size < int(row.get("min_size", 0)):
 			errors.append(_err("too_small_hull", _slot_id(item), pid, "part %s needs a bigger hull" % pid))
+	# wrong_hull: the part names its hulls (a paid gun) and this is not one of them. A part no slot was found for (a gun on a
+	# hull with no gun slot) is asked too.
+	for item: Dictionary in filled:
+		var pid: String = item["part"]
+		if rows.has(pid) and _wrong_hull(rows[pid], hull):
+			errors.append(_err("wrong_hull", _slot_id(item), pid, "part %s does not go on this hull" % pid))
+	for up: Variant in build.get("unplaced", []):
+		if rows.has(String(up)) and _wrong_hull(rows[String(up)], hull):
+			errors.append(_err("wrong_hull", "", String(up), "part %s does not go on this hull" % String(up)))
 	# tonnage_over: the fitted parts weigh more than the hull allows.
 	var weight := 0.0
 	for item: Dictionary in filled:
@@ -225,8 +236,9 @@ static func validate(build: Dictionary, context: Dictionary = {}) -> Dictionary:
 ## parts' stats key by key. `options` may hold "skip_w", a list of weapon ids: a hull
 ## gun whose weapon is listed is left out and is not counted in base_count (the guns
 ## that parts add are never skipped). base_count is the number of the hull's own guns
-## in the list. The hull's own guns always come from the hull's mounts: a gun slot
-## named by the build is ignored until the weapon rows exist. Pure: nothing is changed.
+## in the list. The hull's own guns always come from the hull's mounts: only a paid gun
+## (Parts.GUNS) in a gun's slot changes its weapon, and only on a hull it may go on.
+## Pure: nothing is changed.
 static func apply(build: Dictionary, options: Dictionary = {}) -> Dictionary:
 	var hull := String(build.get("hull", ""))
 	if not Ships.HULLS.has(hull):
@@ -236,12 +248,14 @@ static func apply(build: Dictionary, options: Dictionary = {}) -> Dictionary:
 	var mounts: Array = []
 	var own: Array = def["mounts"]
 	var skip: Array = options.get("skip_w", [])
-	for m: Dictionary in own:
+	var eff := effective_parts(build)
+	for i in own.size():
+		var m: Dictionary = own[i]
 		if skip.has(String(m["w"])):
 			continue
 		var kind := String(m["type"])
 		mounts.append({
-			"w": String(m["w"]),
+			"w": _gun_weapon(m, i, eff, hull),
 			"type": kind,
 			"off": m["off"],
 			"arc": float(m["arc"]),
@@ -270,6 +284,24 @@ static func apply(build: Dictionary, options: Dictionary = {}) -> Dictionary:
 		for stat in part_stats.keys():
 			stats[stat] = float(stats.get(stat, 0.0)) + float(part_stats[stat])
 	return {"mounts": mounts, "stats": stats, "base_count": base_count}
+
+
+## True when the part row `row` names the hulls it may go on and `hull` is not one of them.
+static func _wrong_hull(row: Dictionary, hull: String) -> bool:
+	return row.has("hulls") and not (row["hulls"] as Array).has(hull)
+
+
+## The weapon of the hull's own gun `m`, number `i` in the hull's list: the weapon of the paid gun (Parts.GUNS) that
+## `eff` holds in the gun's slot (the slot's id is the gun's id, else "m" and its number), when that part may go on
+## `hull`; else the hull's own weapon.
+static func _gun_weapon(m: Dictionary, i: int, eff: Dictionary, hull: String) -> String:
+	var sid := String(m.get("id", ""))
+	if sid == "":
+		sid = "m%d" % (i + 1)
+	var held := String(eff.get(sid, ""))
+	if Parts.GUNS.has(held) and Parts.fit_blocker(held, hull) == "":
+		return String(Parts.ROWS[held]["weapon"])
+	return String(m["w"])
 
 
 ## What build `build` is worth, in credits: the hull's price, then the list price

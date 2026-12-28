@@ -649,9 +649,10 @@ const MOVE_DOT_MAX_EXTRA := 15000.0
 ## of the code; DESIGN.md keeps the results.) A switch that has a feature
 ## module (scripts/features/) installs it whenever its value is not the
 ## default here (FeatureRegistry); every default keeps the old rules (the
-## launch name --preset=none) but damage_model's and order_hold's, "on" since 2026-12-23, and cpu_templates', move_free's,
-## move_dot's and drone_stay's, "on" since 2026-12-24, and deputy_hand's, "on" since 2026-12-25. The standard rules are the pairs of CouncilPresets "pick" on top of these
-## defaults.
+## launch name --preset=none) but damage_model's and order_hold's, "on" since 2026-12-23, and cpu_templates',
+## move_dot's and drone_stay's, "on" since 2026-12-24, deputy_hand's and buy_repeat's, "on" since 2026-12-25, deputy_own's
+## and hold_quiet's, "on" since 2026-12-28, and move_free's, "way" since 2026-12-28. The standard rules are the pairs of
+## CouncilPresets "pick" on top of these defaults.
 const VARIANT_DEFAULTS := {
 	## C11: what a mothership does the first time its hull drops to 35%
 	## (see MothershipRetreat): "systems_failure" | "none" | "last_stand"
@@ -869,12 +870,55 @@ const VARIANT_DEFAULTS := {
 	"break_turn": "off",
 	## CS2, the ledger in the hangar (Ledger's door functions buy_part, part_sell_value and undo_newest): "off" (today's
 	## game: the hangar buys and sells as before) | "on" (from CS2 S5: a part bought while docked sells back for all it
-	## paid until the launch, for Rules.SELL_BACK of it after, and can be undone). Nothing reads it before CS2 S5; no feature module.
+	## paid until the launch, for Rules.SELL_BACK of it after, and can be undone). Read by HumanCmd (the person's hangar
+	## commands, by team), the hangar's words (HangarParts, Hangar) and the packet's sold row (tests/ai_packet.gd); no
+	## feature module.
 	"hangar_ledger": "off",
-	## The wing shop (stage 4 part 2, slice 2): "off" (today's game: no Wing tab, and the commands buy_wing and sell_wing
-	## refuse) | "on" (the hangar's Wing tab shows and a pilot buys and sells a wingman). Read by team (Squads.shop_on,
-	## Game.variant_for). No feature module. Set by --variant=wing_shop:on; the match header carries it.
+	## Kept parts (KeptParts): "off" (today's game: a ship's parts are lost with it) | "on" (a paid part stays the
+	## pilot's for ships of that size until the match ends; a kill pays for the hull alone) | "on_full" (as "on", but a
+	## kill still pays for the hull and the parts). Any other word reads "off". Person and computer pilots alike. Read by
+	## team (Game.variant_for). No feature module; no preset turns it on. --variant=kept_parts:on.
+	"kept_parts": "off",
+	## CS4a-S, the ten new parts on sale to a person (Parts.WAVE, Parts.for_sale_to): "off" (today's game) | "on" (the Parts tab
+	## shows their cards, the shop sells them to a person, never to a computer pilot). Asked by team (Game.variant_for), so a
+	## per-team option can switch one team's person. No feature module; no preset turns it on. --variant=parts_wave:on.
+	"parts_wave": "off",
+	## CS4a-G, the two paid guns (the parts gun_needle and gun_scatter, Parts.GUNS): "off" (today's game) | "on" (a person on a
+	## Scout or a Fighter may buy one gun that replaces the hull's own; selling it gives the stock gun back). Never a computer pilot.
+	## Asked by team (Game.variant_for). It counts as on only while parts_wave is on for the same team too (the one place:
+	## PilotProfileShop.guns_switch_on()). No feature module; no preset turns it on. --variant=gun_parts:on,parts_wave:on.
+	"gun_parts": "off",
+	## CS8, saved ship builds, the file layer only (BuildsFile): "off" (today's game: nothing opens or writes the builds file) |
+	## "on" (BuildsFile saves and loads builds). Asked by team (Game.variant_for). No screen and nothing in the game calls it
+	## yet; no feature module; no preset turns it on. --variant=saved_builds:on.
+	"saved_builds": "off",
+	## The hangar and jump mends: "off" (the default: today's game) | "on" (a mining drone order on hold counts as no drone
+	## for the free drones; a person whose jump site is gone stays docked; a jump goes only where the ship fits). Read by
+	## team (Game.variant_for): TeamDrones, RedeployFeature, RespawnSiteFeature, the hangar and the banner. No feature module;
+	## no preset turns it on. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header
+	## does not name it plays "off". --variant=hangar_mends:on.
+	"hangar_mends": "off",
+	## The wing shop (stage 4 part 2): "off" (today's game: no Wing tab, and the commands buy_wing, sell_wing and call_wing
+	## refuse) | "on" (the hangar's Wing tab shows, a pilot buys and sells wingmen and calls one from the field, the wing
+	## Scout is free, two Wing Command researches add places and the computer Admiral's list holds them). Read by team
+	## (Squads.shop_on, Game.variant_for). No feature module. Set by --variant=wing_shop:on; the match header carries it.
 	"wing_shop": "off",
+	## Wing shop slice 5, the computer pilots' wingmen (PilotShopping.wing_cpu_on): "off" (today's game) | "on" (they buy
+	## wingmen at the dock and call replacements in flight). It works only with wing_shop on; any other word reads off.
+	## Read by team, like the two test options below. No feature module. --variant=wing_shop:on,wing_cpu:on.
+	"wing_cpu": "off",
+	## Test option of wing_cpu: "table" (the limit of the rule's table) or a whole number 0 to 200, the percent of the
+	## own-ship spending that wingman spending may reach once a first wingman is paid. Any other word reads "table".
+	"wing_cpu_f": "table",
+	## Test option of wing_cpu: the most places a computer pilot fills, "0" to "3"; any other word reads 3.
+	"wing_cpu_places": "3",
+	## An ion hit earns by what the shield took: "off" (today's game: the whole hit goes into the target's damage log, the
+	## part no shield took too) | "on" (the log, from which kill money and the other shares are worked out, books only the
+	## share of an ion hit that a shield zone took; a share of 0 earns nothing). The pilot's damage total, the turret aggro
+	## rule and every other kind of shot stay as they are. Read by the attacker's team (Game.variant_for) in
+	## Combat.apply_damage(). No feature module; no preset turns it on. A recording plays the rule it was made with
+	## (Game._apply_recorded_model()); one whose header does not name it plays "off". --variant=ion_share:on.
+	"ion_share": "off",
 	## The computer Admiral's drone rule (AdmiralDroneRule, called from AdmiralAI.tick): "on" | "off". "on" (the
 	## default) makes the computer Admiral send its free
 	## mining drones to the ore nodes it may mine, each node up to its limit (the second number of the node's X/Y figure),
@@ -915,11 +959,23 @@ const VARIANT_DEFAULTS := {
 	## before it: the launched ship has the computer's brain alone). Read by Deputy. No feature module. A recording plays
 	## the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
 	"deputy_hand": "on",
-	## A person's order keeps out of rocks: "on" (since 2026-12-24: the point of a person's Move, Hold or Defend in a rock
-	## goes to a free place near it) | "off" (the rules before it). Only with "order_hold" on, only for a person's team. Read by
-	## SquadronThink.move_rules(). No feature module. A recording plays the rule it was made with
-	## (Game._apply_recorded_model()); one whose header does not name it plays "off".
-	"move_free": "on",
+	## A person's Repeat (from a build row's button or from a buy) stays on through a plain buy, whose item is built
+	## once, and cancelling a hull's last ship item takes it off: "on" (the standard rule since 2026-12-25) | "off" (the
+	## buy switches it off, the rules of a recording that does not name it). It changes nothing for a computer's team.
+	## Read by ProductionOrders.handle_produce() and handle_cancel(). No feature module. A recording plays the rule it
+	## was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"buy_repeat": "on",
+	## An item the person ordered for the build list stays theirs beside a deputy: "on" (the standard rule since 2026-12-28:
+	## the deputy never puts it on hold, so the list keeps the person's order) | "off" (the rules before it: the deputy holds
+	## it like its own). Only a person's team can feel it. Read by Production._new_item(). No feature module. A recording plays
+	## the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"deputy_own": "on",
+	## A person's order keeps out of rocks: "way" (since 2026-12-28: the point of a person's Move, Hold or Defend in a rock
+	## goes to the free place near it that each squadron has the shortest way to) | "on" (the rule of 2026-12-24: to the
+	## nearest free place, the same for all) | "off" (the rules before it). Only with "order_hold" on, only for a person's
+	## team. Read by SquadronThink.move_rules() ("not off") and SquadOrders.way_rules(). No feature module. A recording plays
+	## the word it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"move_free": "way",
 	## A person's squadron gets to a point the nearest route dots do not see: "on" (since 2026-12-24: under the person's own
 	## Move or Hold of a point, not the Deputy's, a ship that was stopped on the last leg of its road, from a dot that does
 	## not see the point at the ship's own width, takes a road that ends at the nearest dot within 8,000 that does, unless
@@ -933,10 +989,27 @@ const VARIANT_DEFAULTS := {
 	## module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it
 	## plays "off".
 	"move_net": "off",
+	## One order for several squadrons gives each its own point: "off" (the default: built, not yet in the standard rules)
+	## | "on" (a person's one Move to a point that two or more squadrons take gives each its own place round it, spaced by
+	## their shapes, and Fighters park facing the group's direction; corvettes and Destroyers never come to rest, so they show none). Only with "order_hold" on, only for a person's team. Read by MovePlaces.preview(). No feature
+	## module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name
+	## it plays "off".
+	"move_group": "off",
+	## Hold fire silences a person's automatic guns: "on" (a bought squadron's or a wing's ship set to hold fire takes no target
+	## with its self-aiming guns, the battery guns off the reticle's side among them; point defense still shoots torpedoes; a
+	## direct Attack beats Hold fire for a squadron) | "off" (the rules before it: those guns pick their own targets). Only a
+	## person's order can set a squadron to hold fire, so no computer match moves. Read by team (Game.variant_for) in
+	## Ship._weapons(). No feature module. A recording plays the rule it was made with (Game._apply_recorded_model()); one
+	## whose header does not name it plays "off".
+	"hold_quiet": "on",
 	## Abandon ship (ShipWreck): "off" | "on" (with damage_model on, a Frigate, Destroyer or Battlecruiser carries one
 	## escape Scout: J, and three seconds later the captain leaves in it; the empty ship is a wreck that explodes and pays).
 	## Read by team (Game.variant_for) at launch. No feature module.
 	"abandon_ship": "off",
+	## The energy pools (build 1): "off" (today's one battery and its four routing settings) | "on" (EnergyPools: a
+	## reactor, a main pool and one pool each for guns, shields and engines; sizes in EnergyPoolRules). Read by team
+	## (Game.variant_for) at launch. No feature module.
+	"energy_pools": "off",
 }
 
 

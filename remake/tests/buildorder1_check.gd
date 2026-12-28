@@ -13,7 +13,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai
-##   --force-hud --seed=7 --map=standard --test=buildorder1_check
+##   --force-hud --seed=7 --map=trace --test=buildorder1_check
 ##
 ## WHO USES IT: main.gd loads it for --test=buildorder1_check.
 
@@ -63,7 +63,9 @@ func _run() -> void:
 	await get_tree().physics_frame
 	var rec: Variant = Game.opt("order-log")
 	var play: Variant = Game.opt("replay")
-	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.45).round()
+	# 0.36 of the way to the middle: on the drawn map's mid lane, over 3,000 from its station and its inhibitor turret.
+	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.36).round()
+	print("buildorder1_check: spot %s" % spot)
 	if rec != null:
 		await _case_p1(str(rec), false)
 	elif play != null:

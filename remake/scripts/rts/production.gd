@@ -104,6 +104,12 @@ func _new_item(kind: String, what: String) -> Dictionary:
 		"why": "", "need": 0, "need_text": "", "seat": Rules.ADMIRAL_SEAT, "queued": world.tick_count,
 	}
 	_next_n += 1
+	# A person's order is being carried out (the computer's and a deputy's direct calls leave `pending` empty): the item is
+	# theirs, marked "own", and a deputy never puts it on hold (AdmiralProduction._head_rule()). A rebuild at the dock is made
+	# outside any order, so it has no mark.
+	var order: Dictionary = world.command.pending
+	if bool(order.get("human", false)) and int(order.get("seat", OrderKinds.DEPUTY_SEAT)) == Rules.ADMIRAL_SEAT and Game.variant("deputy_own") != "off":
+		item["own"] = true
 	return item
 
 
@@ -200,6 +206,20 @@ func add_drone(node_id: String) -> Dictionary:
 
 # --- questions ------------------------------------------------------------------------
 
+## Does a mining drone without the mark "own" wait for money behind an item of the person's that waits for money too?
+## TeamDrones.tick() counts it; no rule reads it.
+func drone_behind_own() -> bool:
+	var ahead := false
+	for it: Dictionary in items:
+		if it["running"] or it["held"] or it["started"] or (it["why"] != "ore" and it["why"] != "turn"):
+			continue
+		if it.has("own"):
+			ahead = true
+		elif ahead and it["kind"] == DRONE:
+			return true
+	return false
+
+
 ## The item with id `id`, or an empty Dictionary.
 func find(id: String) -> Dictionary:
 	for it: Dictionary in items:
@@ -223,6 +243,15 @@ func idle_count(kind: String) -> int:
 	var n := 0
 	for it: Dictionary in items:
 		if it["kind"] == kind and not it["running"]:
+			n += 1
+	return n
+
+
+## How many items of `kind` in the list are waiting: not building and not on hold.
+func waiting_count(kind: String) -> int:
+	var n := 0
+	for it: Dictionary in items:
+		if it["kind"] == kind and not it["running"] and not it["held"]:
 			n += 1
 	return n
 
@@ -422,28 +451,46 @@ func _progress_refit(it: Dictionary) -> void:
 
 ## A ship item has arrived: its reserved places go (the living ships count now), it leaves
 ## the list, the event is filed, and a hull on repeat is queued again. A refit item is never
-## queued again (the repeat is for new ships).
+## queued again (the repeat is for new ships). An item marked "once" (what a plain buy added
+## beside a Repeat, ProductionOrders.handle_produce()) is not queued again while another item
+## of its hull is listed that repeats; with none, it is, so a lit R keeps its promise when that
+## item was cancelled or its own requeue was dropped.
 func _finish_ship(it: Dictionary) -> void:
 	capacity.release(int(it["count"]))
 	items.erase(it)
 	_push("build_done", it)
 	if bool(it.get("refit", false)):
 		return
-	if int(repeat.get(str(it["what"]), 0)) == 1:
+	var hull := str(it["what"])
+	if int(repeat.get(hull, 0)) == 1 and not (bool(it.get("once", false)) and repeating_items(hull) > 0):
 		_requeue(it)
+
+
+## How many ship items of `hull` in the list are queued again when they finish on a hull on repeat: those that are neither
+## marked "once" nor a refit.
+func repeating_items(hull: String) -> int:
+	var n := 0
+	for it: Dictionary in items:
+		if it["kind"] == SHIP and str(it["what"]) == hull and not bool(it.get("once", false)) and not bool(it.get("refit", false)):
+			n += 1
+	return n
 
 
 ## Repeat: queue the same item again at the end if the list has room for another ship item
 ## and the fleet has room for its ships at this moment. Otherwise nothing is queued and
 ## the hull stays on repeat for the next time. A first order that was carried out goes with it
 ## (a refused one was taken off the item at the launch, Arrivals.arrive()), but only when the repeat is the person's own:
-## under a repeat the deputy turned on, the next ships would all go to the one point and stay there, led by nobody.
+## under a repeat the deputy turned on, the next ships would all go to the one point and stay there, led by nobody. The mark
+## "own" goes on the same way, with or without a first order.
 func _requeue(old: Dictionary) -> void:
 	if ship_items() >= RtsHulls.DEPTH_SHIPS or not capacity.room_for(int(old["count"])):
 		return
 	var item := add_ship(str(old["what"]), int(old["count"]), int(old["seat"]), str(old["rally"]), int(old["rx"]), int(old["ry"]), int(old["fire"]), int(old["move"]))
-	if old.has("first") and int(repeat_person.get(str(old["what"]), 0)) == 1:
+	var theirs := int(repeat_person.get(str(old["what"]), 0)) == 1
+	if old.has("first") and theirs:
 		item["first"] = (old["first"] as Dictionary).duplicate()
+	if old.has("own") and theirs:
+		item["own"] = true
 	requeued.append({"hull": str(old["what"]), "count": int(old["count"]), "price": int(old["price"])})
 	if requeued.size() > 50:
 		requeued.pop_front()

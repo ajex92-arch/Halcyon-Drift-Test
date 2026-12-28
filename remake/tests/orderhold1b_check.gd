@@ -6,7 +6,7 @@ extends Node
 ## picture and a raw event's places are in the window's pixels. The group t then builds matches of its own and steps them
 ## by hand. A member that may not be there is reached by get and has_method. It writes no user file.
 ## HOW TO RUN IT: godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots
-## --no-admiral-ai --force-hud --seed=7 --map=standard --test=orderhold1b_check
+## --no-admiral-ai --force-hud --seed=7 --map=trace --test=orderhold1b_check
 ## HOW TO READ THE OUTPUT: "orderhold1b_check: FAIL <case> <what>", then "orderhold1b_check: N checks, K failures".
 ## WHO USES IT: main.gd loads it for --test=orderhold1b_check.
 
@@ -14,6 +14,8 @@ extends Node
 const WINDOWS: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1920, 1080)]
 ## How many cases are asked for.
 const WANT := 32
+## Open ground on the drawn map (Halcyon Trace), in team 0's base: clear for 10,000 units east and 6,000 south.
+const GROUND := Vector2(2600.0, 32000.0)
 ## The world scene the timer cases build their own matches from.
 const WORLD_SCENE := "res://scenes/world/world.tscn"
 
@@ -71,10 +73,13 @@ func _on_tag_input(e: InputEvent) -> void:
 		_gui_press = {"position": mb.position, "global_position": mb.global_position}
 
 
-## Count one case and print its line when it fails.
-func _expect(ok: bool, what: String) -> void:
+## Count one case and print its PASS or FAIL line. `label` names the case (no two checks share one); in a PASS
+## line " | " stands before the text with its values.
+func _expect(ok: bool, label: String, what: String) -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		print("orderhold1b_check: PASS %s | %s" % [label, what])
+	else:
 		fails += 1
 		print("orderhold1b_check: FAIL %s" % what)
 
@@ -101,7 +106,8 @@ func _run() -> void:
 	get_tree().root.size = WINDOWS[0]
 	await _frames(20)
 	world.set_physics_process(false)
-	_ground = Vector2(9000.0, 8000.0)
+	_ground = GROUND
+	print("orderhold1b_check: INFO map %s, open ground %s, the game's free point for it %s" % [str(Game.opt("map")), str(GROUND), str(SquadOrders.free_point(world, Vector2i(GROUND), "fighter", 2))])
 	for window in WINDOWS:
 		get_tree().root.size = window
 		await _frames(20)
@@ -239,7 +245,7 @@ func _click_cases() -> void:
 		print("orderhold1b_check: REACHED %s press at picture point %s: _input position %s global %s, the tag's gui_input global %s" % [_at, str(p), str(_raw_press.get("position")), str(_raw_press.get("global_position")), str(_gui_press.get("global_position"))])
 		t.gui_input.disconnect(_on_tag_input)
 		await _click(p, true)
-	_expect(t != null and _cam().distance_to(mid.call(one)) < 200.0, "%s c1 camera %s, the squadron %s" % [_at, str(_cam()), str(mid.call(one))])
+	_expect(t != null and _cam().distance_to(mid.call(one)) < 200.0, "%s c1" % _at, "%s c1 camera %s, the squadron %s" % [_at, str(_cam()), str(mid.call(one))])
 
 	# c5: one click leaves the camera.
 	await _cam_away()
@@ -247,7 +253,7 @@ func _click_cases() -> void:
 	t = _tag([one.id])
 	if t != null:
 		await _click(_point(t, t.size * 0.5))
-	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c5 one click moved the camera to %s" % [_at, str(_cam())])
+	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c5" % _at, "%s c5 one click moved the camera to %s" % [_at, str(_cam())])
 
 	# c2: two rows of tags; a second-row tag that a chip covers after the first click.
 	var cols := maxi(1, int((view.sel.size.x - 12.0 + 4.0) / 106.0))
@@ -271,7 +277,7 @@ func _click_cases() -> void:
 		await _click(p, true)
 	print("orderhold1b_check: REACHED c2 second row %s, the point inside a chip %s" % [str(second), str(inside)])
 	_expect(second and inside and view.overlay.sel_squads == [low.id] and _cam().distance_to(mid.call(low)) < 200.0 and world.orders.next_id == filed and low.order_list.size() == 1,
-		"%s c2 second row %s, in a chip %s, selected %s, camera %s (squadron %s), orders filed %d" % [_at, str(second), str(inside), str(view.overlay.sel_squads), str(_cam()), str(mid.call(low)), world.orders.next_id - filed])
+		"%s c2" % _at, "%s c2 second row %s, in a chip %s, selected %s, camera %s (squadron %s), orders filed %d" % [_at, str(second), str(inside), str(view.overlay.sel_squads), str(_cam()), str(mid.call(low)), world.orders.next_id - filed])
 
 	# c3: a class tag (two squadrons on it, far apart: the camera goes to their mean) and the mothership's tag.
 	var many: Array = row.duplicate()
@@ -289,7 +295,7 @@ func _click_cases() -> void:
 		var p := _point(t, t.size * 0.5)
 		await _click(p)
 		await _click(p, true)
-	_expect(t != null and _cam().distance_to(mean) < 200.0, "%s c3 class tag of two: tag %s, camera %s, their mean %s" % [_at, str(t != null), str(_cam()), str(mean)])
+	_expect(t != null and _cam().distance_to(mean) < 200.0, "%s c3 class tag" % _at, "%s c3 class tag of two: tag %s, camera %s, their mean %s" % [_at, str(t != null), str(_cam()), str(mean)])
 	await _select(many, true)
 	await _cam_away()
 	t = _tag([-1])
@@ -298,7 +304,7 @@ func _click_cases() -> void:
 		await _click(p)
 		await _click(p, true)
 	var ms := world.mothership(team).global_position
-	_expect(t != null and _cam().distance_to(ms) < 200.0, "%s c3 mothership tag: camera %s, the mothership %s" % [_at, str(_cam()), str(ms)])
+	_expect(t != null and _cam().distance_to(ms) < 200.0, "%s c3 mothership tag" % _at, "%s c3 mothership tag: camera %s, the mothership %s" % [_at, str(_cam()), str(ms)])
 
 	# c6: a quick click on a tag, then a double-click elsewhere in the panel.
 	await _select([one, low])
@@ -308,7 +314,7 @@ func _click_cases() -> void:
 	if t != null:
 		await _click(_point(t, t.size * 0.5))
 		await _click(_point(view.sel, Vector2(20.0, 12.0)), true)
-	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c6 the camera jumped to %s" % [_at, str(_cam())])
+	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c6" % _at, "%s c6 the camera jumped to %s" % [_at, str(_cam())])
 
 	# c7: the same place, but the second press comes too late.
 	await _select([one, low])
@@ -322,7 +328,7 @@ func _click_cases() -> void:
 		while Time.get_ticks_msec() - t0 < 700:
 			await get_tree().process_frame
 		await _click(p, true)
-	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c7 a late second press jumped to %s" % [_at, str(_cam())])
+	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c7" % _at, "%s c7 a late second press jumped to %s" % [_at, str(_cam())])
 
 	# c8, c9: a second press with Shift or Ctrl is not eaten: it reaches the tag (Shift takes the tag out).
 	for held: Key in [KEY_SHIFT, KEY_CTRL]:
@@ -343,7 +349,7 @@ func _click_cases() -> void:
 			t.pressed.disconnect(_count_press)
 		var left: Array = [] if held == KEY_SHIFT else [one.id]
 		_expect(t != null and _cam().distance_to(before) < 200.0 and _presses == 2 and view.overlay.sel_squads == left,
-			"%s %s second press with %s: camera %s (was %s), presses on the tag %d, selected %s" % [_at, "c8" if held == KEY_SHIFT else "c9", "Shift" if held == KEY_SHIFT else "Ctrl", str(_cam()), str(before), _presses, str(view.overlay.sel_squads)])
+			"%s %s" % [_at, "c8" if held == KEY_SHIFT else "c9"], "%s %s second press with %s: camera %s (was %s), presses on the tag %d, selected %s" % [_at, "c8" if held == KEY_SHIFT else "c9", "Shift" if held == KEY_SHIFT else "Ctrl", str(_cam()), str(before), _presses, str(view.overlay.sel_squads)])
 
 	# c4: the squadron has no living ship between the two clicks.
 	await _select([one])
@@ -360,7 +366,7 @@ func _click_cases() -> void:
 		await _click(p, true)
 		for s in gone:
 			s.alive = true
-	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c4 the camera jumped to %s with no ship alive" % [_at, str(_cam())])
+	_expect(t != null and _cam().distance_to(before) < 200.0, "%s c4" % _at, "%s c4 the camera jumped to %s with no ship alive" % [_at, str(_cam())])
 
 
 # --- the drones ----------------------------------------------------------------------------------
@@ -412,7 +418,7 @@ func _drone_cases() -> void:
 	var p2 := _drawn(d2)
 	var p3 := _drawn(d3)
 	print("orderhold1b_check: REACHED s drones in the world %d, step %.1f" % [world.mining_drones.size(), step])
-	_expect(p1.distance_to(a) < 1.0 and p1.distance_to(p2) > step * 0.98 and p1.distance_to(p3) > step * 0.98 and p2.distance_to(p3) > step * 0.98, "s1 drawn at %s %s %s, step %.1f" % [str(p1 - a), str(p2 - a), str(p3 - a), step])
+	_expect(p1.distance_to(a) < 1.0 and p1.distance_to(p2) > step * 0.98 and p1.distance_to(p3) > step * 0.98 and p2.distance_to(p3) > step * 0.98, "s1", "s1 drawn at %s %s %s, step %.1f" % [str(p1 - a), str(p2 - a), str(p3 - a), step])
 
 	# s2: one drone 0.9 step to the left of a lower one.
 	a = _ground + Vector2(2000.0, 3000.0)
@@ -422,7 +428,7 @@ func _drone_cases() -> void:
 	var e2 := _drone(team, a + Vector2(-0.9 * step, 0.0))
 	await _settle(a)
 	var apart := _drawn(e1).distance_to(_drawn(e2))
-	_expect(absf(apart - step) < step * 0.05, "s2 drawn %.1f apart, step %.1f" % [apart, step])
+	_expect(absf(apart - step) < step * 0.05, "s2", "s2 drawn %.1f apart, step %.1f" % [apart, step])
 
 	# s3: it leaves the stack.
 	var b := a + Vector2(0.0, 8.0 * step)
@@ -433,14 +439,14 @@ func _drone_cases() -> void:
 	var soon := _drawn(e2).distance_to(b)
 	await _frames(28)
 	var late := _drawn(e2).distance_to(b)
-	_expect(soon > off * 0.05 and soon < off * 0.95 and late < step * 0.05, "s3 from its own place: %.1f after two frames, %.1f after half a second, %.1f before, step %.1f" % [soon, late, off, step])
+	_expect(soon > off * 0.05 and soon < off * 0.95 and late < step * 0.05, "s3", "s3 from its own place: %.1f after two frames, %.1f after half a second, %.1f before, step %.1f" % [soon, late, off, step])
 
 	# s4: two drones farther apart than a step.
 	a = _ground + Vector2(4000.0, 3000.0)
 	var f1 := _drone(team, a)
 	var f2 := _drone(team, a + Vector2(3.0 * step, 0.0))
 	await _settle(a)
-	_expect(_drawn(f1).distance_to(f1.global_position) < 1.0 and _drawn(f2).distance_to(f2.global_position) < 1.0, "s4 drawn off their own places by %s and %s" % [str(_drawn(f1) - f1.global_position), str(_drawn(f2) - f2.global_position)])
+	_expect(_drawn(f1).distance_to(f1.global_position) < 1.0 and _drawn(f2).distance_to(f2.global_position) < 1.0, "s4", "s4 drawn off their own places by %s and %s" % [str(_drawn(f1) - f1.global_position), str(_drawn(f2) - f2.global_position)])
 
 	# s5: drawing moves nothing.
 	a = _ground + Vector2(6000.0, 3000.0)
@@ -449,7 +455,7 @@ func _drone_cases() -> void:
 	var was := [g1.global_position, g1.velocity, g2.global_position, g2.velocity]
 	await _settle(a)
 	var now := [g1.global_position, g1.velocity, g2.global_position, g2.velocity]
-	_expect(was == now, "s5 the drones were %s and are %s" % [str(was), str(now)])
+	_expect(was == now, "s5", "s5 the drones were %s and are %s" % [str(was), str(now)])
 
 	# s6: an unseen drone pushes nothing.
 	a = _ground + Vector2(8000.0, 3000.0)
@@ -457,7 +463,7 @@ func _drone_cases() -> void:
 	var h2 := _drone(foe, a)
 	h1.visible = false
 	await _settle(a)
-	_expect(h2.visible and _drawn(h2).distance_to(a) < 1.0, "s6 the seen enemy drone is drawn %s from its place" % str(_drawn(h2) - a))
+	_expect(h2.visible and _drawn(h2).distance_to(a) < 1.0, "s6", "s6 the seen enemy drone is drawn %s from its place" % str(_drawn(h2) - a))
 
 	# s7: an unseen drone between the lowest one and another takes no slot: the third stands a step to the right.
 	a = _ground + Vector2(10000.0, 3000.0)
@@ -468,7 +474,7 @@ func _drone_cases() -> void:
 	await _settle(a)
 	step = _step_of(i3)
 	var off_by := _drawn(i3) - _drawn(i1)
-	_expect(off_by.distance_to(Vector2(step, 0.0)) < step * 0.05, "s7 the third stands %s from the first, step %.1f" % [str(off_by), step])
+	_expect(off_by.distance_to(Vector2(step, 0.0)) < step * 0.05, "s7", "s7 the third stands %s from the first, step %.1f" % [str(off_by), step])
 
 	# s8: paused, then zoomed from far to near: the neighbours are still one step apart.
 	a = _ground + Vector2(2000.0, 6000.0)
@@ -488,7 +494,7 @@ func _drone_cases() -> void:
 	get_tree().paused = false
 	_zoom(zoom_was)
 	print("orderhold1b_check: REACHED s8 step far %.1f, near %.1f" % [far, near])
-	_expect(far > near * 1.5 and absf(n2 - near) < near * 0.05 and absf(n3 - near) < near * 0.05, "s8 paused and zoomed in: %.1f and %.1f apart, step %.1f (far %.1f)" % [n2, n3, near, far])
+	_expect(far > near * 1.5 and absf(n2 - near) < near * 0.05 and absf(n3 - near) < near * 0.05, "s8", "s8 paused and zoomed in: %.1f and %.1f apart, step %.1f (far %.1f)" % [n2, n3, near, far])
 
 
 ## Set the camera's zoom at once (and the zoom it slides toward).
@@ -542,9 +548,9 @@ func _timer_cases() -> void:
 	var early_opens := _opens(w)
 	_step(w, 1)
 	print("orderhold1b_check: REACHED t1 tick %d, away %s, seat-open events %d" % [w.tick_count, str(d.away), _opens(w)])
-	_expect(not early and d.away, "t1 away at 5,399: %s, at 5,400: %s" % [str(early), str(d.away)])
+	_expect(not early and d.away, "t1", "t1 away at 5,399: %s, at 5,400: %s" % [str(early), str(d.away)])
 	# t4: the takeover and the "seat open" event fall on one tick.
-	_expect(not early and early_opens == 0 and d.away and _opens(w) == 1, "t4 at 5,399: away %s, seat-open events %d; at 5,400: away %s, events %d" % [str(early), early_opens, str(d.away), _opens(w)])
+	_expect(not early and early_opens == 0 and d.away and _opens(w) == 1, "t4", "t4 at 5,399: away %s, seat-open events %d; at 5,400: away %s, events %d" % [str(early), early_opens, str(d.away), _opens(w)])
 	_drop(w)
 
 	w = _new_world()
@@ -555,7 +561,7 @@ func _timer_cases() -> void:
 	_step(w, 1799)
 	early = d.away
 	_step(w, 1)
-	_expect(not early and d.away, "t2 order_hold off: away at 1,799: %s, at 1,800: %s" % [str(early), str(d.away)])
+	_expect(not early and d.away, "t2", "t2 order_hold off: away at 1,799: %s, at 1,800: %s" % [str(early), str(d.away)])
 	if had:
 		Game.variants["order_hold"] = old
 	else:
@@ -573,5 +579,5 @@ func _timer_cases() -> void:
 			first = w.tick_count
 			break
 	print("orderhold1b_check: REACHED t3 takeover at tick %d" % first)
-	_expect(first == 1700 + 1 + 5400, "t3 the takeover came at tick %d, asked %d" % [first, 1700 + 1 + 5400])
+	_expect(first == 1700 + 1 + 5400, "t3", "t3 the takeover came at tick %d, asked %d" % [first, 1700 + 1 + 5400])
 	_drop(w)

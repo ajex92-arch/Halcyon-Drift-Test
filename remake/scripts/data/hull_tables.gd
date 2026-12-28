@@ -9,7 +9,9 @@ extends RefCounted
 ## Ships.ORDER: OUTLINES (the corner points of the plain outline), TAGS (the
 ## three-letter tag of an army card), ICON_SHAPES (the name of the icon's shape in
 ## IconLayer.SHAPES) and TRIALS (the practice range's aim test of a hull, with
-## GENERIC_TEXT as the words most of them share). A hull a table does not list
+## GENERIC_TEXT as the words most of them share). The first three also have a row
+## for the Light and the Heavy Bomber (the Bomber's tag and icon shape); TRIALS
+## has none, so they have no practice trial. A hull a table does not list
 ## falls back, in the code that reads the table, to the default hull's row, to its
 ## first three letters or to a chevron.
 ##
@@ -36,17 +38,19 @@ const OUTLINES := {
 	"ion": [Vector2(18, 0), Vector2(14, 4), Vector2(-12, 7), Vector2(-16, 0), Vector2(-12, -7), Vector2(14, -4)],
 	"destroyer": [Vector2(18, 0), Vector2(10, 4), Vector2(-2, 4.5), Vector2(-6, 6), Vector2(-17, 5), Vector2(-18, 0), Vector2(-17, -5), Vector2(-6, -6), Vector2(-2, -4.5), Vector2(10, -4)],
 	"battlecruiser": [Vector2(18, 0), Vector2(12, 5), Vector2(0, 5), Vector2(-4, 7), Vector2(-16, 6), Vector2(-18, 0), Vector2(-16, -6), Vector2(-4, -7), Vector2(0, -5), Vector2(12, -5)],
+	"bomber_light": [Vector2(19, 0), Vector2(-9, 7.2), Vector2(-12, 0), Vector2(-9, -7.2)],
+	"bomber_heavy": [Vector2(18.6, 0), Vector2(5, 6.7), Vector2(-14, 5.4), Vector2(-14, -5.4), Vector2(5, -6.7)],
 }
 
 ## The three-letter tag of each hull.
 const TAGS := {"scout": "SCT", "fighter": "FTR", "lance": "LNC", "bomber": "BMB", "logistics": "LOG", "support": "SUP",
-	"flak": "FLK", "ion": "ION", "destroyer": "DST", "battlecruiser": "BC"}
+	"flak": "FLK", "ion": "ION", "destroyer": "DST", "battlecruiser": "BC", "bomber_light": "BMB", "bomber_heavy": "BMB"}
 
 ## Which shape each hull wears.
 const ICON_SHAPES := {
 	"scout": "chevron", "fighter": "chevron", "lance": "chevron", "bomber": "bowtie",
 	"logistics": "plus", "support": "plus", "flak": "hex_s", "ion": "hex_s",
-	"destroyer": "hex_l", "battlecruiser": "hex_xl",
+	"destroyer": "hex_l", "battlecruiser": "hex_xl", "bomber_light": "bowtie", "bomber_heavy": "bowtie",
 }
 
 ## The task of every class without a trial of its own, with its time limit.

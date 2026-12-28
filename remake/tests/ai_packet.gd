@@ -565,8 +565,9 @@ func _label(table: Dictionary, id: String) -> String:
 	return str((table.get(id, {}) as Dictionary).get("label", id))
 
 
-## What pilot `p` holds: its ship, modules, gear (id -> [count, mark]) and wingmen (place -> [hull, price paid]).
-func _held(p: PilotProfile, wings: Dictionary) -> Dictionary:
+## What pilot `p` holds: its ship, modules, gear (id -> [count, mark]), wingmen (place -> [hull, price paid, flown])
+## and the places whose wingman was sold (left out: none).
+func _held(p: PilotProfile, wings: Dictionary, sold: Dictionary = {}) -> Dictionary:
 	var gear := {}
 	for slot: Dictionary in p.inventory:
 		if slot.is_empty():
@@ -574,27 +575,32 @@ func _held(p: PilotProfile, wings: Dictionary) -> Dictionary:
 		var id := str(slot["id"])
 		var had: Array = gear.get(id, [0, ""])
 		gear[id] = [int(had[0]) + int(slot.get("count", 1)), str(slot.get("mk", had[1]))]
-	return {"hull": p.hull_id, "modules": p.modules.duplicate(), "gear": gear, "wing": wings.get("%d %d" % [p.team, p.slot], {})}
+	var key := "%d %d" % [p.team, p.slot]
+	return {"hull": p.hull_id, "modules": p.modules.duplicate(), "gear": gear, "wing": wings.get(key, {}), "sold": sold.get(key, {})}
 
 
 ## Look at every pilot's holdings and print a row for each thing bought, sold, upgraded or given since the last look.
 func _watch_shops() -> void:
 	var wings := {}
+	var sold := {}
 	for q: Squad in world.squads.values():
-		# A lost wingman's record keeps what was paid: only a place whose crew exists holds one.
-		if q.kind == "wing" and q.paid >= 0 and Squads.crew_of(world, q) != null:
-			var key := "%d %d" % [q.team, q.owner_seat]
-			if not wings.has(key):
-				wings[key] = {}
-			wings[key][q.slot_index] = [q.hull_id, q.paid]
+		if q.kind != "wing":
+			continue
+		var key := "%d %d" % [q.team, q.owner_seat]
+		# A sale sets what was paid to -1. A lost wingman's record keeps it: only a place whose crew exists holds one.
+		if q.paid < 0:
+			sold.get_or_add(key, {})[q.slot_index] = true
+		elif Squads.crew_of(world, q) != null:
+			wings.get_or_add(key, {})[q.slot_index] = [q.hull_id, q.paid, q.flown]
 	for p: PilotProfile in world.profiles:
 		if not p.is_crew:
-			_watch_shop(p, _held(p, wings))
+			_watch_shop(p, _held(p, wings, sold))
 
 
 ## Print pilot `p`'s shop rows: `now` against what it held at the last look.
 func _watch_shop(p: PilotProfile, now: Dictionary) -> void:
 	now["credits"] = p.credits
+	now["kept_n"] = p.kept_log.size()
 	if not _kit.has(p):
 		_kit[p] = now
 		if p.hull_id != "":
@@ -604,8 +610,38 @@ func _watch_shop(p: PilotProfile, now: Dictionary) -> void:
 	_kit[p] = now
 	var before := float(was["credits"])
 	var rows := 0
+	# With kept_parts on, a part is bought or sold only as the store filed it: a part fitted or taken off is neither.
+	var kept := KeptParts.holds(p)
+	var just_bought: Array = []
+	for e: Dictionary in p.kept_log.slice(int(was.get("kept_n", 0))):
+		_shop_row(p, str(e["kind"]), "part", _label(Parts.ROWS, str(e["part"])), float(e["credits"]), 0.0, before)
+		rows += 1
+		if str(e["kind"]) == "bought":
+			just_bought.append(str(e["part"]))
 	var old_hull := str(was["hull"])
 	var new_hull := str(now["hull"])
+	# The wingman deals since the last look, place -> credits: a new one's price (with the call's premium), a sold one's
+	# refund from the last look's marks. A part's row takes them off the pilot's change of credits.
+	var wing_was: Dictionary = was["wing"]
+	var wing_now: Dictionary = now["wing"]
+	var wing_paid := {}
+	var wing_back := {}
+	var wing_net := 0.0
+	# A new wingman that has flown while the pilot's last call is at most a tick old was called out: its price holds the
+	# premium. (A bought one has not flown; the record's note "called" comes and goes with the wingman's own brain.)
+	# (A copy of the packet built with no match, as kept_parts_check's, has no wing to ask about.)
+	var lead: Squad = null if world == null else Squads.lead_record(world, p.team, p.slot)
+	var just_called := lead != null and world.tick_count - int(lead.engine.get("call_tick", -1000)) <= 1
+	for place: int in wing_now:
+		if not wing_was.has(place):
+			var hull := str(wing_now[place][0])
+			var premium := Squads.call_price(p, hull) - Squads.wing_price(p, hull) if just_called and bool(wing_now[place][2]) else 0
+			wing_paid[place] = float(int(wing_now[place][1]) + premium)
+			wing_net -= float(wing_paid[place])
+	for place: int in wing_was:
+		if not wing_now.has(place) and (now["sold"] as Dictionary).has(place):
+			wing_back[place] = float(Ledger.refund(int(wing_was[place][1]), bool(wing_was[place][2])))
+			wing_net += float(wing_back[place])
 	if new_hull == "" and old_hull != "":
 		# The ship was lost, and its parts with it: the death rows tell that.
 		pass
@@ -614,8 +650,8 @@ func _watch_shop(p: PilotProfile, now: Dictionary) -> void:
 		var back := 0.0
 		if old_hull != "":
 			back = float(Ships.HULLS[old_hull]["price"]) * Rules.HULL_TRADE_IN
-			for m: String in was["modules"]:
-				back += Modules.price_for(m, old_hull) * Rules.MODULE_TRADE_IN
+			for m: String in ([] if kept else was["modules"]):
+				back += Parts.price_for(m, old_hull) * Rules.MODULE_TRADE_IN
 		# A ship that changed with no money moving was given, not bought.
 		var bought := absf(p.credits - before) >= 2.0
 		var word := "bought" if bought else "given"
@@ -623,30 +659,34 @@ func _watch_shop(p: PilotProfile, now: Dictionary) -> void:
 		rows += 1
 		# A new hull starts with no parts, so each one on it now came in this same moment.
 		for m: String in now["modules"]:
-			_shop_row(p, word, "part", _label(Modules.MODULES, m),
-				p.shop.pay_price(Modules.price_for(m, new_hull)) if bought else 0.0, 0.0, before)
+			# With kept_parts on, a part bought since the last look has its "bought" row: it was not refitted.
+			if kept and just_bought.has(m):
+				continue
+			_shop_row(p, "refitted" if kept else word, "part", _label(Parts.ROWS, m),
+				p.shop.pay_price(Parts.price_for(m, new_hull)) if bought and not kept else 0.0, 0.0, before)
 			rows += 1
-	else:
+	elif not kept:
 		for m: String in now["modules"]:
 			if not (was["modules"] as Array).has(m):
-				_shop_row(p, "bought", "part", _label(Modules.MODULES, m), p.shop.pay_price(Modules.price_for(m, new_hull)), 0.0, before)
+				_shop_row(p, "bought", "part", _label(Parts.ROWS, m), p.shop.pay_price(Parts.price_for(m, new_hull)), 0.0, before)
 				rows += 1
 		for m: String in was["modules"]:
 			if not (now["modules"] as Array).has(m):
-				_shop_row(p, "sold", "part", _label(Modules.MODULES, m), floorf(Modules.price_for(m, new_hull) * Rules.MODULE_TRADE_IN), 0.0, before)
+				# With the ledger in the hangar (hangar_ledger) a sale or an undo gives back more than the trade-in share, so the row takes
+				# the whole change of the pilot's credits since the last look, less the wingman deals. That sum can also hold a second
+				# part sale or a reward of the same tick, so it is what came in then, not always this part's price.
+				var paid_back := floorf(Parts.price_for(m, new_hull) * Rules.MODULE_TRADE_IN)
+				if Game.variant_for(p.team, "hangar_ledger") == "on":
+					paid_back = roundf(p.credits - before - wing_net)
+				_shop_row(p, "sold", "part", _label(Parts.ROWS, m), paid_back, 0.0, before)
 				rows += 1
 	rows += _gear_rows(p, was["gear"], now["gear"], before)
-	var wing_was: Dictionary = was["wing"]
-	var wing_now: Dictionary = now["wing"]
-	for place: int in wing_now:
-		if not wing_was.has(place):
-			_shop_row(p, "bought", "wingman", _label(Ships.HULLS, str(wing_now[place][0])), float(wing_now[place][1]), 0.0, before)
-			rows += 1
-	for place: int in wing_was:
-		# A wingman's place empties when it is sold at the dock; money comes back.
-		if not wing_now.has(place) and p.credits > before + 1.0:
-			_shop_row(p, "sold", "wingman", _label(Ships.HULLS, str(wing_was[place][0])), p.credits - before, 0.0, before)
-			rows += 1
+	for place: int in wing_paid:
+		_shop_row(p, "bought", "wingman", _label(Ships.HULLS, str(wing_now[place][0])), float(wing_paid[place]), 0.0, before)
+		rows += 1
+	for place: int in wing_back:
+		_shop_row(p, "sold", "wingman", _label(Ships.HULLS, str(wing_was[place][0])), float(wing_back[place]), 0.0, before)
+		rows += 1
 	if rows == 0 and before - p.credits > 1.0:
 		_shop_row(p, "spent", "other", "not an item", before - p.credits, 0.0, before)
 

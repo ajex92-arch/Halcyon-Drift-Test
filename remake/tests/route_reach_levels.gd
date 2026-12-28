@@ -102,6 +102,8 @@ func _run() -> void:
 				_fails += 1
 				print("FAIL level %d reaches %s (expected %s)" % [lv, str(tg["id"]), "yes" if want[0] else "no"])
 				print("INFO %s" % ("no route dot at that target" if dot < 0 else "team 0 got %s, team 1 got %s" % [str(got[0]), str(got[1])]))
+			else:
+				print("PASS level %d at %s as expected | %s" % [lv, str(tg["id"]), "yes" if want[0] else "no"])
 		print(line)
 	if new_map:
 		_fit_table(route)
@@ -110,6 +112,8 @@ func _run() -> void:
 	if _checks != expected:
 		_fails += 1
 		print("FAIL count: ran %d checks, expected %d" % [_checks, expected])
+	else:
+		print("PASS count | ran %d checks, expected %d" % [_checks, expected])
 	print("route_reach_levels: %d checks, %d failures" % [_checks, _fails])
 	print("RESULT route_reach_levels %d failures" % _fails)
 

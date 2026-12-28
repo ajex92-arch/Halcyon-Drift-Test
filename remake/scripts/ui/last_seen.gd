@@ -6,7 +6,8 @@ extends RefCounted
 ## structure keeps the last-known picture the minimap already draws for it. It draws nothing itself and changes nothing in the game
 ## (no field of a Unit or the World is written).
 ##
-## HOW IT WORKS: the minimap calls update() on each beat of its redrawing (5 times a second, 10 while the pointer drags the camera; update()
+## HOW IT WORKS: the minimap calls update() on each beat of its redrawing, and on a beat of its own while it is hidden
+## (5 times a second, 10 while the pointer drags the camera; update()
 ## itself ignores a call less than MIN_GAP_S after the last one) and marks() when it draws. update() walks the units once. A living
 ## ship of another team that the viewer can see now is remembered at its place (one entry for each ship, keyed by its instance id; a
 ## ship seen again replaces its old place); one the viewer cannot see keeps its last place and starts to fade; a ship that died or
@@ -15,7 +16,8 @@ extends RefCounted
 ## option: with `fog_hides` false it remembers nothing and no mark is ever made.
 ## An entry is [place (Vector2), time last seen (match seconds), team, size class, the update it was last touched in, seen now (bool)].
 ##
-## WHO USES IT: Minimap (update_last_seen() feeds it, _draw_units() draws marks()); tests/last_seen_check.gd checks it.
+## WHO USES IT: Minimap (update_last_seen() feeds it, _draw_units() draws marks()); StructureMemory.mark_place() (the wing's
+## brackets, place_of()); tests/last_seen_check.gd checks it.
 
 ## How long a mark takes to fade out after the ship was last seen, in seconds of match time; the game uses 8.
 const LAST_SEEN_FADE_S := 8.0
@@ -85,6 +87,15 @@ func marks(now: float) -> Array:
 			continue
 		out.append({"pos": e[0], "alpha": minf(a, 1.0), "team": e[2], "size_class": e[3], "id": id})
 	return out
+
+
+## Where ship `u` was last seen, for as long as its mark lasts at match time `now`: Vector2.INF when none is kept or it
+## has faded (also while update() was not called). Reads only.
+func place_of(u: Unit, now: float) -> Vector2:
+	var e: Array = _seen.get(u.get_instance_id(), [])
+	if e.is_empty() or now - float(e[1]) >= LAST_SEEN_FADE_S:
+		return Vector2.INF
+	return e[0]
 
 
 ## How many ships are remembered (seen now or out of sight), for the check.

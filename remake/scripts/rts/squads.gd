@@ -7,8 +7,10 @@ extends RefCounted
 ## game the questions it asks about a wing: which record is the pilot's, which wingmen are
 ## alive, where the leader is. It also holds the wing shop's rules (stage 4 part 2): buy_wingman() and
 ## sell_wingman(), which HumanCmd calls for the commands buy_wing and sell_wing; a wingman costs its stock build's
-## value and sells back by Ledger.refund() (all of it before its first launch, half after).
-## Both commands refuse (TEXT_SHOP_OFF) while the rule variant wing_shop is off, which is its default (shop_on()).
+## value and sells back by Ledger.refund() (all of it before its first launch, half after). call_wing() is the command
+## call_wing: a flying pilot calls a wingman out from the mothership for the price and a premium. A bought wingman that
+## was shot down comes back as a free Scout at its pilot's next launch (on_leader_launch()).
+## The commands refuse (TEXT_SHOP_OFF) while the rule variant wing_shop is off, which is its default (shop_on()).
 ##
 ## HOW IT WORKS: static functions; the wings' state lives in the records (Squad) and in the
 ## `engine` dictionary of the wing's lead record, never here. make_test_wings() runs once at
@@ -30,7 +32,8 @@ const WING_MAX := 3
 ## The wing shop (stage 4 part 2): the hulls a pilot may buy as wingmen, each as its stock build (Builds.STOCK) at
 ## its value (FG:32: the Scout free; the Fighter, the Lance and the Bomber for credits). The Scout is Ships.FREE_HULL.
 const WING_HULLS := Ships.WING_HULLS
-## How many wingmen a pilot may have: one (the Wing Command research raises it in a later slice; WING_MAX is the most).
+## How many wingmen a pilot may have before any research; the two Wing Command researches add one each (wing_slots();
+## WING_MAX is the most).
 const WING_START := 1
 ## The refusal for a pilot who is not docked and not waiting to respawn (HumanCmd returns it; the hangar's Wing tab shows it).
 const TEXT_NOT_AT_DOCK := "Wingmen are bought and sold only at the mothership"
@@ -44,8 +47,22 @@ const TEXT_WING_FULL := "Your wing is full"
 const TEXT_NO_WINGMAN := "No wingman in that place"
 ## The refusal of a sale of a wingman that is not docked (it is flying).
 const TEXT_WING_OUT := "That wingman is not docked"
-## The refusal of both commands while the wing_shop switch is off (the Wing tab is hidden then, so no screen shows it).
+## The refusal of buy_wing, sell_wing and call_wing while the wing_shop switch is off (the Wing tab and the Call button are
+## hidden then, so no screen shows it).
 const TEXT_SHOP_OFF := "The wing shop is closed"
+## What a call from the field costs on top of the wingman's price (an unlocked pilot pays neither); a first proposal
+## until the designer's word. A later sale never gives it back.
+const CALL_PREMIUM := 30
+## The ticks a pilot waits between two calls (10 seconds).
+const CALL_WAIT_TICKS := 600
+## The refusal of a call by a pilot who is not flying (docked, waiting to respawn, or in an escape Scout).
+const TEXT_CALL_NOT_FLYING := "Call a wingman only while flying"
+## The refusal of a call too soon after the last one (%d: whole seconds left).
+const TEXT_CALL_WAIT := "Wait %d s before the next call"
+## The pop-up when a called wingman has left the mothership.
+const TEXT_CALL_SENT := "En route"
+## The refusal of a buy or a call by the Admiral, in their own ship or not: wingmen are the other pilots' (DRAFT words).
+const TEXT_ADMIRAL := "The Admiral has no wingmen"
 ## The first crew slot number of the yard's crews (a pilot's seat is below it).
 const CREW_SLOT_YARD := 100
 ## The first crew slot number of a pilot's wing: a wingman's slot is 200 + the pilot's seat x 10
@@ -121,34 +138,104 @@ static func make_wing(w: World, pilot: PilotProfile, hulls: PackedStringArray) -
 	var lead_id := -1
 	_ensure_tick(w)
 	for i in mini(hulls.size(), WING_MAX):
-		var rec := Squad.new()
-		rec.id = w.next_uid()
-		if lead_id < 0:
-			lead_id = rec.id
-		rec.team = pilot.team
-		rec.owner_seat = pilot.slot
-		rec.kind = "wing"
-		rec.hull_id = hulls[i]
-		rec.max_members = 1
-		rec.leader_uid = -1
-		rec.fire_stance = 0
-		rec.move_stance = 1
-		rec.formation = Formations.WEDGE
-		rec.order = follow_order(0, w.tick_count)
-		rec.state = STATE_LAUNCHING
-		rec.brain = "wingman"
-		rec.created_tick = w.tick_count
-		rec.wing_id = lead_id
-		rec.slot_index = i
-		rec.engine = {}
-		w.squads[rec.id] = rec
-		w.squad_changes += 1
+		var rec := _make_record(w, pilot, hulls[i], lead_id, i)
+		lead_id = rec.wing_id
 		var crew := Crew.make(w, pilot.team, hulls[i], rec, i, CREW_SLOT_BASE + pilot.slot * 10 + i, "%s W%d" % [pilot.callsign, i + 1])
 		crew.income_mult = pilot.income_mult
 		w.profiles.append(crew)
 		Game.count_usage("wings_made")
 		out.append(rec)
 	return out
+
+
+## Make the record of place `place` of a wing of pilot `pilot`, for a wingman of hull `hull`, and store it in
+## World.squads. `wing_id` is the wing's id (the lead record's), or -1 when this record is the lead. No crew is made.
+static func _make_record(w: World, pilot: PilotProfile, hull: String, wing_id: int, place: int) -> Squad:
+	var rec := Squad.new()
+	rec.id = w.next_uid()
+	rec.team = pilot.team
+	rec.owner_seat = pilot.slot
+	rec.kind = "wing"
+	rec.hull_id = hull
+	rec.max_members = 1
+	rec.leader_uid = -1
+	rec.fire_stance = 0
+	rec.move_stance = 1
+	rec.formation = Formations.WEDGE
+	rec.order = follow_order(0, w.tick_count)
+	rec.state = STATE_LAUNCHING
+	rec.brain = "wingman"
+	rec.created_tick = w.tick_count
+	rec.wing_id = wing_id if wing_id >= 0 else rec.id
+	rec.slot_index = place
+	rec.engine = {}
+	w.squads[rec.id] = rec
+	w.squad_changes += 1
+	return rec
+
+
+## Give record `rec` of pilot `pilot`'s wing a new docked wingman of hull `hull` (its place holds none). The caller
+## says what was paid (`paid`). A standing order does not outlive the wing: when nobody of it was left, it is back to
+## "follow me" (the shape and the fire setting stay).
+static func _crew_record(w: World, pilot: PilotProfile, rec: Squad, hull: String) -> PilotProfile:
+	if not wing_alive(w, rec.wing_id):
+		lapse_to_follow(w, w.squads[rec.wing_id])
+	rec.hull_id = hull
+	var crew := Crew.make(w, rec.team, hull, rec, rec.slot_index, CREW_SLOT_BASE + rec.owner_seat * 10 + rec.slot_index, "%s W%d" % [pilot.callsign, rec.slot_index + 1])
+	crew.income_mult = pilot.income_mult
+	w.profiles.append(crew)
+	rec.member_uids.clear()
+	rec.state = STATE_DOCKED
+	rec.flown = false
+	return crew
+
+
+## Put a new docked wingman of hull `hull` into the lowest place of pilot `pilot`'s wing that holds none, and return
+## its record: the record that stands empty there, or a new one (a pilot with no wing gets one, make_wing()). The
+## caller has asked that the pilot has a free place (wing_slots()). Null when every place of WING_MAX holds one.
+static func _fill_place(w: World, pilot: PilotProfile, hull: String) -> Squad:
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	if lead == null:
+		var first: Squad = make_wing(w, pilot, PackedStringArray([hull]))[0]
+		first.state = STATE_DOCKED
+		return first
+	var rec: Squad = null
+	var used := {}
+	for r: Squad in wing_records(w, lead.wing_id):
+		used[r.slot_index] = true
+		if crew_of(w, r) == null and (rec == null or r.slot_index < rec.slot_index):
+			rec = r
+	var unused := 0
+	while used.has(unused):
+		unused += 1
+	if unused < WING_MAX and (rec == null or unused < rec.slot_index):
+		rec = _make_record(w, pilot, hull, lead.wing_id, unused)
+		# The wing flies one shape and one stance.
+		rec.formation = lead.formation
+		rec.fire_stance = lead.fire_stance
+		rec.move_stance = lead.move_stance
+		Game.count_usage("wings_made")
+	if rec == null:
+		return null
+	# A new or refilled place takes over the wing's standing order: the lead record's, which is not written here.
+	if rec.id != lead.id and not lead.order.is_empty():
+		rec.order = lead.order.duplicate(true)
+	_crew_record(w, pilot, rec, hull)
+	return rec
+
+
+## Will a free Scout take place `place` of pilot `pilot`'s wing at the next launch (on_leader_launch())? Yes when the
+## wing shop is open and a bought wingman stood there and was shot down.
+static func scout_due(w: World, pilot: PilotProfile, place: int) -> bool:
+	if not shop_on(pilot.team):
+		return false
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	if lead == null:
+		return false
+	for rec: Squad in wing_records(w, lead.wing_id):
+		if rec.slot_index == place:
+			return rec.paid >= 0 and crew_of(w, rec) == null
+	return false
 
 
 ## Make sure the world calls tick() every tick, and that the wings' happenings are counted: the first wing
@@ -324,6 +411,13 @@ static func on_leader_launch(w: World, p: PilotProfile, ship: Ship, at_point: Ve
 	# A leader in an escape Scout (ShipWreck) calls no wingman out: the flying ones only follow.
 	if ship.escape_craft:
 		return
+	# While the wing shop is open, a place whose bought wingman was shot down (paid 0 or more, no crew) gets a free
+	# Scout at this launch. A sold place and a test wing (paid -1) stay empty.
+	if shop_on(lead.team):
+		for rec: Squad in recs:
+			if rec.paid >= 0 and crew_of(w, rec) == null:
+				_crew_record(w, p, rec, Ships.FREE_HULL)
+				rec.paid = 0
 	# Step 2: every docked wingman launches into its slot.
 	var launched := 0
 	for rec: Squad in recs:
@@ -349,6 +443,7 @@ static func launch_wingman(w: World, lead: Squad, rec: Squad, crew: PilotProfile
 	# A new launch has not strayed (else a marked wingman launched at the mothership would dock again at once, over and over).
 	rec.engine.erase("strayed")
 	rec.engine.erase("strag")
+	rec.engine.erase("called")
 	var brain := WingmanAI.new(w, crew)
 	s.controller = brain
 	brain.start(s)
@@ -387,9 +482,12 @@ static func replace_wingman(w: World, rec: Squad, leader: Ship) -> bool:
 	return launch_wingman(w, lead, rec, crew, leader)
 
 
-## How many wingmen pilot `pilot` may have now: WING_START (the Wing Command research raises it in a later slice).
-static func wing_slots(_w: World, _pilot: PilotProfile) -> int:
-	return WING_START
+## How many wingmen pilot `pilot` may have now: WING_START, and while the wing shop is open for the pilot's team one
+## more for each finished Wing Command research (TeamState.wing_places), never more than WING_MAX.
+static func wing_slots(w: World, pilot: PilotProfile) -> int:
+	if not shop_on(pilot.team):
+		return WING_START
+	return mini(WING_START + w.teams[pilot.team].wing_places, WING_MAX)
 
 
 ## The live wingmen of pilot `pilot` (the records of its wing whose crew still exists, docked or flying), in stored
@@ -436,14 +534,15 @@ static func shop_blocker(w: World, pilot: PilotProfile) -> String:
 ## Buy a wingman of hull `hull` for pilot `pilot` (HumanCmd's command buy_wing). Checked in this order: the place
 ## (shop_blocker()), a hull of WING_HULLS, unlocked for the pilot (the hull shop's own test and words), a free place
 ## in the wing (wing_slots()), enough credits (the hull shop's words). The wingman is the hull's stock build with a
-## new crew; it waits docked and launches with the pilot. A pilot with no wing gets one (make_wing()); a pilot whose
-## wing has a place without a wingman (sold or shot down) gets the new one there. The record keeps what was paid
-## (`paid`) for the sale. Returns "" or why not.
+## new crew; it waits docked and launches with the pilot, in the lowest place that holds none (_fill_place(): a sold or
+## shot-down wingman's, or a new one). The record keeps what was paid (`paid`) for the sale. Returns "" or why not.
 static func buy_wingman(w: World, pilot: PilotProfile, hull: String) -> String:
 	# Step 1: where, what and whether there is room.
 	var why := shop_blocker(w, pilot)
 	if why != "":
 		return why
+	if pilot.role == "admiral":
+		return TEXT_ADMIRAL
 	if not WING_HULLS.has(hull):
 		return TEXT_NOT_WING_HULL
 	if not pilot.hull_unlocked(hull, w.teams[pilot.team]):
@@ -454,28 +553,90 @@ static func buy_wingman(w: World, pilot: PilotProfile, hull: String) -> String:
 	var price := wing_price(pilot, hull)
 	if pilot.credits < float(price):
 		return "Not enough credits (%d short)" % int(ceil(float(price) - pilot.credits))
-	# Step 3: the place: a record of the pilot's wing that has no wingman, else a new wing.
-	var rec: Squad = null
-	var lead := lead_record(w, pilot.team, pilot.slot)
-	if lead == null:
-		rec = make_wing(w, pilot, PackedStringArray([hull]))[0]
-		rec.state = STATE_DOCKED
-	else:
-		for r: Squad in wing_records(w, lead.wing_id):
-			if rec == null and crew_of(w, r) == null:
-				rec = r
-		if rec == null:
-			return TEXT_WING_FULL
-		rec.hull_id = hull
-		var crew := Crew.make(w, rec.team, hull, rec, rec.slot_index, CREW_SLOT_BASE + rec.owner_seat * 10 + rec.slot_index, "%s W%d" % [pilot.callsign, rec.slot_index + 1])
-		crew.income_mult = pilot.income_mult
-		w.profiles.append(crew)
-		rec.member_uids.clear()
-		rec.state = STATE_DOCKED
+	# Step 3: the place: the lowest one without a wingman.
+	var rec := _fill_place(w, pilot, hull)
+	if rec == null:
+		return TEXT_WING_FULL
 	# Step 4: pay, and keep what was paid for the sale.
 	pilot.credits -= float(price)
 	rec.paid = price
 	rec.flown = false
+	return ""
+
+
+## What pilot `pilot` pays to call a wingman of hull `hull` from the field: its price (wing_price()) plus the premium,
+## both through the pilot's own price (0 for an unlocked pilot).
+static func call_price(pilot: PilotProfile, hull: String) -> int:
+	return wing_price(pilot, hull) + int(floorf(maxf(pilot.pay_price(float(CALL_PREMIUM)), 0.0)))
+
+
+## Why pilot `pilot` cannot call a wingman of hull `hull` from the field now, or "" when it can: the command call_wing
+## answers this, and the in-flight control dims its button with it. In this order: the switch, not the Admiral, flying, a
+## working mothership (the launch would else fall back to a repair bay), a hull of WING_HULLS, unlocked, a free place,
+## the credits, the wait since the last call.
+static func call_blocker(w: World, pilot: PilotProfile, hull: String) -> String:
+	if not shop_on(pilot.team):
+		return TEXT_SHOP_OFF
+	if pilot.role == "admiral":
+		return TEXT_ADMIRAL
+	var s: Variant = pilot.ship
+	if pilot.state != "flying" or s == null or not is_instance_valid(s) or not (s as Ship).alive or (s as Ship).escape_craft:
+		return TEXT_CALL_NOT_FLYING
+	var ms := w.mothership(pilot.team)
+	if ms == null or not ms.available():
+		return TEXT_MS_DOWN
+	if not WING_HULLS.has(hull):
+		return TEXT_NOT_WING_HULL
+	if not pilot.hull_unlocked(hull, w.teams[pilot.team]):
+		return "Locked: needs %s" % Tech.ship_unlock_label(hull)
+	if wingmen_of(w, pilot).size() >= wing_slots(w, pilot):
+		return TEXT_WING_FULL
+	var price := call_price(pilot, hull)
+	if pilot.credits < float(price):
+		return "Not enough credits (%d short)" % int(ceil(float(price) - pilot.credits))
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	if lead != null and lead.engine.has("call_tick"):
+		var left := CALL_WAIT_TICKS - (w.tick_count - int(lead.engine["call_tick"]))
+		if left > 0:
+			return TEXT_CALL_WAIT % int(ceil(float(left) / 60.0))
+	return ""
+
+
+## A flying pilot `pilot` calls a wingman of hull `hull` out (HumanCmd's command call_wing). The wingman fills the
+## lowest free place at once, takes over the wing's standing order (follow, when there is none), launches at the
+## mothership and flies out; its brain leaves the straggler rule alone until it has joined (the record's note "called", WingmanAI). The pilot pays call_price(); the record keeps
+## the price without the premium, for a later sale. Returns "" or why not (call_blocker()).
+static func call_wing(w: World, pilot: PilotProfile, hull: String) -> String:
+	var why := call_blocker(w, pilot, hull)
+	if why != "":
+		return why
+	var price := call_price(pilot, hull)
+	var rec := _fill_place(w, pilot, hull)
+	if rec == null:
+		return TEXT_WING_FULL
+	var lead := lead_record(w, pilot.team, pilot.slot)
+	var leader: Ship = pilot.ship
+	rec.leader_uid = leader.uid
+	# The standing order stays (_fill_place()); an escort order (follow or cover) is on the leader, so it names the ship
+	# that flies now.
+	if rec.order.is_empty():
+		rec.order = follow_order(leader.uid, w.tick_count)
+	elif rec.order.get("kind") == OrderKinds.ESCORT:
+		rec.order["target"] = leader.uid
+	lead.engine["home_noted"] = false
+	if not lead.engine.has("hs"):
+		lead.engine["hs"] = leader.rotation
+		lead.engine["hs_tick"] = w.tick_count
+	var crew := crew_of(w, rec)
+	if not launch_wingman(w, lead, rec, crew, leader, false):
+		w.profiles.erase(crew)
+		return TEXT_MS_DOWN
+	rec.engine["called"] = true
+	lead.engine["call_tick"] = w.tick_count
+	pilot.credits -= float(price)
+	rec.paid = wing_price(pilot, hull)
+	if w.events_rts != null:
+		w.events_rts.push({"kind": EVENT_LAUNCHED, "team": lead.team, "uid": leader.uid, "data": {"squad": lead.wing_id, "count": 1}})
 	return ""
 
 

@@ -1,0 +1,4 @@
+# The old-map recording that the check row oldrec_play plays, and the lines beside it: kept byte for byte (LF), since the
+# playback compares its printed lines with the .lines file as one text.
+oldmap_ds1.log -text
+oldmap_ds1.log.lines -text

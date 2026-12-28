@@ -114,6 +114,14 @@ const PAGES_MODIFIERS_REMOVED := {
 	"Turrets": "Hit a ship near its turret and the turret may fire at you.",
 }
 
+## With energy pools in the world (KeyMap.pools) these paragraphs of the Flying page read differently: heading -> paragraph.
+## page_entries() swaps them in. DRAFT, all of it (the designer's to read).
+const PAGES_POOLS := {
+	"Vent": "Press {k_vent} to vent: the main pool fills half again as fast, but feeds nothing until it is full. Guns, shields and engines run on what their own pools hold. You can't stop a vent. Shield hits lock part of the shields' pool. If a hit needs more than is left, your shields go off for {ov_min} to {ov_max}s by ship, longer for a heavy hit (at most {ov_cap}s). Guns and engines keep working. Locked energy clears while your shields rest, and in a vent.",
+	"Read the rings": "Blue bars show shields. The arc shows hull. The triangle shows the system you picked. On your target's frame, aim for the shortest or missing shield bar.",
+	"Power": "The reactor fills the main pool. It feeds three small pools: guns, shields and engines. A system works as normal until its pool is empty, then it slows down. Full thrust and boost use energy too.\n{k_e1}, {k_e2}, {k_e3} · Pick guns, shields or engines.\n{k_pu} · Raise it, up to 3.\n{k_pd} · Lower it.\nWhen energy runs short, a higher priority gets a bigger share. Or click a bar to raise it, right-click to lower it.\n{k_e4} · Overcharge the system you picked, up to 200%: guns fire, shields refill or engines push up to 50% faster. It leaks energy the whole time: switch it off when you don't need it.",
+}
+
 ## The display names of the four shield keys while they are untouched: then the Shields paragraph says "an arrow key".
 const SHIELD_DEFAULTS: Array[String] = ["Up", "Down", "Left", "Right"]
 
@@ -174,6 +182,7 @@ var keys_grids: Array[GridContainer] = []
 ## Called once when the node joins the scene: each page button shows its
 ## page and Close sends `closed`, and the first page is shown.
 func _ready() -> void:
+	UiKit.mark_more($Col/Scroll)
 	for b in _tabs:
 		b.pressed.connect(_show.bind(b.text))
 	$Col/Head/Close.text = "Close (%s)" % KeyMapText.key_of("help")
@@ -195,7 +204,8 @@ const LANE_SPEED_HELP := ["Lane speed", "Well behind your team's front and in th
 ## The entries of page `p` in this match as [heading, filled paragraph] pairs, a new list of new pairs: its PAGES
 ## list, plus the orders that feature modules add on the Admiral page (CommandOrders) and, while that rule is on, the
 ## lane speed paragraph after "Boost" on the Flying page. "Catch-up pay" is there only while the rule switch
-## "bounties" is on, "Wingmen" only with a test wing. The kill feed marker comes through as it is.
+## "bounties" is on, "Wingmen" only with a test wing or the wing shop (which adds the sentence on Call). The kill feed
+## marker comes through as it is.
 static func page_entries(p: String) -> Array:
 	var entries: Array = (PAGES[p] as Array).duplicate()
 	if p == "Admiral":
@@ -208,15 +218,28 @@ static func page_entries(p: String) -> Array:
 		entries.insert(at, LANE_SPEED_HELP)
 	var out: Array = []
 	var model := Game.variant_for(Game.human_team, "damage_model") == "on"
+	var shop := Squads.shop_on(Game.human_team)
 	for entry: Array in entries:
 		var heading := str(entry[0])
-		if (heading == "Catch-up pay" and Game.variant("bounties") == "off") or (heading == "Wingmen" and not Game.test_wing):
+		if (heading == "Catch-up pay" and Game.variant("bounties") == "off") or (heading == "Wingmen" and not (Game.test_wing or shop)):
 			continue
 		var text := str(entry[1])
+		if heading == "Wingmen" and shop:
+			## DRAFT: the sentence on Call until the user has seen it.
+			text += " Call brings a new wingman from the mothership for its price plus %d." % Squads.CALL_PREMIUM
 		if Rules.damage_modifiers_removed() and PAGES_MODIFIERS_REMOVED.has(heading):
 			text = PAGES_MODIFIERS_REMOVED[heading]
+		if p == "Flying" and KeyMap.pools and PAGES_POOLS.has(heading):
+			text = PAGES_POOLS[heading]
 		if model and MODEL_WORDS.has(heading):
 			text = text.replace(MODEL_WORDS[heading][0], String(MODEL_WORDS[heading][1]).replace("{kits}", LifePanel.kit_range()))
+		# With the switch kept_parts on for the person's team, a death does not take the parts.
+		if heading == "When you die" and KeptParts.on(Game.human_team):
+			## DRAFT.
+			text = "You lose your ship. Your parts stay yours for ships of that size. You keep gear and kits. Shop while you wait to respawn. The wait grows over time."
+		# DRAFT: the sentence with a hold key (HoldKey), which fills the queue in Shift's place.
+		if HoldKey.on():
+			text = text.replace("Shift fills the queue.", "Hold %s to fill the queue." % HoldKey.tag())
 		out.append([heading, fill(page_text(heading, text))])
 	return out
 
@@ -266,6 +289,9 @@ static func marks() -> Dictionary:
 		"k_assist": "assist_toggle", "k_boost": "boost", "k_e1": "energy_weapons", "k_e2": "energy_shields", "k_e3": "energy_thrusters",
 		"k_e4": "energy_balanced", "k_vent": "vent", "k_wheel": "wheel", "k_kit": "use_kit", "k_watch": "center_camera",
 		"k_center": "center_on_ship"}
+	if KeyMap.pools:
+		keys["k_pu"] = "pool_up"
+		keys["k_pd"] = "pool_down"
 	for mark: String in keys:
 		m[mark] = KeyMapText.key_of(keys[mark])
 	var shields: Array[String] = [KeyMapText.key_of("shield_front"), KeyMapText.key_of("shield_rear"), KeyMapText.key_of("shield_left"), KeyMapText.key_of("shield_right")]
@@ -286,7 +312,11 @@ static func marks() -> Dictionary:
 	if (load("res://scripts/data/difficulty.gd") as GDScript).get_script_constant_map().has("SKILL_STEP"):
 		## DRAFT.
 		skill = " They also fly worse on Easy and better from Hard up."
-	var sale: Array = Parts.ORDER.filter(func(id: String) -> bool: return Parts.for_sale(id))
+	# With the switch parts_wave on for the person's team (as the shop asks it), the ten new parts count as on sale, and with
+	# gun_parts on too, the two guns.
+	var wave := Game.variant_for(Game.human_team, "parts_wave") == "on"
+	var guns := PilotProfileShop.guns_switch_on(Game.human_team)
+	var sale: Array = Parts.shop_order(wave, guns).filter(func(id: String) -> bool: return Parts.for_sale_to(id, wave, guns))
 	m["surrender"] = surrender
 	m["jump"] = jump
 	m["skill"] = skill

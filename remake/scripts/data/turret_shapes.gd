@@ -64,7 +64,8 @@ const ACCENT := {
 
 ## Design units of each hull per turret unit (how big its turrets are drawn).
 ## A hull that is not listed (a small ship with a module gun) uses DEFAULT_TU.
-const HULL_TU := {"bomber": 1.7, "logistics": 1.9, "support": 1.7, "flak": 2, "ion": 1.9, "destroyer": 1.5, "battlecruiser": 0.95, "mothership": 0.5, "pd_tower": 11, "torp_tower": 5, "repair_bay": 7.5}
+## The Heavy Bomber's 1.3 draws its two heads the size of the Bomber's tail gun in world units (1.7 times 46 over 60, its longer length).
+const HULL_TU := {"bomber": 1.7, "bomber_heavy": 1.3, "logistics": 1.9, "support": 1.7, "flak": 2, "ion": 1.9, "destroyer": 1.5, "battlecruiser": 0.95, "mothership": 0.5, "pd_tower": 11, "torp_tower": 5, "repair_bay": 7.5}
 ## The turret size of a hull that is not in HULL_TU.
 const DEFAULT_TU := 1.8
 

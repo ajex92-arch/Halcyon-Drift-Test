@@ -17,10 +17,10 @@ extends RefCounted
 ## team can be behind at a time (D of one team is minus D of the other).
 ## The director is made once per match by ensure(), which also hooks it
 ## into the World's tick; it is kept in the World's meta "comeback_director".
-## When `banner` is true, it also tells both teams in the news feed when a
-## team becomes behind, and draws a gold ring around the structures that pay
-## extra (BountyRing). The words of the catch-up pay stay in `banner_line`;
-## they are not put on the gold banner (EconBanner).
+## When `banner` is true, it also draws a gold ring around the structures that
+## pay extra (BountyRing) and keeps the words of the catch-up pay in
+## `banner_line`; they are not put on the gold banner (EconBanner), and no news
+## line is sent (the help page explains the rule).
 ##
 ## WHO USES IT: ComebackBountiesFeature and CatchupFeature call ensure().
 ## They read d[team], is_behind() and bounty_structures().
@@ -62,8 +62,8 @@ const STRUCT_PER_TURRET := 75.0
 const STRUCT_CAP := 1000.0
 ## ...and at most this many for one team in one match.
 const TEAM_CAP := 4000.0
-## True = tell the players (news line, gold rings) and keep `banner_line`. Set
-## by the bounty feature; the catch-up feature leaves it off.
+## True = show the players the gold rings and keep `banner_line` (no news line
+## is sent). Set by the bounty feature; the catch-up feature leaves it off.
 var banner := false
 ## Seconds until the next once-a-second update.
 var _timer := 0.0
@@ -87,7 +87,7 @@ static func ensure(w: World) -> ComebackDirector:
 	return c
 
 
-## Turn on the news line and the gold rings (the bounty feature calls this).
+## Turn on the gold rings and the kept words (the bounty feature calls this).
 func enable_banner() -> void:
 	banner = true
 	if _ring == null and DisplayServer.get_name() != "headless":
@@ -125,7 +125,7 @@ func banner_text(team: int) -> String:
 	return "CATCH-UP PAY: %s are far behind. Each enemy turret or repair bay they destroy pays up to %s extra (%s left this match)." % [Rules.TEAM_NAMES[team], Util.money(STRUCT_CAP), Util.money(rest)]
 
 
-## The news line when team `team` has just become behind.
+## The words for team `team` having just become behind. No news line is sent; the checks read them.
 func news_text(team: int) -> String:
 	return "Catch-up pay: %s are far behind. Each enemy turret or repair bay they destroy now pays extra: at most 1,000 each and 4,000 a match." % Rules.TEAM_NAMES[team]
 
@@ -212,8 +212,7 @@ func update() -> void:
 				behind_until[team] = world.time + LINGER
 		else:
 			d_since[team] = -1.0
-	# Step 4: news line, catch-up words and rings, when asked for. The news line
-	# is sent when a team has just become behind.
+	# Step 4: catch-up words and rings, when asked for. No news line is sent.
 	if banner:
 		var text := ""
 		var changed := false
@@ -222,9 +221,6 @@ func update() -> void:
 				text = banner_text(team)
 			if is_behind(team) != bool(was_behind[team]):
 				changed = true
-				if is_behind(team):
-					if left(team) > 0.0:
-						Events.feed.emit(news_text(team), "info", -1)
 		banner_line = text
 		if changed and _ring != null:
 			_ring.queue_redraw()

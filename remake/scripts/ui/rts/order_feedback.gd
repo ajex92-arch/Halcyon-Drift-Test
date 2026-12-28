@@ -73,6 +73,10 @@ var _last_order := 0
 var _places := {}
 ## The tick _places is for.
 var _places_tick := -1
+## The answers of group_places() this tick.
+var _groups := {}
+## The tick _groups is for.
+var _groups_tick := -1
 
 
 ## The feedback of overlay `o`: made on first use and kept in the overlay's meta.
@@ -116,7 +120,10 @@ func _on_result() -> void:
 		var p: Variant = _target_point(world, o)
 		var subjects: Array = o.get("subjects", [])
 		if p != null and kind == OrderKinds.MOVE and str(o.get("target_kind", "")) == "point" and not subjects.is_empty():
-			p = shown_place(world, world.squads.get(int(subjects[0])), p)
+			# The ring stands where the first squadron named goes, in a group too.
+			var first: Squad = world.squads.get(int(subjects[0]))
+			if first != null:
+				p = _ring_place(world, o, first, p)
 		if p != null and now - _last_ring_ms >= RING_GAP_MS:
 			_last_ring_ms = now
 			rings.append({"p": p, "t0": now})
@@ -145,18 +152,102 @@ func _refused(world: World, now: int) -> void:
 		bads = [{"p": p, "t0": now}]
 
 
-## Where `rec` goes for a person's order to the point `p`: the free place the rule takes it to (SquadOrders.free_point()),
-## else `p`. Kept for one tick: the pause's line asks every frame.
-func shown_place(world: World, rec: Squad, p: Vector2) -> Vector2:
+## The places a person's one Move of squadrons `ids` to `p` would give (MovePlaces.preview(), which says what `queued`
+## and `prior` are; {} when that rule does not act), by squadron id. Kept for one tick, as shown_place() is: the pause's
+## lines ask every frame, the minimap at every redraw.
+func group_places(world: World, team: int, ids: Array, p: Variant, mass: bool, queued: bool = false, prior: Dictionary = {}) -> Dictionary:
+	if world.tick_count != _groups_tick:
+		_groups_tick = world.tick_count
+		_groups.clear()
+	var key := [team, ids.duplicate(), p, mass, queued, prior.duplicate()]
+	if not _groups.has(key):
+		_groups[key] = MovePlaces.preview(world, team, ids, p, mass, queued, prior)
+	return _groups[key]
+
+
+## Where `rec` goes for a person's order to the point `p`: the free place the rule takes it to (SquadOrders.order_places()),
+## else `p`. With the order `order` (and `prior`, as MovePlaces.preview()'s) the whole order is worked out, once; without
+## one the squadron is looked at alone, as for a plain Move. Kept for one tick: the pause's line asks every frame.
+func shown_place(world: World, rec: Squad, p: Vector2, order: Dictionary = {}, prior: Dictionary = {}) -> Vector2:
 	if rec == null or not SquadronThink.move_rules(world, rec.team):
 		return p
 	if world.tick_count != _places_tick:
 		_places_tick = world.tick_count
 		_places.clear()
-	var key := [p, rec.hull_id, rec.max_members, rec.formation]
+	var ids: Array = order.get("subjects", [rec.id])
+	var kind := str(order.get("kind", OrderKinds.MOVE))
+	var mass := _is_mass(order)
+	var queued := str(order.get("mode", "replace")) == "append"
+	var key := _places_key(p, ids, kind, mass, queued, prior)
 	if not _places.has(key):
-		_places[key] = SquadronThink.point_of(SquadOrders.free_point(world, Order.point(p), rec.hull_id, rec.max_members, rec.formation))
-	return _places[key]
+		_places[key] = SquadOrders.order_places(world, kind, ids, Order.point(p), mass, queued, prior)
+	return SquadronThink.point_of((_places[key] as Dictionary).get(rec.id, p))
+
+
+## Is the order `o` a mass order?
+static func _is_mass(o: Dictionary) -> bool:
+	return int((o.get("settings", {}) as Dictionary).get("mass", 0)) == 1
+
+
+## What shown_place() keeps an answer of a tick under.
+static func _places_key(p: Vector2, ids: Array, kind: String, mass: bool, queued: bool, prior: Dictionary) -> Array:
+	return [Order.point(p), ids.duplicate(), kind, mass, queued, prior.duplicate()]
+
+
+## Where the ring of the Move `o` to the clicked point `click` stands: where its first squadron `first` goes. What has just
+## been worked out is read, not worked out again: the order the squadron already holds, else the answer the pause's lines
+## keep for this tick; else only this squadron's place is asked (its pick of a road does not hang on the squadrons after
+## it). A group still asks the group's places.
+func _ring_place(world: World, o: Dictionary, first: Squad, click: Vector2) -> Vector2:
+	if str(first.order.get("kind", "")) == OrderKinds.MOVE and int(first.order.get("tick", -1)) == int(o.get("apply_tick", -2)):
+		return SquadronThink.point_of(first.order.get("target"))
+	var mass := _is_mass(o)
+	var queued := str(o.get("mode", "replace")) == "append"
+	var prior := _prior_before(world, o)
+	var ids: Array = o.get("subjects", [])
+	if int(o.get("seat", -1)) == Rules.ADMIRAL_SEAT:
+		var group := group_places(world, ov.team, ids, o.get("target"), mass, queued, prior)
+		if group.has(first.id):
+			return Vector2(group[first.id]["target"])
+	var key := _places_key(click, ids, OrderKinds.MOVE, mass, queued, prior)
+	if world.tick_count == _places_tick and _places.has(key):
+		return SquadronThink.point_of((_places[key] as Dictionary).get(first.id, click))
+	var alone := SquadOrders.order_places(world, OrderKinds.MOVE, [first.id], Order.point(click), mass, queued, prior)
+	return SquadronThink.point_of(alone.get(first.id, click))
+
+
+## What each squadron named by the order `o` is to get, by squadron id, when `o` is a Move or a Hold to a point: the
+## entries of MovePlaces.preview() for a Move that gives each its own place, else {"kind", "target"} with the free place
+## of a point in a rock (shown_place()). `prior` holds the orders as the ones given before `o` leave them
+## (MovePlaces.note()). {} for any other order. The pause's lines and the ring ask here.
+func order_entries(world: World, o: Dictionary, prior: Dictionary) -> Dictionary:
+	var kind := str(o.get("kind", ""))
+	var to: Variant = o.get("target")
+	if (kind != OrderKinds.MOVE and kind != OrderKinds.HOLD) or not (to is Vector2i or to is Vector2):
+		return {}
+	if kind == OrderKinds.MOVE and int(o.get("seat", -1)) == Rules.ADMIRAL_SEAT:
+		var group := group_places(world, int(o.get("team", -1)), o.get("subjects", []), to, int((o.get("settings", {}) as Dictionary).get("mass", 0)) == 1,
+				str(o.get("mode", "replace")) == "append", prior)
+		if not group.is_empty():
+			return group
+	var out := {}
+	for sid in o.get("subjects", []):
+		var rec: Squad = world.squads.get(int(sid))
+		if rec != null:
+			out[rec.id] = {"kind": kind, "target": Order.point(shown_place(world, rec, Vector2(to), o, prior))}
+	return out
+
+
+## The orders the squadrons will have when the order `o` lands: those of our team still waiting before it, noted
+## (MovePlaces.note()).
+func _prior_before(world: World, o: Dictionary) -> Dictionary:
+	var prior := {}
+	for earlier: Dictionary in world.orders.queue:
+		if int(earlier.get("id", 0)) == int(o.get("id", -1)):
+			break
+		if bool(earlier.get("human", false)) and int(earlier["team"]) == ov.team and int(earlier["apply_tick"]) > world.tick_count:
+			MovePlaces.note(world, prior, earlier, order_entries(world, earlier, prior))
+	return prior
 
 
 ## The centres of the squadrons that carry out noted order `l` now (see the top).

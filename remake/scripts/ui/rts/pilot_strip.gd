@@ -67,8 +67,10 @@ func _process(_dt: float) -> void:
 			layout_hud.layout.apply()
 
 
-## Sit centred under the top bar, however tall it is (the wave line, the difficulty word), and under the practice score
-## line while that shows. HudLayout.panel_top() leaves the same room over the big panels.
+## Sit centred under the top bar, however tall it is (the wave line, the difficulty word), and in a practice match under
+## the score line's place, shown or hidden behind a big panel, so the strip stays put. The box keeps a grown height once
+## it has been moved, so its height counts, not only the least it needs. HudLayout.panel_top() leaves the same room over
+## the big panels.
 func _place() -> void:
 	var hud := get_parent() as Hud
 	if hud == null or hud.top_bar == null:
@@ -76,8 +78,8 @@ func _place() -> void:
 	var bar := hud.top_bar.get_global_rect()
 	var y := bar.end.y
 	var score := hud.get_node_or_null("PracticeStatus") as Control
-	if score != null and score.visible:
-		y = maxf(y, score.get_global_rect().end.y)
+	if score != null:
+		y = maxf(y, bar.end.y + PracticeStatus.GAP + maxf(score.size.y, score.get_combined_minimum_size().y))
 	var want := Vector2(bar.position.x + (bar.size.x - size.x) * 0.5, y + GAP)
 	if position.distance_to(want) > 0.5:
 		position = want

@@ -688,6 +688,16 @@ static func _say_lost(w: World, rec: Squad) -> void:
 	OrderApply.file_event(w, Order.make(OrderKinds.ATTACK, rec.team, Rules.ADMIRAL_SEAT, true, {}, ids, "unit", target), "gone", "apply", {"lost": true, "own_end": true})
 
 
+## A Retreat that has just come off the waiting list starts as a plain one does, for a team under person_rules(): the old
+## route is forgotten and one "squadron_retreating" event is filed. Any other standing order or team: nothing.
+static func start_listed_retreat(w: World, rec: Squad) -> void:
+	if str(rec.order.get("kind", "")) != OrderKinds.RETREAT or not person_rules(w, rec.team):
+		return
+	DockRefit.forget_route(rec)
+	if w.events_rts != null:
+		w.events_rts.push({"kind": "squadron_retreating", "team": rec.team, "uid": 0, "data": {"squad": rec.id}})
+
+
 ## Start the first waiting order of `rec`'s list as the standing order, with the tick of now (so the next think sees a new order).
 ## An Attack entry whose unit is dead or gone is dropped (one "order_refused" event is filed, as the order queue files one, marked
 ## "own_end": not the human's input, Absence) and the next entry is tried in the same call.
@@ -702,6 +712,7 @@ static func _pop_entry(w: World, rec: Squad) -> void:
 				continue
 		next["tick"] = w.tick_count
 		rec.order = next
+		start_listed_retreat(w, rec)
 		return
 
 
@@ -726,6 +737,9 @@ static func _resolve(w: World, rec: Squad, guide: Ship) -> Dictionary:
 		OrderKinds.MOVE:
 			j["mode"] = "move"
 			j["anchor"] = point_of(rec.order.get("target"))
+			# A Move given to a group (MovePlaces) parks facing the group's direction, not the way each squadron came in.
+			if rec.order.has("face"):
+				j["heading"] = float(rec.order["face"])
 			return j
 		OrderKinds.HOLD:
 			j["mode"] = "hold"

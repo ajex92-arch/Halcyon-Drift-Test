@@ -1,7 +1,8 @@
 extends Node
-## WHAT THIS IS: the check of the attach points of both teams' drawings. Every hull of Ships.ORDER has, for each team, a list of named
-## points on its drawing: one for each slot of the hull except the ancient slot, named by the slot's own id (the gun slots' ids, util1,
-## util2, engine, reactor, shield, armour, active). The lists are the constants ATTACH of AurelianShapes (the amber team) and
+## WHAT THIS IS: the check of the attach points of both teams' drawings. Every hull of Ships.HANGAR_LIST (the ten of Ships.ORDER and the
+## two bomber hulls) has, for each team, a list of named points on its drawing: one for each slot of the hull except the ancient slot,
+## named by the slot's own id (the gun slots' ids, util1, util2, engine, reactor, shield, armour, active; a hull without one of these has
+## no such point). The lists are the constants ATTACH of AurelianShapes (the amber team) and
 ## CinderShapes (Vhorr, the red team). Nothing draws from them yet: they are data. It prints "attach_check: FAIL <what>" for each
 ## difference, one "attach_check: REACHED ..." line, then "attach_check: N checks, K failures" (and, only when K is 0,
 ## "attach_check: 0 failures").
@@ -9,13 +10,14 @@ extends Node
 ## HOW IT WORKS: it builds the normal match and freezes it, but it reads and changes no match state: it reads data tables and the
 ## prepared drawings (AurelianPaint, CinderPaint). The tables are read through the script's constant map, so the test runs on a game
 ## that has no such table yet (every check of the groups a, b, c, d, e and g is then red). EXPECTED_CHECKS is the number of checks
-## the run must make: (a) 20 + (b) 20 + (c) 20 + (d) 20 + (e) 10 + (f) 10 + (g) 2 = 102. A different count is itself a failure.
+## the run must make: (a) 24 + (b) 24 + (c) 24 + (d) 24 + (e) 12 + (f) 12 + (g) 2 = 122. A different count is itself a failure.
 ## (a) each table names exactly the slot ids of the hull, the ancient slot left out; (b) each gun or ordnance slot's point is at its
 ## mount's own place (the mount's offset in ships.gd over the hull's length over 36); (c) the engine point is the first engine light of
-## the drawing; (d) the six sockets inside the hull are present, exactly at the hull's middle (0, 0) and inside the outline; (e) the
+## the drawing; (d) the sockets inside the hull (those of the six that the hull has) are present, exactly at the hull's middle (0, 0)
+## and inside the outline; (e) the
 ## Aurelian drawing has a mount socket at the point of every turret or automatic gun slot; (f) a control that holds on the unchanged
 ## game: the slot ids of a hull are unique, the ancient slot is last, there is one gun slot for each mount and each gun slot's id is its
-## mount's own id (else "m" and its place in the list); (g) each table holds the ten hulls of Ships.ORDER.
+## mount's own id (else "m" and its place in the list); (g) each table holds the twelve hulls of Ships.HANGAR_LIST.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=attach_check
@@ -32,8 +34,8 @@ const INSIDE := ["reactor", "shield", "armour", "util1", "util2", "active"]
 const PLACE_SLACK := 0.01
 ## How far (design units) a drawn mount socket may be from a gun slot's point (as in the hull gallery).
 const SOCKET_SLACK := 0.3
-## How many checks one run must make (counted from this file: 20 + 20 + 20 + 20 + 10 + 10 + 2).
-const EXPECTED_CHECKS := 102
+## How many checks one run must make (counted from this file: 24 + 24 + 24 + 24 + 12 + 12 + 2).
+const EXPECTED_CHECKS := 122
 
 ## The running match (set by setup()).
 var world: World
@@ -104,10 +106,10 @@ func _slot_ids(hid: String) -> Array:
 	return out
 
 
-## Group (a): 20 checks. Each team's table names, for each hull, exactly the slot ids of the hull but the ancient one.
+## Group (a): 24 checks. Each team's table names, for each hull, exactly the slot ids of the hull but the ancient one.
 func _group_names() -> void:
 	for team: String in TEAMS:
-		for hid: String in Ships.ORDER:
+		for hid: String in Ships.HANGAR_LIST:
 			var have: Array = _att(team, hid).keys()
 			var want: Array = _slot_ids(hid)
 			have.sort()
@@ -115,10 +117,10 @@ func _group_names() -> void:
 			_expect(not have.is_empty() and have == want, "(a) %s %s names %s, wanted the slot ids %s" % [team, hid, str(have), str(want)])
 
 
-## Group (b): 20 checks. Each gun or ordnance slot's point is at its mount's own place: the mount's offset over (length / 36).
+## Group (b): 24 checks. Each gun or ordnance slot's point is at its mount's own place: the mount's offset over (length / 36).
 func _group_guns() -> void:
 	for team: String in TEAMS:
-		for hid: String in Ships.ORDER:
+		for hid: String in Ships.HANGAR_LIST:
 			var att := _att(team, hid)
 			var def: Dictionary = Ships.HULLS[hid]
 			var u := float(def["length"]) / 36.0
@@ -141,10 +143,10 @@ func _group_guns() -> void:
 			_expect(not att.is_empty() and bad.is_empty(), "(b) %s %s: gun slots not at their mount's own place: %s (%d points in the table)" % [team, hid, str(bad), att.size()])
 
 
-## Group (c): 20 checks. The engine point is the first engine light of the team's drawing.
+## Group (c): 24 checks. The engine point is the first engine light of the team's drawing.
 func _group_engine() -> void:
 	for team: String in TEAMS:
-		for hid: String in Ships.ORDER:
+		for hid: String in Ships.HANGAR_LIST:
 			var att := _att(team, hid)
 			var light := Vector3.ZERO
 			if team == "aurelian":
@@ -160,12 +162,13 @@ func _group_engine() -> void:
 			_expect(ok, "(c) %s %s: the engine point is %s, wanted the first engine light (%.3f, %.3f)" % [team, hid, str(got), light.x, light.y])
 
 
-## Group (d): 20 checks. The six sockets inside the hull are present, exactly at the hull's middle (0, 0) (the launch gate field INSIDE
-## SOCKETS = ORIGIN) and inside the team's outline.
+## Group (d): 24 checks. The sockets inside the hull that the hull has (of the six of INSIDE) are present, exactly at the hull's middle
+## (0, 0) (the launch gate field INSIDE SOCKETS = ORIGIN) and inside the team's outline.
 func _group_inside() -> void:
 	for team: String in TEAMS:
-		for hid: String in Ships.ORDER:
+		for hid: String in Ships.HANGAR_LIST:
 			var att := _att(team, hid)
+			var has_ids := _slot_ids(hid)
 			var outline := PackedVector2Array()
 			if team == "aurelian":
 				outline = PackedVector2Array(AurelianPaint.outline(hid))
@@ -173,6 +176,8 @@ func _group_inside() -> void:
 				outline = CinderPaint.hull(hid)["sil"]
 			var bad: Array[String] = []
 			for id: String in INSIDE:
+				if not has_ids.has(id):
+					continue
 				var got: Variant = att.get(id, null)
 				if got is Vector2 and (got as Vector2) == Vector2.ZERO and Geometry2D.is_point_in_polygon(got as Vector2, outline):
 					_reached["inside"] += 1
@@ -181,9 +186,9 @@ func _group_inside() -> void:
 			_expect(not att.is_empty() and bad.is_empty(), "(d) %s %s: inside sockets missing, off the middle (0, 0) or outside the outline: %s" % [team, hid, str(bad)])
 
 
-## Group (e): 10 checks. The Aurelian drawing has a mount socket within SOCKET_SLACK of the point of every turret or automatic gun slot.
+## Group (e): 12 checks. The Aurelian drawing has a mount socket within SOCKET_SLACK of the point of every turret or automatic gun slot.
 func _group_sockets() -> void:
-	for hid: String in Ships.ORDER:
+	for hid: String in Ships.HANGAR_LIST:
 		var att := _att("aurelian", hid)
 		var def: Dictionary = Ships.HULLS[hid]
 		var mounts: Array = def["mounts"]
@@ -212,11 +217,11 @@ func _group_sockets() -> void:
 		_expect(not att.is_empty() and bad.is_empty(), "(e) aurelian %s: turret or automatic slots with no drawn socket at their point: %s" % [hid, str(bad)])
 
 
-## Group (f): 10 checks, a control that holds on the unchanged game. The slot ids of a hull are unique, the ancient slot is last, the
+## Group (f): 12 checks, a control that holds on the unchanged game. The slot ids of a hull are unique, the ancient slot is last, the
 ## gun and ordnance slots are as many as the mounts and the i-th gun slot's id is the i-th mount's own id, else "m" and its place
 ## (the premise of group (b): the i-th gun slot is the i-th mount; the rule is the one of the slot comment in ships.gd).
 func _group_slots() -> void:
-	for hid: String in Ships.ORDER:
+	for hid: String in Ships.HANGAR_LIST:
 		var def: Dictionary = Ships.HULLS[hid]
 		var slots: Array = def["slots"]
 		var mounts: Array = def["mounts"]
@@ -236,12 +241,12 @@ func _group_slots() -> void:
 		_expect(seen.size() == slots.size() and String(last["kind"]) == "ancient" and guns == mounts.size() and ids_ok, "(f) control: %s has unique slot ids, the ancient slot last, one gun slot for each mount and each gun slot's id as its mount's own id (%d gun slots, %d mounts, ids in mount order: %s)" % [hid, guns, mounts.size(), str(ids_ok)])
 
 
-## Group (g): 2 checks. Each team's table holds exactly the ten hulls of Ships.ORDER.
+## Group (g): 2 checks. Each team's table holds exactly the twelve hulls of Ships.HANGAR_LIST.
 func _group_tables() -> void:
 	for team: String in TEAMS:
 		var tab: Dictionary = _tables[team]
 		var have: Array = tab.keys()
-		var want: Array = Ships.ORDER.duplicate()
+		var want: Array = Ships.HANGAR_LIST.duplicate()
 		have.sort()
 		want.sort()
-		_expect(have == want, "(g) %s table holds the hulls %s, wanted the ten of Ships.ORDER" % [team, str(have)])
+		_expect(have == want, "(g) %s table holds the hulls %s, wanted the twelve of Ships.HANGAR_LIST" % [team, str(have)])

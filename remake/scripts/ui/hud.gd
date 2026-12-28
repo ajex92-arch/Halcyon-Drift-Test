@@ -49,6 +49,9 @@ extends Control
 ##   WingStrip   a child of ShipStatus, just above it: the pilot's wing, one chip
 ##               for each wingman and a Wing button (WingStrip; made in code by
 ##               setup(); hidden without a wing)
+##   WingCall    a child of ShipStatus: a small "Call" button in the wing strip's line that opens one
+##               button for each wingman a flying pilot may call out (WingCall; made in code by
+##               setup(); hidden unless the wing shop is open and a place is empty)
 ##   SeatBar     right of ShipStatus: the block of buttons that are click twins of keys
 ##               (Dock, Hangar, Scores or Board, Centre or Camera, Assist, Help, Menu;
 ##               SeatBar; made in code by setup())
@@ -169,6 +172,8 @@ var layout: HudLayout
 var router: HudInput
 ## The pilot's wing strip above the ship readout (a child of the readout; hidden without a wing).
 var wing_strip: WingStrip
+## The wing shop's call buttons above the wing strip (WingCall, a child of the readout).
+var wing_call: WingCall
 ## The block of buttons right of the ship readout (SeatBar: Dock, Hangar, Scores or Board, Centre or Camera, Assist, Help, Menu).
 var seat_bar: SeatBar
 ##The pilot's order wheel (hidden until the order key is held or the Wing button is clicked).
@@ -258,6 +263,9 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	wing_strip = WingStrip.new()
 	status.add_child(wing_strip)
 	wing_strip.setup(self)
+	wing_call = WingCall.new()
+	status.add_child(wing_call)
+	wing_call.setup(self)
 	# The seat bar (the button block right of the readout) and the readout's and the gear slots' clicks go
 	# through the router. The bar is made before the order wheel, so the wheel draws over it.
 	status.hud = self
@@ -338,10 +346,12 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 	Events.ship_abandoned.connect(feed.on_ship_abandoned)
 	Events.turret_destroyed.connect(feed.on_turret_destroyed)
 	Events.site_state_changed.connect(feed.on_site_state)
+	Events.post_state_changed.connect(feed.on_post_state)
 	Events.research_done.connect(feed.on_research_done)
 	Events.facility_done.connect(feed.on_facility_done)
 	Events.credits_earned.connect(me_panel.on_credits)
 	Events.respawned.connect(_on_respawned)
+	Events.jump_called_off.connect(_on_jump_called_off)
 	Events.admiral_result.connect(_on_admiral_result)
 	Events.rts_event.connect(_on_rts_event)
 	Events.match_over.connect(_on_match_over)
@@ -350,7 +360,8 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 		_open_hangar()
 		show_launch_hint()
 	elif world.human_role == "admiral":
-		toast("You command %s. %s opens the Admiral board; %s explains everything." % [Rules.TEAM_DISPLAY[world.human_team], KeyMapText.key_of("admiral_board"), KeyMapText.key_of("help")])
+		var help_key := KeyMapText.key_for("help", self)
+		toast("You command %s. %s opens the Admiral board%s." % [Rules.TEAM_DISPLAY[world.human_team], KeyMapText.key_of("admiral_board"), "; %s explains everything" % help_key if help_key != "" else ""])
 	_refresh()
 
 
@@ -358,7 +369,8 @@ func setup(w: World, match_series: MatchSeries = null) -> void:
 func show_launch_hint() -> void:
 	if world.human_role != "pilot":
 		return
-	_launch_hint = "Pick a ship in the hangar and launch. %s explains everything." % KeyMapText.key_of("help")
+	var help_key := KeyMapText.key_for("help", self)
+	_launch_hint = "Pick a ship in the hangar and launch.%s" % (" %s explains everything." % help_key if help_key != "" else "")
 	if not _in_space():
 		toast(_launch_hint)
 
@@ -609,6 +621,18 @@ func _on_respawned(p: RefCounted) -> void:
 		feed.last_cause = ""
 
 
+## A person's jump was called off and they are docked again (Events.jump_called_off): the hangar of this screen's own seat
+## opens again, as it was before the jump closed it (beside the death card, as at a respawn). Not while anything else is up:
+## a panel, the note box, a pause or a surrender vote. A pilot's seat only: the Admiral has the pop-up and the banner, and
+## an opened hangar would hide the command view and drop its picked build row.
+func _on_jump_called_off(p: RefCounted) -> void:
+	if p != world.human or world.human_role != "pilot" or _any_panel_open() or _note_is_open() or get_tree().paused:
+		return
+	var surrender := world.features.get("surrender") as SurrenderFeature
+	if surrender == null or not surrender.human_vote_open():
+		_open_hangar()
+
+
 ## One of an Admiral's orders was carried out (`ok`) or refused. Only the
 ## human Admiral (the one of the human's team) gets a pop-up: the RESULT_OK text
 ## when it worked, or the reason (`message`) when it didn't. A refused order of the Deputy pops nothing up.
@@ -646,6 +670,7 @@ func _on_match_over(winner: int, reason: String) -> void:
 func _process(dt: float) -> void:
 	if world == null:
 		return
+	panels.take_stop_pause()
 	toast_box.tick(dt)
 	if _launch_hint != "" and _in_space():
 		toast_box.drop(_launch_hint)
@@ -673,7 +698,7 @@ func life_tick(_dt: float) -> void:
 		ship = h.ship
 	# The times of the breaches are kept for the death card in a replay too; only the warnings stay silent there.
 	life_watch.note(ship)
-	if world.human_role == "spectator" or world.orders.replaying or world.orders.replaying_ai:
+	if world.human_role == "spectator" or world.orders.playing_back() or world.orders.replaying_ai:
 		ship = null
 	life_watch.tick(ship, self)
 
@@ -781,11 +806,14 @@ func _refresh() -> void:
 	status.visible = ship != null
 	status.set_ship(ship)
 	wing_strip.refresh()
+	wing_call.refresh()
 	seat_bar.refresh()
 	death_card.refresh()
 	# Step 3: gear slots for pilots (and for an Admiral flying a ship).
 	slots.slots_box.visible = h != null and (world.human_role == "pilot" or ship != null)
-	slots.refresh_keys(world.human_role, h != null and Squads.lead_record(world, h.team, h.slot) != null)
+	# (The wing orders' key is named only while a wingman is left: a sale or a loss keeps the wing's record.)
+	var wing_lead: Squad = Squads.lead_record(world, h.team, h.slot) if h != null else null
+	slots.refresh_keys(world.human_role, wing_lead != null and Squads.wing_alive(world, wing_lead.wing_id))
 	# Step 4: move the pieces out of each other's way (after step 2, which
 	# may have shown the ship readout again).
 	layout.apply()

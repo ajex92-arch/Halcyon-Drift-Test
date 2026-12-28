@@ -199,8 +199,9 @@ func pick_target(ship: Ship, r: float) -> Unit:
 				# (hull and shields together: the hull alone stays at 100%
 				# until the shields are gone).
 				s += 200.0 - (1.0 - u.total_frac()) * 600.0
-				# A pilot that is overloaded or venting cannot fire back: prize it.
-				if u is Ship and (u as Ship).systems_off():
+				# A pilot that is overloaded or venting cannot fire back: prize it. With the energy pools: one whose shields are
+				# off (their Vent switches nothing off).
+				if u is Ship and ((u as Ship).systems_off() or ((u as Ship).pools != null and (u as Ship).shields.dark)):
 					s -= float(PilotVentRules.row(brain.profile)["target_bonus"])
 				# Much bigger hulls (2+ size classes up) are a poor match,
 				# unless our weapons are made for them.

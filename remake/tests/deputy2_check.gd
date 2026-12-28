@@ -57,16 +57,22 @@ func setup(w: World) -> void:
 func _run() -> void:
 	var hold: Variant = Game.variants.get("order_hold", "")
 	Game.variants["order_hold"] = "on"
+	# r1 to r4, and m1, need a Deputy that holds the person's first item: the rule before "deputy_own".
+	var own: Variant = Game.variants.get("deputy_own", "")
+	Game.variants["deputy_own"] = "off"
 	_resume_case()
 	_resume_and_hold_case()
 	_own_hold_case()
+	Game.variants["deputy_own"] = own
 	_repeat_case("p1 the Deputy's repeat goes off with it", -1, -1, 0)
 	_back_by_order_case()
 	_repeat_case("p3 a repeat the person left on stays", 1, -1, 1)
 	_repeat_case("p4 a repeat the person turned on beside the Deputy stays", -1, 1, 1)
 	var dir := MatchRecorder.folder()
 	DirAccess.make_dir_recursive_absolute(dir)
+	Game.variants["deputy_own"] = "off"
 	_playback_case(dir.path_join("deputy2_m1.log"))
+	Game.variants["deputy_own"] = own
 	_off_beside_case()
 	_turned_on_again_case()
 	_off_on_return_case()
@@ -75,7 +81,9 @@ func _run() -> void:
 	_theirs_case("t1b the same when the Deputy took the seat on its own", true)
 	_own_at_target_case()
 	Game.variants["order_hold"] = "off"
+	Game.variants["deputy_own"] = "off"
 	_old_rules_case()
+	Game.variants["deputy_own"] = own
 	_old_rules_repeat_case()
 	_old_rules_target_case()
 	Game.variants["order_hold"] = hold

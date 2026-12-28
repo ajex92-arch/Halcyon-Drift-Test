@@ -15,10 +15,13 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai
-##   --force-hud --seed=7 --map=standard --test=dronesend1_check
+##   --force-hud --seed=7 --map=trace --test=dronesend1_check
+## The drawn map (Halcyon Trace) has no shared ore field, so the check makes one on each side before the cases.
 ##
 ## WHO USES IT: main.gd loads it for --test=dronesend1_check.
 
+## A shared ore field for a map that has none.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 ## The window size the screen cases run at.
 const WINDOW := Vector2i(1280, 720)
 ## A screen point no panel covers.
@@ -64,9 +67,22 @@ func _process(_dt: float) -> void:
 		get_tree().quit()
 
 
+## The drawn map has no shared ore field: make one of team 0's own fields and its partner on team 1's side shared
+## (tests/lib/shared_site.gd), so that each team keeps three fields of its own. A map with a shared node is left as it is.
+func _make_shared() -> void:
+	if SharedSite.has_shared(world):
+		return
+	var mine: ResourceNode = SharedSite.own_fields(world, 0).back()
+	var other := SharedSite.partner_of(world, mine)
+	SharedSite.make(mine)
+	SharedSite.make(other)
+	print("dronesend1_check: INFO map %s, made shared: %s and %s" % [str(Game.opt("map")), mine.node_id, other.node_id])
+
+
 ## Pick the mode of this run, run it, print the total and quit.
 func _run() -> void:
 	await get_tree().physics_frame
+	_make_shared()
 	for n: ResourceNode in world.nodes:
 		if n.ore.size() == 0:
 			continue
@@ -871,6 +887,15 @@ func _case_c14() -> void:
 	_case("c14", none and one and two, arrived, "no dry line", "none %s one %s two %s; %s" % [none, one, two, " / ".join(words.map(func(w: String) -> String: return w.replace("\n", " | ")))])
 
 
+## How far down the screen a field stands for c15 and c16 where the box belongs at the right edge: 420, or just above the
+## minimap where that reaches higher (the drawn map is square, so its minimap is taller than the old map's and covers 420,
+## and a click there would never reach the field).
+func _over_minimap() -> float:
+	var y := minf(420.0, hud.minimap.get_global_rect().position.y - 20.0)
+	print("dronesend1_check: INFO the minimap starts %d down the screen, the production panel ends %d down, the field stands %d down" % [int(hud.minimap.get_global_rect().position.y), int(view.prod.get_global_rect().end.y), int(y)])
+	return y
+
+
 ## c15: the box stands beside the field, clear of its edge, at the right or else at the left; its top and its buttons stay
 ## where they are when warning lines come; a double-click's second press in it does nothing, a plain press does.
 func _case_c15() -> void:
@@ -880,10 +905,11 @@ func _case_c15() -> void:
 	Game.fog_off = true
 	var sides: Array = []
 	var near := 0
+	var down := _over_minimap()
 	for x: float in [420.0, 1000.0]:
 		view.overlay.set("drone_node", "")
-		# 420 down the screen: under the production panel and over the minimap.
-		await _look_at(f.global_position, Vector2(x, 420.0))
+		# `down` the screen: under the production panel and over the minimap.
+		await _look_at(f.global_position, Vector2(x, down))
 		var mid := _screen(f.global_position)
 		near += 1 if absf(mid.x - x) < 80.0 else 0
 		_click(mid)
@@ -944,7 +970,7 @@ func _case_c16() -> void:
 	_free_all(f)
 	var met := 0
 	var bad: Array = []
-	for spot: Vector2 in [Vector2(760.0, 560.0), Vector2(760.0, 200.0), Vector2(130.0, 400.0), Vector2(1220.0, 420.0)]:
+	for spot: Vector2 in [Vector2(760.0, 560.0), Vector2(760.0, 200.0), Vector2(130.0, 400.0), Vector2(1220.0, _over_minimap())]:
 		view.overlay.set("drone_node", "")
 		await _look_at(f.global_position, spot)
 		var mid := _screen(f.global_position)
@@ -990,6 +1016,18 @@ func _case_c17() -> void:
 			"home %s (%s) mine %s (%s) computer's turns %s" % [home, d[0].state, mine, d[1].state, turned])
 
 
+## A place `far` from field `f` with open ground there and a clear straight way to the field: the first of sixteen
+## directions, east first. (On the drawn map the place 2,400 east of the first field is inside a rock.)
+func _clear_from(f: ResourceNode, far: float) -> Vector2:
+	for k in 16:
+		var p := f.global_position + Vector2.from_angle(TAU * float(k) / 16.0) * far
+		if not world.asteroids.blocked(p, 60.0) and not world.asteroids.segment_blocked(p, f.global_position):
+			print("dronesend1_check: INFO the sent drone starts at %s, %d from the field" % [str(p), int(p.distance_to(f.global_position))])
+			return p
+	print("dronesend1_check: INFO no clear place %d from the field, the sent drone starts east of it" % int(far))
+	return f.global_position + Vector2(far, 0.0)
+
+
 ## c18: a drone a person sent to a dry field flies there, waits at its edge on the same route and mines when a rock holds
 ## ore again. A released one leaves. On a computer's team such a drone stays as before.
 func _case_c18() -> void:
@@ -999,7 +1037,7 @@ func _case_c18() -> void:
 	var saved := f.ore.duplicate()
 	_drain(f)
 	var d := _drones()[0]
-	_put(d, f.global_position + Vector2(2400.0, 0.0), "", "", "idle")
+	_put(d, _clear_from(f, 2400.0), "", "", "idle")
 	world.orders.submit(Order.make(OrderKinds.DRONE_SEND, 0, Rules.ADMIRAL_SEAT, true, {"node": f.node_id}, [], "unit", d.uid))
 	await _carry_out()
 	var arrived := await _fly_to_wait(f, d)

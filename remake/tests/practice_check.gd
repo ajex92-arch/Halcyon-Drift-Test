@@ -44,6 +44,7 @@ func setup(w: World) -> void:
 	_check_flag_and_choices()
 	_check_open_classes()
 	_check_drones()
+	_check_stopped_playback()
 	await _check_drawing()
 	await _check_trials()
 	_finish()
@@ -342,6 +343,26 @@ func _check_drones() -> void:
 		Events.credits_earned.disconnect(_on_paid)
 		_check("practice: a destroyed drone pays nothing (earned, purse, both treasuries, kills)", h.earned == earned and h.credits == credits and p.teams[0].treasury == treasury[0] and p.teams[1].treasury == treasury[1] and h.kills == kills and _paid_events == 0, "%d payments" % _paid_events)
 	_drop(p)
+
+
+## A playback that stopped before the range's first tick (OrderQueue.stop_replay_if_due() leaves `replaying` set and
+## sets `_replay_stopped`) is a live match: the Freeze waves the player left on comes back as an order.
+func _check_stopped_playback() -> void:
+	var frozen := Game.practice_frozen
+	var no_cd := Game.practice_no_cd
+	Game.practice_frozen = true
+	Game.practice_no_cd = false
+	var p := _build(true, "nobody")
+	Game.world = p
+	p.orders.replaying = true
+	p.orders.set("_replay_stopped", true)
+	_step(p, 5)
+	_check("practice: after a playback stopped, the Freeze waves left on is sent", p.minion_director.frozen, "waves frozen %s" % p.minion_director.frozen)
+	p.orders.replaying = false
+	p.orders.set("_replay_stopped", false)
+	_drop(p)
+	Game.practice_frozen = frozen
+	Game.practice_no_cd = no_cd
 
 
 ## The drawing commands one drone of kind `id` costs in a frame, counted from the code of

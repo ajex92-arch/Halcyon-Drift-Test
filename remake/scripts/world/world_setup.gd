@@ -10,8 +10,8 @@ extends RefCounted
 ##      the launch options --slow and --fast (WorldSpeed), and start with no tuned numbers
 ##      and no usage counts (Game.tunables, Game.usage), so nothing is left
 ##      over from an earlier match.
-##   2. Pick the map (the launch option --map; the standard map without it), build
-##      it (MapBuilder) and the asteroid rocks, and close the
+##   2. Pick the map (the launch option --map; read_map_option() says what each
+##      value plays), build it (MapBuilder) and the asteroid rocks, and close the
 ##      tight gaps between rocks that a ship could wedge itself in
 ##      (AsteroidField.seal_tight_gaps()).
 ##   3. Make the game systems: the two spatial hashes, vision,
@@ -52,19 +52,35 @@ const MOTHERSHIP_SCENE := preload("res://scenes/entities/mothership.tscn")
 const NODE_SCENE := preload("res://scenes/entities/resource_node.tscn")
 
 
+## The drawn map's id (Halcyon Trace): what a --map value that cannot be used plays.
+const DRAWN_MAP := "trace"
+
+
 ## The map that the launch option --map asks for, as {"plan": MapPlan or null, "why":
-## String}. An absent option (null), "" and "standard" ask for the standard map: plan
-## null and an empty reason. Any other value must be a short lower-case id
-## (MapPlan.ID_PATTERN) and name a sound map file, data/maps/<id>.json: then the
-## plan comes back; an id that does not fit the pattern, a file that is not there
-## and a file MapPlan refuses give plan null and a one-line reason (build() prints
-## it and plays the standard map, so a typo never blanks a match).
+## String, "id": String}. An absent option (null), "" and "standard" ask for the old
+## standard map (the switch "standard", for developers): plan null, an empty reason, id
+## "standard". Any other value must be a short lower-case id (MapPlan.ID_PATTERN) and
+## name a sound map file, data/maps/<id>.json: then the plan and the id come back. An id
+## that does not fit the pattern, a file that is not there and a file MapPlan refuses
+## give the drawn map's plan and id with a one-line reason (build() prints it), so a typo
+## never blanks a match. Only when the drawn map's own file is refused too: plan null and
+## id "standard" (build() then plays the standard map and reports an error).
 static func read_map_option(value: Variant) -> Dictionary:
 	if value == null:
-		return {"plan": null, "why": ""}
+		return {"plan": null, "why": "", "id": "standard"}
 	var id := str(value)
 	if id == "" or id == "standard":
-		return {"plan": null, "why": ""}
+		return {"plan": null, "why": "", "id": "standard"}
+	var asked := _load_map(id)
+	if asked["plan"] != null:
+		return {"plan": asked["plan"], "why": "", "id": id}
+	var drawn := _load_map(DRAWN_MAP)
+	return {"plan": drawn["plan"], "why": asked["why"], "id": DRAWN_MAP if drawn["plan"] != null else "standard"}
+
+
+## The plan of the map file data/maps/<id>.json as {"plan": MapPlan or null, "why":
+## String}; the reason is one line and empty when the plan is there.
+static func _load_map(id: String) -> Dictionary:
 	var re := RegEx.new()
 	re.compile(MapPlan.ID_PATTERN)
 	if re.search(id) == null:
@@ -78,6 +94,11 @@ static func read_map_option(value: Variant) -> Dictionary:
 	return {"plan": r["plan"], "why": ""}
 
 
+## The match is over: the energy pools' keys go (no ship takes another tick).
+static func _pools_keys_off(_winner: int, _reason: String) -> void:
+	KeyMap.set_pools(false)
+
+
 ## Build the match into world `w`. `role` is what the human plays:
 ## "pilot" | "admiral" | "spectator".
 static func build(w: World, role: String) -> void:
@@ -89,6 +110,11 @@ static func build(w: World, role: String) -> void:
 	w.human_team = Rules.HALCYON if role == "spectator" else Game.human_team
 	w.viewer_team = -1 if role == "spectator" else w.human_team
 	Game.world = w
+	# Energy pools: E and Q raise and lower instead of sliding, for this world only (the World puts the keys back when
+	# it leaves the tree, and the end of the match does too).
+	KeyMap.set_pools(role != "spectator" and Game.variant_for(w.human_team, "energy_pools") == "on")
+	if not Events.match_over.is_connected(_pools_keys_off):
+		Events.match_over.connect(_pools_keys_off)
 	# The world speed: normal, unless the launch option --slow=<0.05 to 1> asks
 	# for a slowed match from the start (a test option; WorldSpeed).
 	if Game.opt("slow") != null:
@@ -107,8 +133,11 @@ static func build(w: World, role: String) -> void:
 	# never kept (the plan is static and survives a restart).
 	var choice := read_map_option(Game.opt("map"))
 	if str(choice["why"]) != "":
-		print("map option refused: %s" % str(choice["why"]))
-		push_error("map option refused: %s" % str(choice["why"]))
+		if choice["plan"] != null:
+			print("map: %s; playing Halcyon Trace" % str(choice["why"]))
+		else:
+			print("map option refused: %s" % str(choice["why"]))
+			push_error("map option refused: %s" % str(choice["why"]))
 	if choice["plan"] != null:
 		MapLayout.use_plan(choice["plan"])
 	else:

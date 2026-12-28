@@ -3,7 +3,8 @@ extends RefCounted
 ## WHAT THIS IS: the shop list of ship modules: add-on parts that make one
 ## ship better (more hull, faster engines, stronger guns, ...). Ship
 ## modules: up to 2 per ship, bought with the ship, lost when the ship
-## dies, swappable while docked or inside a friendly repair bay's radius.
+## dies (with the switch kept_parts on a paid part stays the pilot's for
+## ships of that size: KeptParts), swappable while docked.
 ##
 ## HOW IT WORKS: MODULES is a dictionary (a lookup table): module id -> its
 ## facts. Stats use the same keys as pilot gear (items.gd) and are summed by
@@ -38,8 +39,8 @@ const ORDER := ["plating", "engines", "weapons", "shield_booster", "capacitor", 
 ## The price multiplier by the hull's size class (small, medium, large,
 ## capital): a module costs 1.6x on a corvette and 4x on a capital ship.
 const PRICE_MUL := [1.0, 1.6, 2.5, 4.0]
-## The most modules one ship can carry.
-const MAX_PER_SHIP := 2
+## The most modules one ship can carry. A variable only so that a check can set another limit and put it back.
+static var MAX_PER_SHIP := 2
 
 ## Every module: module id -> its facts (the fields are explained above).
 const MODULES := {

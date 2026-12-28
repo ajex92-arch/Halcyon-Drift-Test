@@ -11,7 +11,7 @@ extends Node
 ## "frimend3_check: <n> checks, <k> failures" and, only when k is 0, "frimend3_check: 0 failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai --force-hud --seed=7 --map=standard --test=frimend3_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai --force-hud --seed=7 --map=trace --test=frimend3_check
 ##
 ## WHO USES IT: main.gd loads it for --test=frimend3_check (it calls setup()); the lead's check list runs it.
 

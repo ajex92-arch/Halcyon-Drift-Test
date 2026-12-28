@@ -11,6 +11,11 @@ extends Node
 
 ## How many cases one run makes.
 const EXPECTED := 32
+## The headings of the start screen's rows, top to bottom.
+const HEADINGS := ["DIFFICULTY", "TEAM", "WINGMEN", "COMPUTER", "PRACTICE"]
+## The settings of Game that use_remembered_hud() loads: they are put back after the start screen is built.
+const HUD_SETTINGS := ["return_flash", "minimap_pct", "win_odds", "speed_zoom", "pilot_follow", "ring_preset", "card_preset",
+		"practice_panel_open", "practice_frozen", "practice_no_cd", "ring_parts_off"]
 
 ## The running match (set by setup()).
 var world: World
@@ -112,15 +117,8 @@ func _start_cases() -> void:
 			and pilot.contains("parts and pilot gear") and pilot.contains("while you're alive") and not pilot.contains("modules"),
 			"A1 start screen: [%s] [%s] [%s]" % [head, admiral, pilot])
 
-	var label: String = StartScreen.MAP_LABELS["trace"]
-	var tips: Array = [String(StartScreen.MAP_TIPS["standard"]), String(StartScreen.MAP_TIPS["trace"])]
-	_word("A.30", label)
-	var ok := label == "Halcyon Trace (default)" and Rules.display_label(label) == label
-	for tip: String in tips:
-		_word("A.30", tip)
-		ok = ok and tip.contains("Halcyon Trace") and tip.contains("by default") and not tip.contains("New map") and not tip.contains("every launch") \
-				and Rules.display_label(tip) == tip
-	_expect(ok, "A2 map words: [%s] %s, shown [%s]" % [label, str(tips), Rules.display_label(label)])
+	var no_map := _map_row_left()
+	_expect(no_map.is_empty(), "A2 no map pick: " + "; ".join(PackedStringArray(no_map)))
 
 	hud._close_others(null)
 	hud._toggle_pause_menu()
@@ -132,6 +130,48 @@ func _start_cases() -> void:
 	_word("A.32", restart)
 	_word("A.32", back)
 	_expect(restart.contains("same role") and back.contains("pick a role"), "A3 pause questions: [%s] [%s]" % [restart, back])
+
+
+## A2: what is left of a map pick on the start screen, added to the tree so that every row is built, hidden nodes read too:
+## no "MAP" label, no button that names a map, one "Standard" button (the COMPUTER row's), the row headings exactly those of
+## HEADINGS and no Game.choose_map. The screen reads no remembered pick of this computer (each is marked settled first) and
+## the HUD settings it reads all the same are put back.
+func _map_row_left() -> Array:
+	var bad := []
+	if Game.has_method("choose_map"):
+		bad.append("Game has a choose_map")
+	var settled := ["_difficulty_open", "_team_open", "_unlock_open", "_fog_off_open", "_test_wing_open", "_cpu_wings_open", "_keys_open"]
+	var keep := {}
+	for name_: String in settled + HUD_SETTINGS:
+		keep[name_] = Game.get(name_)
+	for name_: String in settled:
+		Game.set(name_, false)
+	var screen: StartScreen = (load("res://scenes/ui/start_screen.tscn") as PackedScene).instantiate()
+	add_child(screen)
+	var standard := []
+	for n: Node in screen.find_children("*", "", true, false):
+		if n is Label and (n as Label).text == "MAP":
+			bad.append("there is a MAP label")
+		if n is Button:
+			var text: String = (n as Button).text
+			_word("A.30", text)
+			if text == "Standard":
+				standard.append(n)
+			elif text.contains("Halcyon Trace"):
+				bad.append("there is a MAP button: " + text)
+	var profiles: Dictionary = screen.get("_profile_buttons")
+	if standard.size() != 1 or standard[0] != profiles.get("standard"):
+		bad.append("%d buttons read Standard, want one, the COMPUTER row's" % standard.size())
+	var headings := []
+	for row: Node in screen.get_node("Scroll/Center/Card/Col").get_children():
+		if row is HBoxContainer and row.get_child_count() > 0 and row.get_child(0) is Label:
+			headings.append((row.get_child(0) as Label).text)
+	if headings != HEADINGS:
+		bad.append("the row headings are %s, want %s" % [str(headings), str(HEADINGS)])
+	screen.free()
+	for name_: String in keep:
+		Game.set(name_, keep[name_])
+	return bad
 
 
 ## A4, A6, A7: the hangar's ship-change line, the gear cards' words and the Parts tab's words.
