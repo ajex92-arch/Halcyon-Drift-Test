@@ -90,7 +90,7 @@ static func retreat_anchor(w: World, rec: Squad, guide: Ship) -> Vector2:
 static func plan_route(w: World, rec: Squad, guide: Ship, dock: Vector2) -> void:
 	var e := rec.engine
 	e["route_t"] = w.tick_count
-	var path := JungleRoads.path(guide, guide.global_position, dock, PilotAI.level_of(guide), guide.radius, PackedInt32Array(), -1.0, "dock")
+	var path := w.map.route.path_level(guide.global_position, dock, PilotAI.level_of(guide), guide.radius)
 	if path.is_empty():
 		e["route"] = []
 		e["route_i"] = 0

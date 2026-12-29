@@ -125,13 +125,19 @@ static func first_target(s: Dictionary) -> Variant:
 # --- handlers -------------------------------------------------------------------------
 
 ## PRODUCE: put the ships in the list. With a `repeat` setting the hull's repeat is set
-## too. Returns "" (the checker has run).
+## too, but a person's plain buy (`repeat` 0) leaves a Repeat of theirs on, set with the
+## row's button or with a buy (the rule "buy_repeat"). What such a plain buy adds is marked
+## "once": it is built one time, and the items already on repeat go on alone. Returns ""
+## (the checker has run).
 static func handle_produce(w: World, o: Dictionary) -> String:
 	var s: Dictionary = o["settings"]
 	var p := _prod(w, o)
 	var hull := str(s["hull"])
-	p.add_ship(hull, int(s["count"]), int(o["seat"]), str(s.get("rally", "mothership")), int(s.get("rx", 0)), int(s.get("ry", 0)), int(s.get("fire", 0)), int(s.get("move", 1)))
-	if s.has("repeat"):
+	var stays := bool(o.get("human", false)) and s.has("repeat") and int(s["repeat"]) == 0 and int(p.repeat.get(hull, 0)) == 1 and int(p.repeat_person.get(hull, 0)) == 1 and Game.variant("buy_repeat") != "off"
+	var item := p.add_ship(hull, int(s["count"]), int(o["seat"]), str(s.get("rally", "mothership")), int(s.get("rx", 0)), int(s.get("ry", 0)), int(s.get("fire", 0)), int(s.get("move", 1)))
+	if stays:
+		item["once"] = true
+	elif s.has("repeat"):
 		p.set_repeat(hull, int(s["repeat"]) == 1)
 		if bool(o.get("human", false)):
 			p.repeat_person[hull] = int(s["repeat"])
@@ -141,9 +147,23 @@ static func handle_produce(w: World, o: Dictionary) -> String:
 	return ""
 
 
-## CANCEL: cancel the item (a started build gives back all it paid).
+## CANCEL: cancel the item (a started build gives back all it paid). A person who cancels a hull's last ship item in the
+## list takes its Repeat off with it (the rule "buy_repeat"): with no row there is no button to switch it off.
 static func handle_cancel(w: World, o: Dictionary) -> String:
-	return _prod(w, o).cancel(str(o["target"]))
+	var p := _prod(w, o)
+	var it := p.find(str(o["target"]))
+	var said := p.cancel(str(o["target"]))
+	if said != "" or it.is_empty() or it["kind"] != Production.SHIP or bool(it.get("refit", false)) or not bool(o.get("human", false)) or Game.variant("buy_repeat") == "off":
+		return said
+	var hull := str(it["what"])
+	for other: Dictionary in p.items:
+		if other["kind"] == Production.SHIP and str(other["what"]) == hull and not bool(other.get("refit", false)):
+			return said
+	p.repeat_person.erase(hull)
+	# Beside a working deputy it stays off, as after the row's button (handle_set_repeat()).
+	if w.admiral_ai[int(o["team"])] != null and Game.variant("order_hold") != "off":
+		p.repeat_barred[hull] = true
+	return p.set_repeat(hull, false)
 
 
 ## MOVE_ITEM: move the item one place up (dir -1) or down (dir 1).

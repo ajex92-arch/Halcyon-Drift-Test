@@ -40,20 +40,12 @@
     {"id": "h_j3", "name": "Halcyon Jungle 3", "kind": "jungle_team", "lane": "mid", "quad": "bl", "pos": [22520, 28860], "value_milli": 1000, "slots": 1, "gate": "e_11", "ore_moves": [[22731, 28807, 22830, 28820]]},
     {"id": "h_j4", "name": "Halcyon Jungle 4", "kind": "jungle_team", "lane": "bot", "quad": "bl", "pos": [27720, 37320], "value_milli": 1000, "slots": 1, "gate": "e_03"}
   ],
-  "home_fields": [
-    {"id": "h_w1", "name": "Halcyon Wall West", "pos": [900, 41000], "rocks": [[750, 40910, 60], [1040, 41110, 55]]},
-    {"id": "h_w2", "name": "Halcyon Wall South", "pos": [3600, 43700], "rocks": [[3450, 43640, 55], [3740, 43790, 60]]}
-  ],
   "camps": [
     {"id": "tl_a", "type": "gunship", "quad": "tl", "pos": [11550, 20470]},
     {"id": "bl_a", "type": "carrier", "quad": "bl", "pos": [23660, 33330]}
   ],
   "camps_centre": [],
   "camps_extra": [],
-  "roads": [
-    {"id": "r_01", "points": [[7990, 19700], [10550, 21750], [10450, 24050], [12909, 25284]]},
-    {"id": "r_02", "points": [[20359, 29024],[22050, 32550], [21650, 32950], [21950, 34150], [22350, 34850], [25050, 37650], [25950, 38050], [28388, 37904]]}
-  ],
   "entrances": [
     {"id": "e_01", "quad": "bl", "lane_pt": [16660, 40830], "inside": [16660, 38780], "size": "small", "width": 130},
     {"id": "e_02", "quad": "bl", "lane_pt": [19820, 40830], "inside": [19820, 38780], "size": "small", "width": 130},

@@ -306,10 +306,7 @@ func _divert(ship: Ship, brain: PilotAI) -> void:
 				brain.target = null
 				brain.lock_target = null
 			return
-	# (A pilot called home against a minion wave keeps that goal: TeamWaveCall. So does one held at the middle after a
-	# fallen turret: TeamMidCall. aiw_keep: and one that is on its way out of the enemy mothership's guns keeps its way
-	# out.)
-	if (brain.state != "lane" and brain.state != "jungle") or ship.hull_frac() < 0.6 or not director.is_behind(ship.team) or world.teams[p.team].waves.holds(p) or world.teams[p.team].mid.holds(p) or (brain.keep_in and brain.keep_word != ""):
+	if (brain.state != "lane" and brain.state != "jungle") or ship.hull_frac() < 0.6 or not director.is_behind(ship.team):
 		diverting.erase(p)
 		return
 	# Step 1: the nearest bounty structure in reach.
@@ -317,8 +314,7 @@ func _divert(ship: Ship, brain: PilotAI) -> void:
 	var best_d := DIVERT_RANGE
 	for s: Unit in director.bounty_structures(ship.team):
 		var dist := ship.global_position.distance_to(s.global_position)
-		# (aiw_keep: nor into the enemy mothership's guns.)
-		if dist < best_d and s.visible_to(ship.team) and (ship.is_small() or world.map.in_open_lane(s.global_position)) and not brain.targeting.keep_refuses(ship, s, INF):
+		if dist < best_d and s.visible_to(ship.team) and (ship.is_small() or world.map.in_open_lane(s.global_position)):
 			best_d = dist
 			best = s
 	if best == null:

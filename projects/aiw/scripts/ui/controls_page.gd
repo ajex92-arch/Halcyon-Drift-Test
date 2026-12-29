@@ -17,7 +17,8 @@ extends PanelContainer
 ## this one gave up; offered only when exactly one action that can change has the key and the
 ## swap makes no new clash) or Keep (the old key stays). No key is ever saved twice in a mode.
 ## Every change is applied to the controls at once (KeyMap) and saved to the settings file
-## (save_path). The page does not read the settings file: the start screen did, once.
+## (save_path). The page does not read the settings file: the start screen did, once. In a world with
+## energy pools (KeyMap.pools) nothing is saved, and every tab says so.
 ## Public functions such as begin_capture(), choose_swap() and pick_preset() are what the mouse
 ## clicks call, so a test can do the same without a window.
 ##
@@ -80,6 +81,7 @@ var _on_yes := Callable()
 func _ready() -> void:
 	rows_part = ControlsRows.new(self)
 	capture = ControlsCapture.new(self)
+	UiKit.mark_more(_scroll)
 	_warn.add_child(DangerMark.new())
 	_warn_text = UiKit.label("", 15, Palette.DANGER, true)
 	_warn_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -143,6 +145,8 @@ func _build_pickers() -> void:
 		c.queue_free()
 		_pickers.remove_child(c)
 	var note := ""
+	if KeyMap.pools:
+		_pickers.add_child(_wrapped(KeyMapData.POOL_CONTROLS_NOTE))
 	if mode == "flying_board":
 		note = "Same as Flying, except the rows below. The movement keys only move the camera here, and the ship coasts."
 	for g: Dictionary in KeyMapData.PRESETS:
@@ -157,7 +161,10 @@ func _build_pickers() -> void:
 			b.button_pressed = pid == chosen
 			row.add_child(b)
 		_pickers.add_child(row)
-		_pickers.add_child(_wrapped(String(g["presets"][chosen]["text"])))
+		var about := String(g["presets"][chosen]["text"])
+		if KeyMap.pools:
+			about = about.replace(KeyMapData.POOL_TEXT_CHANGE[0], KeyMapData.POOL_TEXT_CHANGE[1])
+		_pickers.add_child(_wrapped(about))
 	if note != "":
 		_pickers.add_child(_wrapped(note))
 	_pickers.visible = _pickers.get_child_count() > 0
@@ -194,9 +201,9 @@ func capture_text(text: String) -> void:
 	capture.accept(text)
 
 
-## A key change was made: save it, make the list again and say so.
+## A key change was made: save it (not in a world with energy pools), make the list again and say so.
 func after_change() -> void:
-	if autosave:
+	if autosave and not KeyMap.pools:
 		var err := KeyMap.save(_path())
 		if err != OK:
 			push_warning("controls: cannot write %s (error %d); the keys will not be remembered" % [_path(), err])

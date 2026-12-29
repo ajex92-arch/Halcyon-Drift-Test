@@ -203,6 +203,37 @@ func refresh() -> void:
 	army.refresh()
 
 
+## The key row of what the card would do with this press ("" when the card would not take it): key()'s own gate
+## without doing anything, for the key hints.
+func card_action(event: InputEvent) -> String:
+	if not (event is InputEventKey) or not _wants() or (flying() and not (world.mode3() and _mode3_card_key(event))):
+		return ""
+	return str(card.owner_of(event as InputEventKey).get("row", ""))
+
+
+## Is `event` one of the Admiral's selection or alert keys, which the game takes before the hangar, help and camera keys
+## (the next or every idle squadron, the Research board, the alert jumps: the rows of select_key() and of the alert list,
+## in the home or flying_board mode in force)? For the key hints; it does nothing.
+func taken_first(event: InputEvent) -> bool:
+	if not overlay.select_allowed():
+		return false
+	var mode := "flying_board" if flying() else "home"
+	for id: String in ["idle_next", "idle_all", "research_board", "alert_jump", "alert_back"]:
+		if id == "idle_all" and mode != "home":
+			continue
+		for text: String in KeyMap.effective_keys(mode, id):
+			var ev := KeyCodes.make_event(text)
+			if ev != null and ev.is_match(event, true):
+				return true
+	return false
+
+
+## The state keys are taken in, as one text for the key hints: the card's page (none with no view or a big panel open),
+## whether the Admiral flies, and whether the selection keys act.
+func key_state() -> String:
+	return "%s|%s|%s|%s" % [card.page if _wants() else "", flying(), world.mode3(), overlay.select_allowed()]
+
+
 ## A key press for the card: true when the page in force owns the key (HudInput then marks it used). Only while the
 ## view shows and not in the pause. Docked, every key of the page in force works. Flying, the card works only in mode 3 (the view
 ## open) and takes only the Research cell's key (on the base page) and the hull digits (see _mode3_card_key); every other cell,

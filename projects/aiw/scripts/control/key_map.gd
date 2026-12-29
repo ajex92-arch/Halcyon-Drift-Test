@@ -31,6 +31,13 @@ static var version := 0
 ## bad (an unknown action, a key we cannot read, a clash).
 static var last_dropped := 0
 
+## True while the world's energy pools are on (set_pools()): the key list then wears KeyMapData.POOL_ROWS and has the
+## rows of POOL_NEW_ROWS, and nothing is written to the settings file (the Controls page asks this).
+static var pools := false
+## The player's changes and key sets as they were when the pools went on, put back when they go off.
+static var _kept_overrides := {}
+static var _kept_choice := {}
+
 ## The player's changes: "mode/action" -> two key texts (either may be "").
 static var _overrides := {}
 ## The presets the player picked: group id -> preset id.
@@ -51,21 +58,78 @@ static var _memo_keys := {}
 # --- the rows ----------------------------------------------------------------------
 
 ## Make the row tables the first time they are asked for: every row of
-## KeyMapData.ROWS with each missing field filled in.
+## KeyMapData.ROWS with each missing field filled in (and, with the pools, the pools' rows).
 static func _build() -> void:
 	if not _by_mode.is_empty():
 		return
 	for m: String in KeyMapData.MODES:
 		_by_mode[m] = []
 	for src: Dictionary in KeyMapData.ROWS:
-		var r := {
-			"id": src["id"], "mode": src["mode"], "label": src["label"], "keys": src["keys"],
-			"route": src.get("route", ""), "since": src.get("since", "today"), "group": src.get("group", "Shared"),
-			"page": src.get("page", ""), "link": src.get("link", ""), "fixed": src.get("fixed", false),
-			"action": src.get("action", true), "web_skip": src.get("web_skip", ""), "note": src.get("note", ""),
-		}
-		(_by_mode[r["mode"]] as Array).append(r)
-		_by_id["%s/%s" % [r["mode"], r["id"]]] = r
+		_add_row(src)
+
+
+## Put the row made from `src` into the tables; with the pools, with their changes to it and their rows after it.
+static func _add_row(src: Dictionary) -> void:
+	var at := "%s/%s" % [src["mode"], src["id"]]
+	if pools and KeyMapData.POOL_ROWS.has(at):
+		src = src.merged(KeyMapData.POOL_ROWS[at], true)
+	var r := {
+		"id": src["id"], "mode": src["mode"], "label": src["label"], "keys": src["keys"],
+		"route": src.get("route", ""), "since": src.get("since", "today"), "group": src.get("group", "Shared"),
+		"page": src.get("page", ""), "link": src.get("link", ""), "fixed": src.get("fixed", false),
+		"action": src.get("action", true), "web_skip": src.get("web_skip", ""), "note": src.get("note", ""),
+		"idle": src.get("idle", false),
+	}
+	# The board's resting rows cannot be changed while the pools are on: nothing reads them.
+	if pools and String(r["mode"]) == "flying_board" and String(r["label"]).ends_with("(rests)"):
+		r["fixed"] = true
+	(_by_mode[r["mode"]] as Array).append(r)
+	_by_id[at] = r
+	if pools:
+		for more: Dictionary in KeyMapData.POOL_NEW_ROWS:
+			if String(more["after"]) == at:
+				_add_row(more)
+
+
+## Put the pools' key list on (a world whose human team has energy pools) or off (every way out of such a world). Going on,
+## the player's changes and key sets are copied; going off, the copies are put back, so nothing changed for the trial
+## lasts past it. The same value again does nothing.
+static func set_pools(on: bool) -> void:
+	if on == pools:
+		return
+	pools = on
+	if on:
+		_kept_overrides = _overrides.duplicate(true)
+		_kept_choice = _choice.duplicate(true)
+	else:
+		_overrides = _kept_overrides
+		_choice = _kept_choice
+		_kept_overrides = {}
+		_kept_choice = {}
+	_by_mode.clear()
+	_by_id.clear()
+	_changed()
+	if not on:
+		for a: StringName in [&"pool_up", &"pool_down"]:
+			if InputMap.has_action(a):
+				InputMap.erase_action(a)
+
+
+## Does a change of the player's (of the flying or shared rows, the row `own` of flying left out) hold key `key`? A key given
+## to a fleet group counts whatever its modifiers, as the groups read the key alone.
+static func _held_by_player(key: String, own: String) -> bool:
+	var code := int(KeyCodes.parse(key)["code"])
+	for at: String in _overrides:
+		if not (at.begins_with("flying/") or at.begins_with("shared/")) or at == "flying/" + own:
+			continue
+		for text: String in _overrides[at]:
+			if text == key:
+				return true
+			if at.begins_with("shared/group_"):
+				var p := KeyCodes.parse(text)
+				if bool(p["ok"]) and not bool(p["mouse"]) and int(p["code"]) == code:
+					return true
+	return false
 
 
 ## Forget the kept answers when a change has happened since they were made.
@@ -228,6 +292,9 @@ static func default_slots(mode: String, id: String) -> Array:
 	if OS.has_feature("web") and String(r["web_skip"]) != "":
 		var skip := KeyCodes.canonical(String(r["web_skip"]))
 		out = out.filter(func(k: String) -> bool: return k != skip)
+	# E and Q are only raise and lower while the player has not given them to something else.
+	if pools and mode == "flying" and (id == "pool_up" or id == "pool_down"):
+		out = out.filter(func(k: String) -> bool: return not _held_by_player(k, id))
 	return out
 
 

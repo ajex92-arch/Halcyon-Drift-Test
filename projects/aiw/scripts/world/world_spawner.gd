@@ -127,12 +127,13 @@ func spawn_bay(team: int, target: Vector2) -> RepairBay:
 
 
 ## Launch a ward for `team`. It starts at the mothership's launch point 1
-## and flies to `target`.
-func spawn_ward(team: int, target: Vector2) -> Ward:
+## and flies to `target`; `placed_by` says who placed it (Ward.BY_*).
+func spawn_ward(team: int, target: Vector2, placed_by := Ward.BY_ADMIRAL) -> Ward:
 	var ms := world.mothership(team)
 	var w: Ward = WARD_SCENE.instantiate()
 	world.registry.attach(w)
 	w.setup(world, team, ms.launch_point(1), target)
+	w.placed_by = placed_by
 	world.registry.index(w)
 	return w
 

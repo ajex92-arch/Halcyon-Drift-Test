@@ -518,7 +518,7 @@ func _snapshot(p: Production, e: Dictionary, pending: Dictionary, ahead: Array =
 		"ship": ship, "first": first,
 		"frac": float(p.percent(it)) / 100.0 if bool(it["started"]) else 0.0,
 		"color": str(_kind_color(kind).to_html()), "held": bool(it["held"]), "started": bool(it["started"]), "picked": ids.has(_picked),
-		"can_repeat": kind == Production.SHIP and not bool(it.get("refit", false)), "repeat": bool(p.repeat.get(str(it["what"]), false)),
+		"can_repeat": kind == Production.SHIP and not bool(it.get("refit", false)), "repeat": bool(p.repeat.get(str(it["what"]), false)), "back": maxi(1, p.repeating_items(str(it["what"]))),
 		"refit": bool(it.get("refit", false)),
 		"up_ok": row > 0, "down_ok": row >= 0 and row < ahead.size() - 1, "pending": ids.any(func(k: String) -> bool: return pending.has(k)), "sure": sure,
 		"seat": int(it.get("seat", Rules.ADMIRAL_SEAT))}

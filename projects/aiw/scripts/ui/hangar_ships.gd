@@ -164,7 +164,7 @@ static func refresh_card(h: Hangar, c: CardButton, id: String, shop: bool, ts: T
 		if p.hull_id != "":
 			refund = float(Ships.HULLS[p.hull_id]["price"]) * Rules.HULL_TRADE_IN
 			for mid: String in p.modules:
-				refund += Modules.price_for(mid, p.hull_id) * Rules.MODULE_TRADE_IN
+				refund += Parts.price_for(mid, p.hull_id) * Rules.MODULE_TRADE_IN
 		# Step 3: the price, the price after trade-in (or the money back
 		# when the trade-in is worth more), and any shortfall.
 		var price := p.pay_price(float(d["price"]))

@@ -51,8 +51,6 @@ func _init(owner: TeamState) -> void:
 func tick(dt: float) -> void:
 	var world := ts.world
 	var team := ts.team
-	# The safe way of a person's drones (the rule "drone_safe"; nothing while it is off).
-	world.drone_safe.tick(world, team)
 	# Step 1: free drones. Count living drones plus the ones in the queue.
 	var count := world.mining_drone_count(team) + ts.drones_queued()
 	if count < int(Structures.MINING_DRONE["free_floor"]):
@@ -74,9 +72,6 @@ func tick(dt: float) -> void:
 			var assign: String = ts.drone_queue.pop_front()
 			world.spawn_mining_drone(team, assign)
 			ts.drone_t = float(Structures.MINING_DRONE["build"])
-			# With a fleet place for each drone, its item leaves the list in this same step (Production.finish_drone).
-			if Rules.drone_fleet():
-				ts.production.finish_drone()
 
 
 ## One of our drones was destroyed while working node `node_id`, at match

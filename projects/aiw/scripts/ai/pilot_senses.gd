@@ -143,15 +143,15 @@ func minions_at_hull(ms: Mothership, team: int, r: float) -> int:
 ## turret that nothing is tanking? True when every built enemy turret that has
 ## the post inside its reach is tanked by our minions (minions_tanking()), or, for
 ## a big ship (`big`: a large or capital hull), when every such turret is a
-## point-defense one with its one gun (they hardly hurt big hulls; one with
-## batteries does). A post no turret guards is always safe.
+## point-defense one (they hardly hurt big hulls). A post no turret guards is
+## always safe.
 func post_safe(post: Unit, team: int, big: bool) -> bool:
 	for t: Turret in ai.world.turrets:
 		if not t.alive or t.team == team or t.team == Rules.NEUTRAL or not t.is_built():
 			continue
 		if post.global_position.distance_to(t.global_position) >= t.range_r:
 			continue
-		if big and t.ttype == "pd" and t.mounts.size() == 1:
+		if big and t.ttype == "pd":
 			continue
 		if not minions_tanking(t, team):
 			return false
@@ -168,17 +168,13 @@ func turret_targeting(ship: Ship) -> Turret:
 
 
 ## A built enemy turret (not ours, not neutral) whose range covers point p,
-## plus `margin` extra world units, or null. With pairs of turrets (the switch TurretData.PAIR) more than one may
-## cover p: then one that our minions do not tank is given first, when there is one.
+## plus `margin` extra world units, or null.
 func enemy_turret_at(p: Vector2, team: int, margin: float) -> Turret:
 	var brain := ai
-	var tanked: Turret = null
 	for t: Turret in brain.world.turrets:
 		if t.alive and t.team != team and t.team != Rules.NEUTRAL and t.is_built() and p.distance_to(t.global_position) < t.range_r + margin:
-			if not TurretData.pair_on() or not minions_tanking(t, team):
-				return t
-			tanked = t
-	return tanked
+			return t
+	return null
 
 
 ## One of our turrets on `lane` that an enemy PILOT is attacking, or null:

@@ -28,6 +28,9 @@ extends RefCounted
 ## switch 1 (value 2) is Vhorr; `1 << team` makes the switch for one team.
 ## Unit.visible_mask = seen right now; Unit.seen_mask = ever seen.
 ##
+## refresh() also tells the screen's memory of the enemy's structures
+## (StructureMemory) when one goes out of sight or is seen.
+##
 ## WHO USES IT: World makes one (World.visibility) and calls tick() every
 ## tick. WorldSetup calls refresh() for both teams at the start, and
 ## World._viewers() forwards to viewers().
@@ -110,6 +113,8 @@ func viewers(team: int) -> Array:
 ## everything).
 func refresh(team: int) -> void:
 	var bit := 1 << team
+	# What the screen remembers of the enemy's structures (nothing is drawn with --sim-only).
+	var memory: StructureMemory = null if Game.sim_only else StructureMemory.of(world)
 	for u in world.units:
 		if not u.alive:
 			continue
@@ -117,6 +122,7 @@ func refresh(team: int) -> void:
 		if u.team == team:
 			u.visible_mask |= bit
 		else:
+			var was := (u.visible_mask & bit) != 0
 			# Others: seen if in lit fog (Vision.is_visible also asks the
 			# cover rule), or touching one of our units. Wards follow their
 			# own stealth rule instead.
@@ -133,9 +139,17 @@ func refresh(team: int) -> void:
 				u.seen_mask |= bit
 			else:
 				u.visible_mask &= ~bit
+			# The memory takes its record at the switch to unseen and lets it go at a sighting.
+			if memory != null and StructureMemory.keeps(u):
+				if seen:
+					memory.sighted(team, u)
+				elif was:
+					memory.lost(team, u)
 		# (--sim-only draws nothing, so it needs no on-screen state.)
 		if (team == world.viewer_team or world.viewer_team < 0) and not Game.sim_only:
 			apply_draw_visibility(u)
+	if memory != null:
+		memory.look_around(team)
 	# Last, the team notes what it now sees of the enemy mothership (TeamState.note_enemy_ms).
 	world.teams[team].note_enemy_ms()
 
@@ -171,9 +185,10 @@ func apply_draw_visibility(u: Unit) -> void:
 	if world.viewer_team < 0 or FogOff.is_on():
 		u.visible = true
 		return
-	# Structures (turrets, repair bays, motherships) stay drawn once seen,
-	# as a last-known "ghost"; everything else only while seen right now.
-	if u.is_structure():
+	# A mothership stays drawn once seen (its painter parks it where it was last
+	# seen); everything else is drawn live only while seen right now. What was last
+	# seen of a turret, post or repair bay is drawn by StructureMemory.
+	if u.kind == Unit.K_MOTHERSHIP:
 		u.visible = (u.seen_mask & (1 << world.viewer_team)) != 0 or u.team == world.viewer_team
 	else:
 		u.visible = u.visible_to(world.viewer_team)

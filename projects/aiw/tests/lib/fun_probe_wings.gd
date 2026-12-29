@@ -9,7 +9,6 @@ extends RefCounted
 ##   - Wingmen and crews of any hull are also followed on their own: minutes alive, ships lost, trips home (a squad turns
 ##     to go home), and how often they are near their place: a sample is taken while they are not on a trip home and the
 ##     squad has a "catching up" flag, and it counts as near while that flag is off.
-##   - "by_team" holds the wingmen's numbers for each team by itself, so a match with a rule on one side can be read.
 ## It only reads: it never calls WingmanAI._slot or SquadronThink.slot_of (they write the squad's heading), draws no
 ## random number and writes to no unit, brain or squad.
 ##
@@ -29,9 +28,6 @@ var world: World = null
 var fighter := {}
 ## Per wing kind: seconds alive, ships lost, trips home, and the near samples (seen) and how many were near.
 var wing := {}
-## Per team (0 and 1), for wingmen alone: seconds alive, ships lost and trips home, and their Fighters' seconds, hits and
-## kills.
-var by_team: Array = []
 ## The class of every unit seen, by uid (a dead unit's blows still find it).
 var _class_by_uid := {}
 ## Whether each wing ship was on a trip home at its last sample, by uid.
@@ -46,30 +42,18 @@ func _init() -> void:
 		fighter[c] = {"secs": 0.0, "hits": 0, "kills": 0}
 	for k: String in ["wingman", "crew"]:
 		wing[k] = {"secs": 0.0, "lost": 0, "trips_home": 0, "seen": 0, "near": 0}
-	for t in 2:
-		by_team.append({"secs": 0.0, "lost": 0, "trips_home": 0, "fighter_secs": 0.0, "hits": 0, "kills": 0})
 
 
-## Add `n` to number `key` of team `team`'s wingmen (nothing for a team that is not 0 or 1).
-func _add_team(team: int, key: String, n: Variant = 1) -> void:
-	if team >= 0 and team < by_team.size():
-		by_team[team][key] += n
-
-
-## Add `n` to count `key` of Fighter class `c` (nothing when `c` is no class). `team` is the unit's team, for by_team.
-func add(c: String, key: String, n: Variant = 1, team: int = -1) -> void:
+## Add `n` to count `key` of Fighter class `c` (nothing when `c` is no class).
+func add(c: String, key: String, n: Variant = 1) -> void:
 	if fighter.has(c):
 		fighter[c][key] += n
-		if c == "wingman":
-			_add_team(team, "fighter_secs" if key == "secs" else key, n)
 
 
-## A ship of wing kind `kind` of team `team` was lost (nothing when `kind` is no wing kind).
-func add_lost(kind: String, team: int = -1) -> void:
+## A ship of wing kind `kind` was lost (nothing when `kind` is no wing kind).
+func add_lost(kind: String) -> void:
 	if wing.has(kind):
 		wing[kind]["lost"] += 1
-		if kind == "wingman":
-			_add_team(team, "lost")
 
 
 ## The Fighter class of a unit with these facts, or "" for none. `kind_id` is the minion type or the hull id.
@@ -100,17 +84,13 @@ func _wing_of(u: Unit) -> String:
 	return ""
 
 
-## One sample of a wing ship: `secs` of life, whether it is on a trip home (`home`) and its squad's catching flag (or
-## null). `team` is the ship's team, for by_team.
-func add_wing_sample(kind: String, uid: int, secs: float, home: bool, catching: Variant, team: int = -1) -> void:
+## One sample of a wing ship: `secs` of life, whether it is on a trip home (`home`) and its squad's catching flag (or null).
+func add_wing_sample(kind: String, uid: int, secs: float, home: bool, catching: Variant) -> void:
 	if not wing.has(kind):
 		return
-	var theirs := team if kind == "wingman" else -1
 	wing[kind]["secs"] += secs
-	_add_team(theirs, "secs", secs)
 	if home and not _home.get(uid, false):
 		wing[kind]["trips_home"] += 1
-		_add_team(theirs, "trips_home")
 	_home[uid] = home
 	if not home and typeof(catching) != TYPE_NIL:
 		wing[kind]["seen"] += 1
@@ -146,11 +126,11 @@ func tick(dt: float) -> void:
 	for u: Unit in units:
 		if not u.alive:
 			continue
-		add(_seen(u), "secs", step, u.team)
+		add(_seen(u), "secs", step)
 		var kind := _wing_of(u)
 		if kind != "":
 			var st := _state(u as Ship)
-			add_wing_sample(kind, u.uid, step, st[0], st[1], u.team)
+			add_wing_sample(kind, u.uid, step, st[0], st[1])
 
 
 ## [on a trip home, the catching flag or null]. Reads only.
@@ -180,7 +160,7 @@ func on_damage(target: Node, info: RefCounted) -> void:
 	var d := info as DamageInfo
 	if on and u != null and d != null and d.kind != Rules.W_COLLISION and u.team != d.source_team:
 		_seen(u)
-		add(_class_from(d), "hits", 1, d.source_team)
+		add(_class_from(d), "hits")
 
 
 ## Unit `u` died from blow `d` (Events.unit_killed).
@@ -188,14 +168,13 @@ func on_unit_killed(u: Unit, d: DamageInfo) -> void:
 	if not on:
 		return
 	_seen(u)
-	add_lost(_wing_of(u), u.team)
+	add_lost(_wing_of(u))
 	if d.kind != Rules.W_COLLISION and u.team != d.source_team:
-		add(_class_from(d), "kills", 1, d.source_team)
+		add(_class_from(d), "kills")
 
 
 ## Everything measured: per Fighter class its minutes, hits, kills and both rates per minute; per wing kind its minutes,
-## ships lost, trips home, near samples and near share. A rate or share with nothing to divide by is null. "by_team" is a
-## list of two (team 0, team 1), the wingmen's minutes, ships lost, trips home, Fighter minutes, hits and kills.
+## ships lost, trips home, near samples and near share. A rate or share with nothing to divide by is null.
 func results() -> Dictionary:
 	var by_class := {}
 	for c: String in fighter:
@@ -209,11 +188,7 @@ func results() -> Dictionary:
 		var e: Dictionary = wing[k]
 		by_wing[k] = {"minutes": snappedf(float(e["secs"]) / 60.0, 0.001), "lost": e["lost"], "trips_home": e["trips_home"],
 			"near_samples": e["seen"], "near_share": FunStats.snap(FunStats.ratio(float(e["near"]), float(e["seen"])), 0.001)}
-	var sides: Array = []
-	for e: Dictionary in by_team:
-		sides.append({"minutes": snappedf(float(e["secs"]) / 60.0, 0.001), "lost": e["lost"], "trips_home": e["trips_home"],
-			"fighter_minutes": snappedf(float(e["fighter_secs"]) / 60.0, 0.001), "hits": e["hits"], "kills": e["kills"]})
-	return {"fighter": by_class, "wing": by_wing, "by_team": sides,
+	return {"fighter": by_class, "wing": by_wing,
 		"near_note": "Crew near_share weights ships by their squad's shared catching flag. Outside escort the guide is excluded from the distance test."}
 
 

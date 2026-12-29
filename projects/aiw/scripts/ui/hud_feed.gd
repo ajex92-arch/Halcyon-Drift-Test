@@ -23,9 +23,10 @@ extends VBoxContainer
 ##
 ## WHO USES IT: the HUD's scene (scenes/ui/hud.tscn) holds it. Hud.setup()
 ## gives it the world and connects Events.feed, unit_killed,
-## turret_destroyed, site_state_changed, research_done and facility_done to it. HudBanner reads
+## turret_destroyed, site_state_changed, post_state_changed, research_done and facility_done to it. HudBanner reads
 ## last_cause; Hud._on_respawned() clears it. Hud also uses fade_lines()
-## for HudMePanel's earnings log.
+## for HudMePanel's earnings log. The line of a turret's, defense post's or repair bay's fall also makes the screen forget
+## what it remembered of it (_forget_fallen()), and a post told to be back is taken to stand again (on_post_state()).
 
 ## Most lines the feed shows at once (older ones are removed).
 const MAX_LINES := 7
@@ -330,6 +331,26 @@ func on_feed(text: String, tone: String, team: int) -> void:
 	add_line(text, Palette.MIST if tone == "info" else Palette.ICE)
 
 
+## A defense post changed state (Events.post_state_changed). One that stands again is told to everyone (the "is back" line
+## of DefensePosts.announce()), so the screen's memory takes it to stand, though nothing of it is drawn before it is seen.
+## The post's own line comes through on_feed().
+func on_post_state(team: int, lane: String, state: String, _tick: int) -> void:
+	if state == PostSite.STANDING and not Game.sim_only:
+		StructureMemory.of(world).post_back(team, lane)
+
+
+## The news of the fall of `u` (a turret, a defense post or a repair bay) is told:the screen forgets what it remembered of
+## it in the same tick (StructureMemory), and the minimap and the HUD's counts are drawn anew on the next frame.
+func _forget_fallen(u: Unit) -> void:
+	if Game.sim_only:
+		return
+	StructureMemory.of(world).fallen(u)
+	var hud := get_parent() as Hud
+	if hud != null:
+		hud.minimap._t = 0.0
+		hud._t = 0.0
+
+
 ## Something died (Events.unit_killed). `info` is the DamageInfo of the
 ## killing blow. Ships always get a line, repair bays and defense posts too; a cleared
 ## derelict only when our side cleared it. Other kills are not shown.
@@ -355,8 +376,10 @@ func on_unit_killed(u: Node, info: RefCounted) -> void:
 			if victim != null and victim == world.human and not d.wreck:
 				last_cause = cause
 		Unit.K_BAY:
+			_forget_fallen(unit)
 			add_parts([{"icon": KillIcons.BAY_LOST}] + _mk(unit.team) + ["%s repair bay at %s destroyed" % [Rules.TEAM_DISPLAY[unit.team], Rules.display_label(world.place_name(unit.global_position))]], _good_bad(1 - unit.team))
 		Unit.K_POST:
+			_forget_fallen(unit)
 			add_parts([{"icon": KillIcons.POST_LOST}] + _mk(unit.team) + ["%s %s defense post destroyed" % [Rules.TEAM_DISPLAY[unit.team], str(MapLayout.LANES[(unit as DefensePost).lane]["label"]).to_lower()]], _good_bad(1 - unit.team))
 		Unit.K_MONSTER:
 			if killer != null and (_vt() < 0 or killer.team == _vt()):
@@ -504,6 +527,7 @@ func on_turret_destroyed(t: Node, by_team: int) -> void:
 	if tu == null:
 		return
 	var where := Rules.display_label(tu.node.node_name if tu.node != null else world.place_name(tu.global_position))
+	_forget_fallen(tu)
 	add_parts([{"icon": KillIcons.TURRET_LOST}] + _mk(by_team) + ["%s destroyed the " % (Rules.TEAM_DISPLAY[by_team] if by_team >= 0 else "Someone")] + _mk(tu.team) + ["%s %s at %s" % [Rules.TEAM_DISPLAY[tu.team], String(tu.tdef["label"]), where]], _good_bad(by_team))
 
 

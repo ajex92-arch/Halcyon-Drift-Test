@@ -11,8 +11,8 @@ extends RefCounted
 ## use exactly the same form, so they fly by exactly the same rules.
 ##
 ## Some fields are "edge" fields: one-off requests for a single moment, like
-## a button press (special, cancel_run, focus_request, energy_request, use_kit,
-## vent, dock).
+## a button press (special, cancel_run, focus_request, energy_request, priority_request,
+## use_kit, vent, dock).
 ## The ship clears them with clear_edges() after reading them, so each
 ## press acts once. The other fields are held: they keep their value until
 ## the controller changes them.
@@ -59,11 +59,22 @@ var focus_request := -1
 ## Edge: the energy routing wanted (Rules.ENERGY_BALANCED, ENERGY_WEAPONS,
 ## ...), or -1 for "no change".
 var energy_request := -1
+## Edge, only for a ship with energy pools: the priorities WANTED for all three system pools in one number,
+## guns + 4 x shields + 16 x engines (0 to 63, EnergyPools.priority_word()), or -1 for "no change".
+var priority_request := -1
+## Edge, only for a ship with energy pools: the overcharge WANTED, 0 off, 1 to 3 guns, shields or engines (the end state),
+## or -1 for "no change".
+var over_request := -1
+## Edge, only for a ship with energy pools: the system the player has picked (0 guns, 1 shields, 2 engines) on a tick that
+## picks or changes a priority, or -1. Screen only: the ship never reads it. It is in the recording so that a replay shows
+## the player's pick (PlayerController.energy_pick).
+var pick_request := -1
 ## Edge: true for one tick to use a repair kit.
 var use_kit := false
 ## Edge: true for one tick to start a Vent (the battery clears faster while the ship
 ## can only move). Nothing happens in a lockout, in a Vent already running, or with
-## nothing to clear.
+## nothing to clear. With energy pools: the main pool fills faster and feeds nothing
+## until it is full; nothing happens in a Vent already running or with a full main pool.
 var vent := false
 ## Edge: true for one tick to dock at the mothership.
 var dock := false
@@ -105,6 +116,9 @@ func restore(o: ShipControls) -> void:
 	cancel_run = o.cancel_run
 	focus_request = o.focus_request
 	energy_request = o.energy_request
+	priority_request = o.priority_request
+	over_request = o.over_request
+	pick_request = o.pick_request
 	use_kit = o.use_kit
 	vent = o.vent
 	dock = o.dock
@@ -115,7 +129,7 @@ func restore(o: ShipControls) -> void:
 
 
 ## Reset the edge fields after the ship has read them, so each one-off
-## request (special, run cancel, shield focus, energy routing, repair kit,
+## request (special, run cancel, shield focus, energy routing, pool priorities, overcharge, repair kit,
 ## vent, dock) acts only once. The drift is put back too: its controller writes it again on the next tick.
 ## Called by Ship.sim_update().
 ## A NEW one-tick request must also join the line in Ship.sim_update() that says when _requests() is called.
@@ -124,6 +138,9 @@ func clear_edges() -> void:
 	cancel_run = false
 	focus_request = -1
 	energy_request = -1
+	priority_request = -1
+	over_request = -1
+	pick_request = -1
 	use_kit = false
 	vent = false
 	dock = false

@@ -217,17 +217,6 @@ var siege_t := 0.0
 var defend_point := Vector2.INF
 ## Match time (seconds) when the defend call runs out.
 var defend_until := 0.0
-## Match time (seconds) until which no computer pilot of the team launches at the bow (aiw_post's word t,
-## PilotAI._wait_for_mate()), or by which a hold of aiw_dock ends.
-var dock_hold_until := 0.0
-## aiw_dock: the computer pilots docked with a hull that wait for the team's decision (GroundRule.dock_tick()).
-var dock_group: Array = []
-## aiw_dock: since when the bow has been clear (-1: it is not).
-var dock_clear_since := -1.0
-## aiw_dock: until when no new hold begins.
-var dock_free_until := 0.0
-## aiw_dock: for each hold that ended, the pilots it launched (for the scene tests/aiw_home_scene.gd; no rule reads it).
-var dock_releases: Array = []
 
 # --- respawn strain (the real code is in TeamStrain) ----------------------------
 
@@ -259,10 +248,6 @@ var drones_paid := 0
 ## How many mining drones the mothership has given free (TeamDrones). The
 ## starting drones are in neither count.
 var drones_free := 0
-## The counters of the test match's DRONEROAD line (tests/fun_probe.gd): drones lost on the way out, on the way home
-## and elsewhere; seconds in the air; turns for safety; seconds waiting for a safe field; seconds from 5:00 on with no
-## safe field. Nothing in play reads them.
-var drone_road := {"lost_out": 0, "lost_home": 0, "lost_field": 0, "road_s": 0.0, "changes": 0, "wait_s": 0.0, "all_blocked_s": 0.0}
 ## Where our drones died: ore node id -> [the match time (seconds) of each
 ## loss there]. Mining drones avoid nodes where drones keep dying
 ## (World.best_node_for_drone asks drone_danger()).
@@ -278,30 +263,10 @@ var ore_stolen := 0.0
 ## The part of ore_stolen taken in the first 10 minutes of the match: the snowball
 ## measure.
 var ore_stolen_10m := 0.0
-## Credits the funds got from kills by our bought ships (tuned "admiral_kill_pay"; 0 with it off).
-var kill_funds := 0.0
-## Ore our drones brought home from the two home fields (tuned "home_fields").
-var home_ore := 0.0
 ## Enemy ships our pilots destroyed (a pilot of ours made the last hit).
 var kills := 0
 ## Enemy turrets our side destroyed.
 var turrets_destroyed := 0
-## Our squadrons called blocked, six counts for a match's closing line (MainReport.blocked_line(); they are only written,
-## no rule reads them): the "squadron_blocked" events of SquadronThink (a Retreat with no road holds nobody and is not
-## counted), then those of them whose leader had moved BLOCKED_GAIN or more, the ticks squadrons stood held (a held
-## squadron that fights counts too), the ids of the squadrons held at least once, the excuses of aiw_noblock and the
-## longest run of them that one squadron had in a row.
-var blocked_n := 0
-## (The second count.)
-var blocked_moving_n := 0
-## (The third.)
-var blocked_ticks := 0
-## (The fourth: squadron id -> true.)
-var blocked_ids := {}
-## (The fifth.)
-var excused_n := 0
-## (The sixth.)
-var excused_most := 0
 ## When each facility and research finished: id -> match time (seconds).
 var unlock_times := {}
 ## Feature hook: a different build order for the AI admiral, as a list of
@@ -318,10 +283,6 @@ var tech: TeamTech
 var siege: TeamSiege
 ## The home-defence part (team_defense.gd).
 var defense: TeamDefense
-## The call home against a minion wave (wave_call.gd; the switch aiw_home).
-var waves: TeamWaveCall
-## The middle lane's hold on its pilots (mid_call.gd; the switch aiw_mid).
-var mid: TeamMidCall
 ## The respawn-strain part (team_strain.gd).
 var strain: TeamStrain
 ## The mining-drone part (team_drones.gd): the build line and the memory of
@@ -373,8 +334,6 @@ func _init(t: int, w: World) -> void:
 	tech = TeamTech.new(self)
 	siege = TeamSiege.new(self)
 	defense = TeamDefense.new(self)
-	waves = TeamWaveCall.new(self)
-	mid = TeamMidCall.new(self)
 	strain = TeamStrain.new(self)
 	drone_line = TeamDrones.new(self)
 	production = Production.new(self)
@@ -413,21 +372,6 @@ func spend(amount: float) -> bool:
 	if spend_hook.is_valid():
 		spend_hook.call(amount)
 	return true
-
-
-## The match output's numbers of the three switches, for this team: the keys of a switch only when one of its tuned
-## numbers is not at its default, so a match with none of them prints what it always did. SUMMARY and FUN_JSON use it.
-func part_report() -> Dictionary:
-	var out := {}
-	if Rules.part_changed(Rules.KILL_PAY_NAMES):
-		out["kill_funds"] = kill_funds
-	if Rules.part_changed(Rules.HOME_NAMES):
-		out["home_ore"] = home_ore
-	if Rules.part_changed(Rules.DRONE_NAMES):
-		out["drones_alive"] = world.mining_drone_count(team)
-		out["drones_paid"] = drones_paid
-		out["drones_free"] = drones_free
-	return out
 
 
 # --- tech (each of these forwards to TeamTech) ----------------------------------
@@ -624,8 +568,6 @@ func tick(dt: float) -> void:
 	# Step 1: once a second, check whether enemy big ships are attacking
 	# our mothership (TeamDefense).
 	defense.tick(dt)
-	waves.tick(dt)
-	mid.tick(dt)
 	var ms: Mothership = world.mothership(team)
 	# Step 2: count down respawn strain (even while the mothership is gone).
 	strain.tick(dt)

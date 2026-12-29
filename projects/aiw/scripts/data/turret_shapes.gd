@@ -7,8 +7,7 @@ extends RefCounted
 ## the light turret one short barrel, the heavy cannon one long thick barrel
 ## with a muzzle brake, the ion turret a forked emitter dish with a glowing
 ## lens, the tail gun (the Bomber's rear gunner) a round ball with two short
-## stubs, the torpedo turret two fat tubes, and a lane turret's missile battery
-## a square box with four short tubes in two pairs. Both teams use the same
+## stubs, and the torpedo turret two fat tubes. Both teams use the same
 ## silhouettes, so a player learns them once; each team dresses them its own
 ## way (Aurelian: octagonal armoured bases and straight barrels; Vhorr: thorned
 ## bases and tapered fangs). A small coloured tip or lens also says which gun it
@@ -34,7 +33,7 @@ extends RefCounted
 
 
 ## The weapon classes in the order the gallery shows them.
-const CLASSES := ["pd", "flak", "light", "heavy", "ion", "tail", "torp", "missile"]
+const CLASSES := ["pd", "flak", "light", "heavy", "ion", "tail", "torp"]
 
 ## The class of a weapon, from its id in Weapons.
 const CLASS_BY_WEAPON := {
@@ -45,15 +44,7 @@ const CLASS_BY_WEAPON := {
 	"ion_turret": "ion", "ms_ion": "ion",
 	"tail_gun": "tail",
 	"turret_torp": "torp",
-	"turret_bat_pd": "pd", "turret_bat_flak": "flak", "turret_bat_missile": "missile", "turret_bat_ion": "ion",
 }
-
-## How big a head is drawn, as a share of the structure's own head size, by weapon id: a lane turret's batteries are
-## smaller than its main gun's. A weapon that is not listed has 1.0.
-const HEAD_SCALE := {"turret_bat_pd": 0.55, "turret_bat_flak": 0.55, "turret_bat_missile": 0.6, "turret_bat_ion": 0.4}
-## A battery's head on each tower, as a further factor on HEAD_SCALE, so it is as large on the point-defense tower (whose
-## own head is big) as on the torpedo tower at the same site.
-const BATTERY_ON := {"pd_tower": 0.53, "torp_tower": 1.0}
 
 ## The class of a weapon whose id is not listed above, from its kind (Rules.W_*).
 const CLASS_BY_KIND := {
@@ -64,16 +55,17 @@ const CLASS_BY_KIND := {
 ## The tip and lens colour of each class, so the guns can also be told apart by
 ## colour: point defense pale cyan, flak orange, the light turret yellow, the
 ## heavy cannon warm white, the ion turret violet, the tail gun light grey, the
-## torpedo turret red-orange, the missile battery light green.
+## torpedo turret red-orange.
 const ACCENT := {
 	"pd": Color(0.55, 0.95, 0.95), "flak": Color(1.0, 0.62, 0.2), "light": Color(1.0, 0.9, 0.5),
 	"heavy": Color(1.0, 0.96, 0.8), "ion": Color(0.6, 0.62, 1.0), "tail": Color(0.92, 0.92, 0.92),
-	"torp": Color(1.0, 0.45, 0.25), "missile": Color(0.7, 1.0, 0.45),
+	"torp": Color(1.0, 0.45, 0.25),
 }
 
 ## Design units of each hull per turret unit (how big its turrets are drawn).
 ## A hull that is not listed (a small ship with a module gun) uses DEFAULT_TU.
-const HULL_TU := {"bomber": 1.7, "logistics": 1.9, "support": 1.7, "flak": 2, "ion": 1.9, "destroyer": 1.5, "battlecruiser": 0.95, "mothership": 0.5, "pd_tower": 11, "torp_tower": 5, "repair_bay": 7.5}
+## The Heavy Bomber's 1.3 draws its two heads the size of the Bomber's tail gun in world units (1.7 times 46 over 60, its longer length).
+const HULL_TU := {"bomber": 1.7, "bomber_heavy": 1.3, "logistics": 1.9, "support": 1.7, "flak": 2, "ion": 1.9, "destroyer": 1.5, "battlecruiser": 0.95, "mothership": 0.5, "pd_tower": 11, "torp_tower": 5, "repair_bay": 7.5}
 ## The turret size of a hull that is not in HULL_TU.
 const DEFAULT_TU := 1.8
 
@@ -190,26 +182,6 @@ const AURELIAN := {
 			[Vector2(1.85, -0.62), Vector2(2, -0.62), Vector2(2, -0.1), Vector2(1.85, -0.1)],
 		],
 	},
-	"missile": {"r": 0.85, "extent": 1.65,
-		"base": [
-			[Vector2(-0.85, -0.7), Vector2(-0.7, -0.85), Vector2(0.7, -0.85), Vector2(0.85, -0.7), Vector2(0.85, 0.7), Vector2(0.7, 0.85), Vector2(-0.7, 0.85), Vector2(-0.85, 0.7)],
-		],
-		"cap": [
-			[Vector2(-0.55, -0.55), Vector2(0.25, -0.55), Vector2(0.25, 0.55), Vector2(-0.55, 0.55)],
-		],
-		"barrels": [
-			[Vector2(0.35, 0.22), Vector2(1.6, 0.22), Vector2(1.6, 0.42), Vector2(0.35, 0.42)],
-			[Vector2(0.35, 0.5), Vector2(1.6, 0.5), Vector2(1.6, 0.7), Vector2(0.35, 0.7)],
-			[Vector2(0.35, -0.42), Vector2(1.6, -0.42), Vector2(1.6, -0.22), Vector2(0.35, -0.22)],
-			[Vector2(0.35, -0.7), Vector2(1.6, -0.7), Vector2(1.6, -0.5), Vector2(0.35, -0.5)],
-		],
-		"accent": [
-			[Vector2(1.35, 0.22), Vector2(1.6, 0.22), Vector2(1.6, 0.42), Vector2(1.35, 0.42)],
-			[Vector2(1.35, 0.5), Vector2(1.6, 0.5), Vector2(1.6, 0.7), Vector2(1.35, 0.7)],
-			[Vector2(1.35, -0.42), Vector2(1.6, -0.42), Vector2(1.6, -0.22), Vector2(1.35, -0.22)],
-			[Vector2(1.35, -0.7), Vector2(1.6, -0.7), Vector2(1.6, -0.5), Vector2(1.35, -0.5)],
-		],
-	},
 }
 
 ## The Vhorr turrets: thorned and organic.
@@ -320,26 +292,6 @@ const VHORR := {
 		"accent": [
 			[Vector2(1.8, 0.3), Vector2(2, 0.3), Vector2(2, 0.46), Vector2(1.8, 0.46)],
 			[Vector2(1.8, -0.46), Vector2(2, -0.46), Vector2(2, -0.3), Vector2(1.8, -0.3)],
-		],
-	},
-	"missile": {"r": 0.85, "extent": 1.75,
-		"base": [
-			[Vector2(1.15, 1.15), Vector2(0.45, 0.78), Vector2(-0.45, 0.78), Vector2(-1.15, 1.15), Vector2(-0.78, 0.45), Vector2(-0.78, -0.45), Vector2(-1.15, -1.15), Vector2(-0.45, -0.78), Vector2(0.45, -0.78), Vector2(1.15, -1.15), Vector2(0.78, -0.45), Vector2(0.78, 0.45)],
-		],
-		"cap": [
-			[Vector2(0.416, 0.172), Vector2(0.172, 0.416), Vector2(-0.172, 0.416), Vector2(-0.416, 0.172), Vector2(-0.416, -0.172), Vector2(-0.172, -0.416), Vector2(0.172, -0.416), Vector2(0.416, -0.172)],
-		],
-		"barrels": [
-			[Vector2(0.35, 0.18), Vector2(1.7, 0.28), Vector2(1.7, 0.36), Vector2(0.35, 0.44)],
-			[Vector2(0.35, 0.48), Vector2(1.7, 0.58), Vector2(1.7, 0.66), Vector2(0.35, 0.74)],
-			[Vector2(0.35, -0.44), Vector2(1.7, -0.36), Vector2(1.7, -0.28), Vector2(0.35, -0.18)],
-			[Vector2(0.35, -0.74), Vector2(1.7, -0.66), Vector2(1.7, -0.58), Vector2(0.35, -0.48)],
-		],
-		"accent": [
-			[Vector2(1.45, 0.27), Vector2(1.7, 0.28), Vector2(1.7, 0.36), Vector2(1.45, 0.37)],
-			[Vector2(1.45, 0.57), Vector2(1.7, 0.58), Vector2(1.7, 0.66), Vector2(1.45, 0.67)],
-			[Vector2(1.45, -0.37), Vector2(1.7, -0.36), Vector2(1.7, -0.28), Vector2(1.45, -0.27)],
-			[Vector2(1.45, -0.67), Vector2(1.7, -0.66), Vector2(1.7, -0.58), Vector2(1.45, -0.57)],
 		],
 	},
 }

@@ -58,10 +58,6 @@ func run() -> void:
 		var mirrored := MapLayout.is_team_kind(kind)
 		var slots: int = int(nd["slots"])
 		var slot_pos := _slot_positions(p, lane, slots, nd.get("slot_dir", Vector2.ZERO), bool(nd.get("slot_on_centre", false)))
-		# A pair (TurretData.PAIR): the third turret's one spot becomes two, one each side of the lane line. The
-		# node's centre stays where it is.
-		if kind == "inhibitor" and TurretData.pair_on():
-			slot_pos = MapLayout.pair_spots(lane, slot_pos[0])
 		var ores := _ore_rocks(p, MapLayout.ore_rocks_of(nd), not mirrored, _free_lanes(nd, p, mirrored))
 		if nd.has("ore_moves"):
 			_apply_ore_moves(ores, nd)
@@ -98,27 +94,6 @@ func run() -> void:
 		# node's rocks already cover both halves.
 		for o: Dictionary in ores:
 			mb.rocks.append({"p": o["pos"], "r": o["r"], "node": true, "mirror": mirrored})
-	# Last, the home fields (the tuned number "home_fields"; a map that writes none has none).
-	if float(Rules.tune("home_fields", Rules.HOME_FIELDS)) > 0.0:
-		_home_fields()
-
-
-## The two small ore fields beside each mothership (MapLayout.HOME_FIELDS, field A first): a node of kind "home" for
-## each team, team 1's by partner(), with the rocks the plan writes and no turret slot. No random number is drawn, so
-## no other rock moves, and no other step is told to keep clear of them.
-func _home_fields() -> void:
-	for i in MapLayout.HOME_FIELDS.size():
-		var f: Dictionary = MapLayout.HOME_FIELDS[i]
-		for t in 2:
-			var p: Vector2 = f["pos"] if t == 0 else MapLayout.partner(f["pos"])
-			var ore_list: Array = []
-			for o: Dictionary in f["rocks"]:
-				ore_list.append({"pos": o["pos"] if t == 0 else MapLayout.partner(o["pos"]), "r": o["r"]})
-			_add_node(MapLayout.copy_id(str(f["id"]), t), str(f["name"]).replace("Halcyon", Rules.TEAM_NAMES[t]), p, "home", t, "mid", 1.0, PackedVector2Array(), ore_list)
-			# "a" or "b": which room and refill numbers the field takes (ResourceNode).
-			(mb.info.nodes.back() as Dictionary)["home"] = "a" if i == 0 else "b"
-		for o: Dictionary in f["rocks"]:
-			mb.rocks.append({"p": o["pos"], "r": o["r"], "node": true, "mirror": true})
 
 
 ## Move the ore rocks the plan's node `nd` lists in its "ore_moves" ([[old, new]],

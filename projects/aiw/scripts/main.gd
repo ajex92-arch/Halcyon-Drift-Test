@@ -94,6 +94,8 @@ var series: MatchSeries = null
 ## Godot calls this once when the game starts. Make the screen layer, apply
 ## the launch options, then start at once or show the start screen.
 func _ready() -> void:
+	# Step 0: after a recording was let go, this match is built from the options the command line gave, not the recording's.
+	Game.restore_typed_options()
 	# Step 1: the screen layer that every panel goes on, above the game.
 	ui_layer = CanvasLayer.new()
 	ui_layer.layer = 10

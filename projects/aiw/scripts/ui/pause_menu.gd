@@ -81,6 +81,8 @@ const YES_TEXTS := {
 	VIEW_START: "Yes, quit to start",
 	VIEW_QUIT: "Yes, close the game",
 }
+## The last sentence of every question (_question_text()), shown on its own line.
+const LOST_TEXT := "This match is lost."
 ## The widest (pixels) the Hint line is made before it wraps.
 const HINT_WIDTH := 400.0
 ## The room (pixels) between two groups of buttons.
@@ -291,7 +293,8 @@ func _build() -> void:
 		_build_parts()
 	else:
 		_title.text = QUESTION_TITLES[_view]
-		_hint.text = _question_text()
+		# The last sentence stands on its own line in the danger colour (_build_question()).
+		_hint.text = _question_text().trim_suffix(" " + LOST_TEXT)
 		_build_question()
 	UiKit.pin_width(_hint, HINT_WIDTH)
 
@@ -596,15 +599,25 @@ func _card_text() -> String:
 ## The words of part `id`'s switch: its name and On or Off.
 func _part_text(id: String) -> String:
 	var label := ShipRingParts.label_of(id, Game.variant_for(Game.human_team, "damage_model") == "on")
+	# With energy pools the ring's triangle shows the system picked, not a routing.
+	if id == "route_triangle" and KeyMap.pools:
+		label = "Picked system"
 	return "%s: %s" % [label if label != "" else id, "On" if ShipRingParts.shown(id) else "Off"]
 
 
-## The two buttons of a question view.
+## The sentence every question ends with, and the two buttons under it. Back is the main button; Yes, which loses the
+## match, is a plain one with the danger edge and the danger triangle.
 func _build_question() -> void:
+	var lost := UiKit.label(LOST_TEXT, 13, Palette.DANGER)
+	_items.add_child(lost)
 	var yes := UiKit.button(YES_TEXTS[_view], _confirm.bind(_view), 44.0)
-	yes.theme_type_variation = &"PrimaryButton"
+	for look: Array in [["normal", Palette.INK], ["hover", Palette.PANEL], ["pressed", Palette.PANEL]]:
+		yes.add_theme_stylebox_override(look[0], UiKit.box(look[1], Palette.DANGER, 8))
+	yes.draw.connect(func() -> void: Glyphs.danger(yes, Vector2(18.0, yes.size.y * 0.5)))
 	_items.add_child(yes)
-	_items.add_child(UiKit.button("Back", back))
+	var back_button := UiKit.button("Back", back)
+	back_button.theme_type_variation = &"PrimaryButton"
+	_items.add_child(back_button)
 
 
 ## A thin empty space between two groups of buttons.

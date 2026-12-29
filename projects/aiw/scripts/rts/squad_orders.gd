@@ -411,6 +411,12 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 	var mass := int(settings.get("mass", 0)) == 1
 	# The free place of this order's point, searched once for each hull, size and shape.
 	var places := {}
+	# A person's one Move to two or more squadrons gives each its own place (MovePlaces; {} when that rule does not act).
+	# Chosen before any entry is written: the same click again reads the orders that stand.
+	var group := {}
+	if kind == OrderKinds.MOVE and str(o["target_kind"]) == "point" \
+			and bool(o.get("human", false)) and int(o.get("seat", OrderKinds.DEPUTY_SEAT)) == Rules.ADMIRAL_SEAT:
+		group = MovePlaces.preview(w, int(o["team"]), o["subjects"], o["target"], mass, mode == "append")
 	for sid in o["subjects"]:
 		var rec: Squad = w.squads.get(int(sid))
 		if mass and mass_skips(rec, kind):
@@ -425,7 +431,18 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 			if not places.has(key):
 				places[key] = free_point(w, target, rec.hull_id, rec.max_members, rec.formation)
 			target = places[key]
+		var own: Dictionary = group.get(rec.id, {})
+		if not own.is_empty():
+			target = own["target"]
 		var entry := {"kind": kind, "target_kind": str(o["target_kind"]), "target": target, "tick": apply_tick, "settings": settings.duplicate()}
+		if not own.is_empty():
+			# The clicked point and the spacing, and the offset of a squadron that got a place: the same click again keeps it,
+			# and a dot taken off the list is matched by the click.
+			entry["click"] = own["click"]
+			entry["space"] = own["space"]
+			entry["face"] = own["face"]
+			if own.has("off"):
+				entry["off"] = own["off"]
 		# An order taken off before the squadron's first think still leaves it where it stands (SquadronThink._stand_here()).
 		if SquadronThink.person_rules(w, rec.team) and not (rec.order.is_empty() and rec.order_list.is_empty() and rec.goal.is_empty()):
 			rec.engine["stand_busy"] = true
@@ -452,6 +469,9 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 			OrderKinds.STOP:
 				if settings.has("entry"):
 					_remove_entry(rec, int(settings["entry"]), apply_tick)
+					# Entry 0 gone starts the first waiting order: a Retreat then starts as a plain one does.
+					if int(settings["entry"]) == 0:
+						SquadronThink.start_listed_retreat(w, rec)
 					continue
 				rec.goal = {}
 				_forget_goal_notes(rec)

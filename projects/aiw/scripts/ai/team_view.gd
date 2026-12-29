@@ -34,18 +34,6 @@ const PM := 1000
 ## Strength of one ship before its hull: size 400000 plus 600 per thousandth of hull (a micro-point scale).
 const BASE_MICRO := 400000
 const HULL_MICRO := 600
-## A wave is this many minions of one side on a lane; fewer are a remainder.
-const WAVE_LEAST := 3
-## How long a lane still counts as walked by a wave after one last stood there (waves leave every 35 s).
-const ROAD_QUIET_S := 45.0
-## A wave has passed a place when it stands this many units nearer our end than it.
-const PASS_BY := 1500.0
-## The home point: this many units in front of our mothership's bow.
-const HOME_OUT := 1000.0
-## The rule aiw_finish: a ship is HEALTHY with more than this share of its hull.
-const FINISH_HEALTHY := 0.5
-## The rule aiw_finish: the hull that is a Bomber (the light and the heavy one are not counted).
-const FINISH_BOMBER := "bomber"
 
 ## The match.
 var world: World
@@ -63,7 +51,7 @@ var _t := -1.0
 var _ready := false
 ## Enemy ships: instance id -> {"pos": Vector2, "hp": int thousandths, "si": int size index, "seen": float, "vis": bool, "hull": String}.
 var _ships := {}
-## Enemy lane turrets: instance id -> {"lane": String, "pos": Vector2, "vis": bool, "built": bool (finished when last written)}.
+## Enemy lane turrets: instance id -> {"lane": String, "pos": Vector2, "vis": bool}.
 var _turrets := {}
 ## Enemy defense posts: lane -> {"standing": bool, "pos": Vector2}.
 var _posts := {}
@@ -71,11 +59,6 @@ var _posts := {}
 var _ms := {}
 ## A reusable list for the spatial hash (own_near).
 var _scratch: Array = []
-## The enemy's wave on the middle, one sample a think: [match second, share] (the rules aiw_lane and aiw_rebuy).
-var _mid_waves: Array = []
-## Each lane's path and length as our team walks it, kept (they never change).
-var _lane_pts := {}
-var _lane_len := {}  # lane -> its length
 
 
 ## The view of team `t` in match `w` (made and kept on the world the first time it is asked for). `p` is the team's
@@ -131,7 +114,6 @@ func enabled() -> bool:
 func think() -> void:
 	if enabled():
 		_sync()
-	_sample_mid_wave()
 
 
 ## Bring the records up to date now, even if they were already made at this world time (tests that change the units
@@ -150,7 +132,6 @@ func reset() -> void:
 	_turrets.clear()
 	_posts.clear()
 	_ms = {}
-	_mid_waves.clear()
 
 
 # --- own units: always exact ----------------------------------------------------------------------------
@@ -193,21 +174,6 @@ func own_hull_count(hull_id: String, with_pilots: bool = false) -> int:
 	if with_pilots:
 		for s: Ship in world.ships:
 			if s.team == team and s.alive and s.hull_id == hull_id and s.profile != null and not s.profile.is_crew:
-				n += 1
-	return n
-
-
-## The rule aiw_finish: how many ships of hull `hull_id` are AVAILABLE to us: living, HEALTHY, in space, of a bought
-## squadron whose standing order is no Retreat. (own_hull_count() counts the ships aboard too: a docked squadron would
-## satisfy the yard while the fleet waits.)
-func own_available(hull_id: String) -> int:
-	var n := 0
-	for rec: Squad in world.squads.values():
-		if rec.team != team or rec.hull_id != hull_id or not SquadOrders.is_bought(rec) or str(rec.order.get("kind", "")) == OrderKinds.RETREAT:
-			continue
-		for uid: int in rec.member_uids:
-			var u: Variant = world.by_uid.get(uid)
-			if u != null and is_instance_valid(u) and u is Ship and (u as Ship).alive and (u as Ship).hull_frac() > FINISH_HEALTHY:
 				n += 1
 	return n
 
@@ -576,190 +542,6 @@ func enemy_turret_points(lane: String = "") -> Array:
 	return out
 
 
-# --- the finishing of a mothership (the rule aiw_finish) -------------------------------------------------------------
-
-## How many FINISHED enemy lane turrets stand on `lane` as far as the team knows: no defense post, no turret still being
-## built (enemy_turrets() counts both). One last seen unfinished stays so until its place is seen again.
-func enemy_lane_turrets(lane: String) -> int:
-	var n := 0
-	if not enabled():
-		for node in world.nodes:
-			if node.side == enemy and node.lane == lane and MapLayout.is_lane_site_kind(node.node_kind):
-				for t in node.slots:
-					if t != null and is_instance_valid(t) and t.alive and t.team == enemy and (t as Turret).is_built():
-						n += 1
-		return n
-	_sync()
-	for id: int in _turrets:
-		var rec: Dictionary = _turrets[id]
-		if str(rec["lane"]) == lane and bool(rec["built"]):
-			n += 1
-	return n
-
-
-## The OPEN lanes of the rule aiw_finish (no finished enemy lane turret on them that the team knows of), while our team's
-## word is on and the enemy mothership is not known lost; else none. With the word off nothing of the world is read.
-func finish_open_lanes() -> Array:
-	if rule_word("aiw_finish") == "off" or (enabled() and bool(world.teams[team].known_ems()["lost"])):
-		return []
-	return MapLayout.LANE_ORDER.filter(func(lane: String) -> bool: return enemy_lane_turrets(lane) == 0)
-
-
-## THE DOOR, asked by all three parts of the rule: the lanes that count as open now (none = closed). The OPEN lanes; while
-## the enemy mothership stands parked up a lane (more than siege_parked_dist from its home) only the lane it stands on, and
-## none when that lane is not OPEN: there it stands among its own turrets.
-func finish_door() -> Array:
-	var open := finish_open_lanes()
-	if open.is_empty() or enemy_ms_pos().distance_to(world.map.mothership_pos[enemy]) <= prof.f("siege_parked_dist"):
-		return open
-	var lane: String = world.map.lane_for(enemy_ms_pos())
-	return [lane] if open.has(lane) else []
-
-
-# --- the guard of the middle (the rules aiw_lane and aiw_rebuy) -----------------------------------------------------
-# "Share" = the distance along a lane from our end, divided by the lane's length, 0 to 1.
-
-## The word of rule `name` for our team, "off" for a team whose Admiral is a person, with a Deputy too.
-func rule_word(name: String) -> String:
-	if str(world.teams[team].admiral) == "human":
-		return "off"
-	return Game.variant_for(team, name)
-
-
-## The share of the place `p` on `lane`.
-func lane_share(lane: String, p: Vector2) -> float:
-	var pts := _lane_path(lane)
-	return float(Util.project_on_polyline(p, pts)["s"]) / float(_lane_len[lane])
-
-
-## Our finished living turrets on the lane sites of `lane`: uid -> [share of its site, hull share].
-func own_lane_turrets(lane: String) -> Dictionary:
-	var out := {}
-	for node in world.nodes:
-		if node.side == team and node.lane == lane and MapLayout.is_lane_site_kind(node.node_kind):
-			var share := lane_share(lane, (node as Node2D).global_position)
-			for t in node.slots:
-				if t != null and is_instance_valid(t) and t.alive and t.team == team and (t as Turret).is_built():
-					out[(t as Turret).uid] = [share, (t as Turret).hull_frac()]
-	return out
-
-
-## The share of our defence post on `lane` while it stands, else -1.0.
-func own_post(lane: String) -> float:
-	if not world.defense_posts.standing(team, lane):
-		return -1.0
-	return lane_share(lane, world.defense_posts.site_of(team, lane).pos)
-
-
-## Our living lane turrets on `lane` and our post there: the mirror of enemy_turrets().
-func own_defences(lane: String) -> int:
-	var n := own_turret_points(lane).size()
-	if world.defense_posts.standing(team, lane):
-		n += 1
-	return n
-
-
-## The share of the home point of `lane`: HOME_OUT in front of our mothership's bow (0.0 without one).
-func own_home(lane: String) -> float:
-	var ms := own_ms()
-	if ms == null:
-		return 0.0
-	var pts := _lane_path(lane)
-	var bow := float(Util.project_on_polyline(ms.global_position, pts)["s"]) + ms.half_len + ms.beam * 0.5
-	return (bow + HOME_OUT) / float(_lane_len[lane])
-
-
-## Our places on `lane` that no enemy wave has passed, as shares, the foremost first: the finished turrets and the post,
-## and last the home point, which is never passed.
-func own_places(lane: String) -> Array:
-	var out: Array = []
-	var turrets := own_lane_turrets(lane)
-	for uid: int in turrets:
-		var share := float((turrets[uid] as Array)[0])
-		if not passed(lane, share):
-			out.append(share)
-	var post := own_post(lane)
-	if post >= 0.0 and not passed(lane, post):
-		out.append(post)
-	var home := own_home(lane)
-	out = out.filter(func(share: float) -> bool: return share > home)
-	out.sort()
-	out.reverse()
-	out.append(home)
-	return out
-
-
-## The share of the WAVE_LEAST-th enemy minion of `lane` that our team sees now, counted from our end; 1.0 with fewer,
-## or with the view off.
-func enemy_wave(lane: String) -> float:
-	if not enabled():
-		return 1.0
-	var shares: Array = []
-	for m in world.minions:
-		if m.team == enemy and m.alive and m.lane == lane and m.kind == Unit.K_MINION and _sees(m):
-			shares.append(lane_share(lane, m.global_position))
-	if shares.size() < WAVE_LEAST:
-		return 1.0
-	shares.sort()
-	return float(shares[WAVE_LEAST - 1])
-
-
-## The share of our own WAVE_LEAST-th minion of `lane`, counted from the enemy's end; 0.0 with fewer.
-func own_wave(lane: String) -> float:
-	var shares: Array = []
-	for m in own_minions():
-		if m.lane == lane and m.kind == Unit.K_MINION:
-			shares.append(lane_share(lane, m.global_position))
-	if shares.size() < WAVE_LEAST:
-		return 0.0
-	shares.sort()
-	return float(shares[shares.size() - WAVE_LEAST])
-
-
-## The smallest enemy_wave() of `lane` within the last ROAD_QUIET_S; 1.0 when there was none. Only the middle keeps
-## samples (think()): every other lane answers 1.0.
-func wave_near(lane: String) -> float:
-	var out := 1.0
-	if lane != "mid":
-		return out
-	for sample: Array in _mid_waves:
-		if world.time - float(sample[0]) <= ROAD_QUIET_S:
-			out = minf(out, float(sample[1]))
-	return out
-
-
-## Has an enemy wave gone by the turret, post or site at `share` of `lane`?
-func passed(lane: String, share: float) -> bool:
-	var near := wave_near(lane)
-	if near >= 1.0:
-		return false
-	return beyond(lane, share, near)
-
-
-## Is the share `share` of `lane` more than PASS_BY farther from our end than the share `other`?
-func beyond(lane: String, share: float, other: float) -> bool:
-	_lane_path(lane)
-	return (share - other) * float(_lane_len[lane]) > PASS_BY
-
-
-## The path of `lane` as our team walks it, kept with its length.
-func _lane_path(lane: String) -> PackedVector2Array:
-	if not _lane_pts.has(lane):
-		_lane_pts[lane] = MapLayout.lane_points(lane, team)
-		_lane_len[lane] = Util.polyline_length(_lane_pts[lane])
-	return _lane_pts[lane]
-
-
-## One sample of the enemy's wave on the middle, only while one of the two rules is on for our team.
-func _sample_mid_wave() -> void:
-	if rule_word("aiw_lane") == "off" and rule_word("aiw_rebuy") == "off":
-		_mid_waves.clear()
-		return
-	var now := world.time
-	_mid_waves = _mid_waves.filter(func(sample: Array) -> bool: return now - float(sample[0]) <= ROAD_QUIET_S)
-	_mid_waves.append([now, enemy_wave("mid")])
-
-
 # --- the siege maths, on the enemy mothership the team knows ----------------------------------------------------
 
 ## Where the enemy mothership is against our copy of `lane`: Util.project_on_polyline's answer ("s", "point", "dist").
@@ -843,7 +625,7 @@ func _make_start() -> void:
 		if n.side == enemy and MapLayout.is_lane_site_kind(n.node_kind):
 			for t in n.slots:
 				if t != null and is_instance_valid(t) and t.alive and t.team == enemy:
-					_turrets[t.get_instance_id()] = {"lane": n.lane, "pos": (t as Node2D).global_position, "vis": false, "built": (t as Turret).is_built()}
+					_turrets[t.get_instance_id()] = {"lane": n.lane, "pos": (t as Node2D).global_position, "vis": false}
 	for lane: String in MapLayout.LANE_ORDER:
 		_posts[lane] = {"standing": true, "pos": world.defense_posts.site_of(enemy, lane).pos}
 
@@ -893,7 +675,7 @@ func _update_defences() -> void:
 				var id: int = t.get_instance_id()
 				live[id] = true
 				if _sees(t as Unit):
-					_turrets[id] = {"lane": n.lane, "pos": (t as Node2D).global_position, "vis": true, "built": (t as Turret).is_built()}
+					_turrets[id] = {"lane": n.lane, "pos": (t as Node2D).global_position, "vis": true}
 	var gone: Array = []
 	for id: int in _turrets:
 		if not live.has(id) and _sees_point((_turrets[id] as Dictionary)["pos"] as Vector2):

@@ -511,7 +511,7 @@ func _head(live_count: int, _tick: int) -> void:
 	if sig == _head_sig:
 		return
 	_head_sig = sig
-	RtsBeat.set_if_changed(_title, "ALERTS" if live_count > 0 else "ALERTS none")
+	RtsBeat.set_if_changed(_title, "ALERTS" if live_count > 0 or older > 0 else "ALERTS none")
 	_older.visible = older > 0
 	RtsBeat.set_if_changed(_older, ("+%d older" % older) + (" ^" if _open else ""))
 	RtsBeat.set_if_changed(_jump, _labelled("alert_jump", "Jump"))

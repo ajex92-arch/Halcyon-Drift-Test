@@ -31,7 +31,7 @@ static func on_research_done(w: World, team: int, _id: String) -> void:
 	var ts := w.teams[team]
 	for t in w.turrets:
 		if t.team == team and t.alive:
-			var want := Turret.full_hull(t.tdef, ts.turret_armor, t.bought_back, t.node.node_kind if t.node != null else "")
+			var want := Turret.full_hull(t.tdef, ts.turret_armor)
 			# Only change it if it differs by more than 0.5 hull points.
 			if absf(want - t.hull_max) > 0.5:
 				var frac := t.hull_frac()

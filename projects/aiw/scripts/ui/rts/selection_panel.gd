@@ -28,7 +28,8 @@ extends Control
 const MAX_SINGLE := 12
 ## The tags in the pool (twelve squadrons plus up to ten class tags, with room to spare).
 const POOL := 24
-## Tag sizes: [normal, compact] (pixels).
+## Tag sizes: [normal, compact] (pixels). A compact tag is TAG_COMPACT's height; its width is its share of three rows,
+## up to the normal width (TAG_COMPACT's width is the size a check lays one out at).
 const TAG_NORMAL := Vector2(102.0, 38.0)
 const TAG_COMPACT := Vector2(50.0, 26.0)  # TAG COMPACT (pixels or a count)
 ## The step from one row of compact tags to the next (pixels).
@@ -210,7 +211,7 @@ func _fit_head() -> void:
 
 
 ## Lay out the visible tags in rows (a tag is hidden when it has no squadrons). Big tags while they fit in two rows, else
-## small ones in up to three, as narrow as the panel needs.
+## small ones in three, as wide as the panel lets them be (so their names stay whole).
 func _place_tags() -> void:
 	var shown := 0
 	for i in POOL:
@@ -221,8 +222,8 @@ func _place_tags() -> void:
 	var ts := TAG_NORMAL
 	var step := TAG_NORMAL.y + TAG_GAP
 	if compact:
-		cols = maxi(maxi(1, int((size.x - 8.0) / (TAG_COMPACT.x + TAG_GAP))), ceili(float(shown) / 3.0))
-		ts = Vector2(minf(TAG_COMPACT.x, floorf((size.x - 12.0 - float(cols - 1) * TAG_GAP) / float(cols))), TAG_COMPACT.y)
+		cols = ceili(float(shown) / 3.0)
+		ts = Vector2(minf(TAG_NORMAL.x, floorf((size.x - 12.0 - float(cols - 1) * TAG_GAP) / float(cols))), TAG_COMPACT.y)
 		step = COMPACT_STEP
 	var n := 0
 	for i in POOL:
@@ -472,7 +473,7 @@ func _squad_item(rec: Squad) -> Dictionary:
 	var frac := _hull_of(ships)
 	var state := str(STATE_WORDS[clampi(rec.state, 0, STATE_WORDS.size() - 1)])
 	var short := Formations.short_hull(rec.hull_id)
-	var d := {"ids": [rec.id], "text": "%s  %s" % [short, state], "tiny": short.left(4), "ships": ships.size(), "pips": mini(3, rec.max_members), "hull": frac, "on": false, "badge": _badge_of([rec.id]),
+	var d := {"ids": [rec.id], "text": "%s  %s" % [short, state], "tiny": short, "ships": ships.size(), "pips": mini(3, rec.max_members), "hull": frac, "on": false, "badge": _badge_of([rec.id]),
 		"tip": "%s: %d of %s, hull %d%%, %s. Click to select only this squadron; Shift+click or the x takes it out." % [str(Ships.HULLS[rec.hull_id]["label"]), ships.size(), ships_word(rec.max_members), int(frac * 100.0), state]}
 	return _with_meter(d, ships)
 
@@ -492,7 +493,7 @@ func _class_item(hull: String, recs: Array) -> Dictionary:
 			all.append_array(s)
 	frac /= float(maxi(1, recs.size()))
 	var label := str(Ships.HULLS[hull]["label"])
-	var d := {"ids": ids, "text": "%s x%d" % [Formations.short_hull(hull), recs.size()], "tiny": "%s x%d" % [Formations.short_hull(hull).left(3), recs.size()], "ships": mini(3, ships), "pips": 3, "hull": frac, "on": false, "badge": _badge_of(ids),
+	var d := {"ids": ids, "text": "%s x%d" % [Formations.short_hull(hull), recs.size()], "tiny": "%s x%d" % [Formations.short_hull(hull), recs.size()], "ships": mini(3, ships), "pips": 3, "hull": frac, "on": false, "badge": _badge_of(ids),
 		"tip": "%d %s %s (%s), hull %d%%. Click to select only these; Shift+click or the x takes them out." % [recs.size(), label, "squadron" if recs.size() == 1 else "squadrons", ships_word(ships), int(frac * 100.0)]}
 	return _with_meter(d, all)
 

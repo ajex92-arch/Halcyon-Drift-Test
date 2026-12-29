@@ -12,15 +12,12 @@ extends RefCounted
 ##   (10 s), counted from the switch and not from each verdict (so a ratio wobbling over a threshold cannot flip the fleet
 ##   every second). next_state() is that rule on its own.
 ##   Falling back: fall_back_point() is the nearest standing turret of ours (the lane turrets), and our base when none stands.
-##   (While aiw_lane guards the middle it is THE LINE, the place the fleet holds.)
 ##   Going in: attack_point() is a little beyond the front of our minions on the goal lane, with two rules. PAST THE
 ##   LANE'S MIDDLE (fleet_mid_frac, 0.5) the fleet goes only with its attacking squadrons together (at least 2 squadrons AND at
 ##   least half of the attacking strength within fleet_together_dist of one squadron's centre: gathered()), else the point
 ##   stays at the middle. And NO SQUADRON STANDS INSIDE AN ENEMY LANE
 ##   TURRET'S REACH (fleet_turret_reach) unless our minions are within that reach of the turret: the point is moved back
 ##   along the lane until it is clear (in_reach(), clear_of_reach()).
-##   Near a PAIR of turrets (the switch TurretData.PAIR) "straight away from one" ends beside the other, so the way out
-##   is along the lane instead: back_along_lane(), which the computer pilots use too.
 ## The part draws no random number, reads no world state (only the team view) and sends no order.
 ##
 ## WHO USES IT: AdmiralFleet (one per team, made only while fleet_play is on); tests/admiral_fleet_check.gd.
@@ -32,8 +29,6 @@ const RETREAT := "retreat"  # the fall-back state
 ## steps.
 const BACK_STEP := 0.01
 const BACK_STEPS := 60  # the most steps
-## How far (world units) back_along_lane() steps at a time.
-const BACK_ALONG := 25.0
 
 ## The game world.
 var world: World
@@ -104,19 +99,8 @@ func think(now: float, own: float, enemy: float) -> String:
 	return state
 
 
-## The point a group at `from` falls back to: our nearest standing lane turret, else our base. With `lane` (the guard of the
-## middle, aiw_lane): THE LINE itself, the foremost of our places on that lane (TeamView.own_places: a turret or the post),
-## so that holding and falling back give one place; with no turret and no post, our mothership. A posture that flips moves no
-## squadron that stands there, but not so one on an unpark job: falling back orders every free squadron, so that one is
-## called back. (Until Fri 12-25 the place was the one behind THE LINE: in a match the squadron flew about 10,600 to and fro
-## every 15 s.)
-func fall_back_point(from: Vector2, lane: String = "") -> Vector2:
-	if lane != "":
-		var places := view.own_places(lane)
-		if places.size() < 2:
-			return MapLayout.mothership_pos(team)
-		var pts := MapLayout.lane_points(lane, team)
-		return Util.polyline_at(pts, Util.polyline_length(pts) * float(places[0]))
+## The point a group at `from` falls back to: our nearest standing lane turret, else our base.
+func fall_back_point(from: Vector2) -> Vector2:
 	var best := Vector2.INF
 	var best_d := INF
 	for tp: Vector2 in view.own_turret_points():
@@ -183,51 +167,6 @@ static func clear_of_reach(p: Vector2, turrets: Array, minions: Array, reach: fl
 		if away.length() < 1.0:
 			away = home - tp
 		out = tp + away.normalized() * (reach + 50.0)
-	# With pairs a pushed point is checked where it ends: beside the lane, or inside the partner's reach, will not do.
-	if out != p and TurretData.pair_on():
-		var open: Array = []
-		for tp: Vector2 in turrets:
-			if not minions.any(func(mp: Vector2) -> bool: return mp.distance_to(tp) <= reach):
-				open.append(tp)
-		if outside_lane(out) or near_any(out, open, reach):
-			return back_along_lane(p, open, reach + 50.0, home)
-	return out
-
-
-## The lane whose line is nearest point `p`.
-static func nearest_lane(p: Vector2) -> String:
-	var best := ""
-	var best_d := INF
-	for lane: String in MapLayout.LANE_ORDER:
-		var d := float(Util.project_on_polyline(p, PackedVector2Array(MapLayout.LANES[lane]["points"]))["dist"])
-		if d < best_d:
-			best_d = d
-			best = lane
-	return best
-
-
-## Is `p` beyond the walls of the lane nearest it?
-static func outside_lane(p: Vector2) -> bool:
-	var lane: Dictionary = MapLayout.LANES[nearest_lane(p)]
-	return float(Util.project_on_polyline(p, PackedVector2Array(lane["points"]))["dist"]) > float(lane["half"])
-
-
-## Is `p` nearer than `keep` to any of `turrets` (their places)?
-static func near_any(p: Vector2, turrets: Array, keep: float) -> bool:
-	return turrets.any(func(tp: Vector2) -> bool: return tp.distance_to(p) < keep)
-
-
-## The way out along the lane: from `p`, back along the line of the lane nearest it toward the end nearer `home` (our
-## own), to the first point `keep` or more from every place in `turrets`; it stops at the lane's end.
-static func back_along_lane(p: Vector2, turrets: Array, keep: float, home: Vector2) -> Vector2:
-	var pts := PackedVector2Array(MapLayout.LANES[nearest_lane(p)]["points"])
-	var total := Util.polyline_length(pts)
-	var step := -BACK_ALONG if home.distance_to(pts[0]) <= home.distance_to(pts[pts.size() - 1]) else BACK_ALONG
-	var s := float(Util.project_on_polyline(p, pts)["s"])
-	var out := Util.polyline_at(pts, s)
-	while near_any(out, turrets, keep) and s != clampf(s + step, 0.0, total):
-		s = clampf(s + step, 0.0, total)
-		out = Util.polyline_at(pts, s)
 	return out
 
 

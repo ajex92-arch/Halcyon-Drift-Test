@@ -30,6 +30,8 @@ extends RefCounted
 ## it, and the admiral board reads the true holder); CONTESTED and CLEAR show
 ## only to a team that has a pilot ship or minion inside the circle or sees its
 ## centre (knows()), else the site reads OPEN (with No fog on, FogOff, every site is known).
+## Under CONTESTED a team reads of the other team only the pilot ships it sees now ("CONTESTED 1v0" can be);
+## a spectator, and anyone with No fog on, reads all of them.
 ## Nothing is drawn with a flash.
 ##
 ## WHO USES IT: ResourceNode draws its ring with it, the minimap draws the
@@ -47,7 +49,8 @@ const DASHES := 24
 ## "team" (the team the state belongs to, -1 for none), "left" (whole seconds left
 ## of a build or a lock, else 0), "progress" (0 to 1: how far the build is, or how
 ## much of the lock is left) and "p0" and "p1" (the pilot ships of each team
-## inside the circle).
+## inside the circle; under CONTESTED the number of the team that is not `vt`'s
+## counts only the ships `vt` sees now).
 static func view(w: World, n: ResourceNode, vt: int) -> Dictionary:
 	var s := n.site
 	var shared := n.node_kind == "jungle_shared"
@@ -65,13 +68,16 @@ static func view(w: World, n: ResourceNode, vt: int) -> Dictionary:
 				left = int(ceil(t.build_left))
 				progress = 1.0 - t.build_left / maxf(0.001, t.build_total)
 	elif state == TurretSite.LOCKED:
-		var lock := n.lock_until()
-		left = int(ceil(lock - w.time))
-		progress = clampf((lock - w.time) / maxf(1.0, float(Rules.tune("rebuild_lock", TurretData.REBUILD_LOCK))), 0.0, 1.0)
+		left = int(ceil(n.rebuild_lock_until - w.time))
+		progress = clampf((n.rebuild_lock_until - w.time) / maxf(1.0, float(Rules.tune("rebuild_lock", TurretData.REBUILD_LOCK))), 0.0, 1.0)
 	# A site that is not shared shows only BUILDING and LOCKED.
 	if not shared and state != TurretSite.BUILDING and state != TurretSite.LOCKED:
 		state = PLAIN
-	return {"state": state, "team": team, "left": left, "progress": progress, "p0": int(s.pilots[0]), "p1": int(s.pilots[1])}
+	var pilots := [int(s.pilots[0]), int(s.pilots[1])]
+	# CONTESTED counts the enemy ships too: a team is told only those it sees now.
+	if state == TurretSite.CONTESTED and vt >= 0 and not FogOff.is_on():
+		pilots[1 - vt] = int(w.enemy_ships_summary(n.global_position, s.build_radius, vt, true)["pilots"])
+	return {"state": state, "team": team, "left": left, "progress": progress, "p0": pilots[0], "p1": pilots[1]}
 
 
 ## May team `vt` see who stands in site `n`'s build circle? Yes with a pilot

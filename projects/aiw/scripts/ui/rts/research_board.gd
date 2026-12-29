@@ -1,7 +1,8 @@
 class_name ResearchBoard
 extends RefCounted
 ## WHAT THIS IS: the filters and the search box of the Admiral board's Research tab: a row of switches above the eight research
-## columns that narrows the research cards to the ones the player is looking for, and a line "Showing n of N".
+## columns that narrows the research cards to the ones the player is looking for, and the count "Showing n of N" beside the
+## columns' heading.
 ##
 ## HOW IT WORKS: the switches are independent and all of them must hold for a card to show: the class (All, or one research
 ## column), "Can afford" (the card is not blocked and the treasury covers it, the same test that makes a card dim),
@@ -68,8 +69,8 @@ static func is_queued(ts: TeamState, id: String) -> bool:
 
 
 ## Make the filter row on board `b`'s Research tab and add it to the tab's content: the class buttons, the three flags, the
-## search box, Clear and the count. It wraps onto more lines in a narrow window.
-static func build_row(b: AdmiralBoard) -> void:
+## search box and Clear; it wraps onto more lines in a narrow window. The count goes at the end of `head`, the heading's line.
+static func build_row(b: AdmiralBoard, head: Control) -> void:
 	var st := state(b)
 	var widgets := {"cls": {}, "flags": {}}
 	var flow := HFlowContainer.new()
@@ -128,10 +129,8 @@ static func build_row(b: AdmiralBoard) -> void:
 	var clear := UiKit.button("Clear", func() -> void: clear_choices(b), 30.0)
 	clear.add_theme_font_size_override("font_size", 13)
 	flow.add_child(clear)
-	var count := UiKit.label("", 13, Palette.MIST)
-	count.custom_minimum_size = Vector2(0.0, 30.0)
-	count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	flow.add_child(count)
+	var count := UiKit.label("", 12, Palette.MIST)
+	head.add_child(count)
 	widgets["count"] = count
 	b.set_meta(META_WIDGETS, widgets)
 

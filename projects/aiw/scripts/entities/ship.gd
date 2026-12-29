@@ -89,6 +89,10 @@ var modules: Array[String] = []
 var stats := StatBlock.new()
 ## The ship's battery and energy routing (EnergyPool).
 var energy := EnergyPool.new()
+## The ship's energy pools, or null with the rule variant energy_pools "off". With pools the battery above stays full and
+## Balanced, and nothing spends from it, loads it or ticks it: gun_energy(), engine_energy() and main_energy() say
+## which pool pays for what.
+var pools: EnergyPools = null
 ## The ship's guns (WeaponMount): the hull's own, then any added by modules.
 var mounts: Array[WeaponMount] = []
 ## How many of `mounts` are the hull's own (the rest are added by modules).
@@ -277,10 +281,12 @@ var support_t := 0.0
 ## Seconds until a crash can hurt us again (0.4 s after each painful crash).
 var collide_cd := 0.0
 ## Seconds left of an overload lockout (a blocked hit overran the battery): no guns, boost
-## or special, dark shield zones. 0 = none. See OverloadRules.
+## or special, dark shield zones. 0 = none. See OverloadRules. With the energy pools it stays 0:
+## their lockout takes the shields alone (EnergyPools.dark_left).
 var overload_left := 0.0
 ## True while a Vent runs: movement only, the battery clears faster, shield zones dark.
-## It ends by itself when the battery is clear. See OverloadRules.
+## It ends by itself when the battery is clear. See OverloadRules. With the energy pools it
+## stays false: their Vent switches nothing off (EnergyPools.venting).
 var venting := false
 ## Our repair-kit drones that may still be flying (RepairDrone nodes).
 var kit_drones: Array = []
@@ -366,6 +372,12 @@ func setup(w: World, p: PilotProfile, hid: String, mods: Array, at: Vector2, fac
 		shields.use_table(def["shield_weights"], float(def.get("shield_swing", 0.0)))
 	shields.resist = float(def["shield_resist"])
 	energy.setup(float(def["energy"]), float(def["energy_regen"]))
+	pools = null
+	if Game.variant_for(team, "energy_pools") == "on":
+		pools = EnergyPools.make(float(def["energy"]), float(def["energy_regen"]), hull_id)
+		# The test option --no-overcharge (both teams, or =team0 / =team1) bars this ship from overcharging.
+		var barred := str(Game.opt("no-overcharge", ""))
+		pools.over_barred = barred == "true" or barred == "team%d" % team
 	hull_max = float(def["hull"])
 	hull = hull_max
 	hull_resist = float(def["hull_resist"])
@@ -507,7 +519,42 @@ func hit_t(a: Vector2, b: Vector2, pad: float) -> float:
 func special_ready() -> bool:
 	if String(def.get("special", "")) == "":
 		return false
-	return special_cd <= 0.0 and energy.value >= float(def["special_energy"]) and not systems_off()
+	return special_cd <= 0.0 and main_energy().value >= float(def["special_energy"]) and not systems_off()
+
+
+## The energy the guns spend from: their own pool, or the battery with the pools off.
+func gun_energy() -> EnergyPool:
+	if pools != null:
+		return pools.guns
+	return energy
+
+
+## The energy the boost and the drift spend from: the engines' pool, or the battery with the pools off.
+func engine_energy() -> EnergyPool:
+	if pools != null:
+		return pools.engines
+	return energy
+
+
+## The share of its forward push the ship has: under 1 only with energy pools whose engines ran short. What draws a
+## path for the pilot asks it (TurnCues, CoastController).
+func push_factor() -> float:
+	if pools != null:
+		return pools.push_factor()
+	return 1.0
+
+
+## The factor overcharged engines put on the main engines' push (never on the top speed): exactly 1 without pools and
+## without overcharge. No plan counts on it (push_factor() and f_brake are without it): it can run out.
+func engine_gain() -> float:
+	return pools.gain(EnergyPoolRules.ENGINES) if pools != null else 1.0
+
+
+## The energy a special spends from: the main pool, or the battery with the pools off.
+func main_energy() -> EnergyPool:
+	if pools != null:
+		return pools.main
+	return energy
 
 
 ## Rebuild the worked-out stats from hull + modules + pilot gear + team
@@ -584,10 +631,13 @@ func sim_update(dt: float) -> void:
 	if not alive:
 		controls.clear_edges()
 		return
+	# With the energy pools the reactor, the pipes and the shield's costs come first: a special, a torpedo run's start,
+	# the boost and the guns then all spend from pools as they stand after the pipes (EnergyPools, the order in a tick).
+	var paid := _pools_tick(dt)
 	# (Speed: _requests() does nothing unless one of these asks, so it and the question after it are skipped on a quiet
 	# tick. A NEW one-tick request of ShipControls, or anything new that _requests() does, must join this line.)
 	var c := controls
-	if run_mount != null or c.vent or c.special or c.use_kit or c.dock or c.abandon or c.focus_request >= 0 or c.energy_request >= 0:
+	if run_mount != null or c.vent or c.special or c.use_kit or c.dock or c.abandon or c.focus_request >= 0 or c.energy_request >= 0 or c.priority_request >= 0 or c.over_request >= 0:
 		_requests()
 		# Docking (F) removes the ship inside _requests().
 		if not alive:
@@ -606,11 +656,13 @@ func sim_update(dt: float) -> void:
 	var t3 := Time.get_ticks_usec() if prof else 0
 	# Stage 4: battery, shields, guns and escort drones.
 	# (Speed: a full battery with no hard part and a refill that is not negative would be left as it is.)
-	if energy.value != energy.max_value or energy.hard != 0.0 or energy.regen < 0.0:
+	if pools == null and (energy.value != energy.max_value or energy.hard != 0.0 or energy.regen < 0.0):
 		energy.tick(dt, OverloadRules.VENT_REFILL_MULT if venting else 1.0)
-	shields.tick(dt, regen_mult, shield_delay_bonus)
-	# (Speed: the quiet case of _overload_step(), asked here: it only lights the shield then. Keep the two alike.)
-	if overload_left > 0.0 or venting or energy.hard > 0.0 or shields.last_blocked > 0.0:
+	# (`paid` is exactly 1 with the pools off.)
+	shields.tick(dt, regen_mult * paid * (pools.gain(EnergyPoolRules.SHIELDS) if pools != null else 1.0), shield_delay_bonus)
+	# (Speed: the quiet case of _overload_step(), asked here: it only lights the shield then. Keep the two alike. With
+	# energy pools every tick goes in: the lockout counts down and locked energy clears there.)
+	if pools != null or overload_left > 0.0 or venting or energy.hard > 0.0 or shields.last_blocked > 0.0:
 		_overload_step(dt)
 	else:
 		shields.dark = false
@@ -625,6 +677,15 @@ func sim_update(dt: float) -> void:
 		world.prof["s_flight"] = int(world.prof.get("s_flight", 0)) + (t2 - t1)
 		world.prof["s_move"] = int(world.prof.get("s_move", 0)) + (t3 - t2)
 		world.prof["s_weap"] = int(world.prof.get("s_weap", 0)) + (t4 - t3)
+
+
+## The energy pools' own step of this tick (EnergyPools.tick()). Returns the share of a due shield refill that was paid;
+## exactly 1 with the pools off.
+func _pools_tick(dt: float) -> float:
+	if pools == null:
+		return 1.0
+	# A shield in a lockout pays no upkeep.
+	return pools.tick(shields.wants_refill(dt, shield_delay_bonus), shields.max_total > 0.0 and not shields.dark)
 
 
 ## Count every timer down by `dt` seconds (never below 0). When a special,
@@ -766,8 +827,11 @@ func _requests() -> void:
 	var c := controls
 	# Vent: a committed clearing of the battery, first of all so the guns below see it. Not in
 	# a lockout, not twice, and only with something to clear (a ship that cannot refill could
-	# never end one).
-	if c.vent and overload_left <= 0.0 and not venting and energy.load_frac() > 0.0 and energy.regen > 0.0:
+	# never end one). With the energy pools the Vent is the pools' own: it switches nothing off.
+	if pools != null and c.vent and pools.can_vent():
+		pools.start_vent()
+		Game.count_usage("vents_started")
+	if pools == null and c.vent and overload_left <= 0.0 and not venting and energy.load_frac() > 0.0 and energy.regen > 0.0:
 		venting = true
 		Game.count_usage("vents_started")
 	# The Bomber's torpedo run: the reload, the cancel and the start of a hold,
@@ -780,10 +844,10 @@ func _requests() -> void:
 		if parts != null and parts.model:
 			# The latch of a gun that was out is cleared only by letting go of fire, never by a Vent or an overload.
 			run_mount.out_latch = c.fire and (gun_out or run_mount.out_latch)
-			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out and not run_mount.out_latch, c.cancel_run, energy)
+			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out and not run_mount.out_latch, c.cancel_run, gun_energy())
 		else:
 			# With damage_model off the run keeps its own fresh-press rule as it was: a Vent or an overload clears it.
-			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out, c.cancel_run, energy)
+			run_mount.run.pre(run_mount, c.fire and not systems_off() and not gun_out, c.cancel_run, gun_energy())
 			run_mount.run.need_press = run_mount.run.need_press or (gun_out and c.fire)
 	# (The gear's share off the two waits below is worked out only when one of them starts: this runs every tick.)
 	# Shield focus.
@@ -793,8 +857,22 @@ func _requests() -> void:
 		# The interface click is for the human's own switch: a computer pilot's switch is silent.
 		if controller is PlayerController:
 			Events.cue.emit("ui", global_position)
+	# The energy pools' priorities (the wanted end state of all three; a priority costs nothing and has no wait). The interface
+	# click is for a real change by the human.
+	if pools != null and c.priority_request >= 0:
+		var was := pools.priority_word()
+		pools.set_priority_word(c.priority_request)
+		if pools.priority_word() != was and controller is PlayerController:
+			Events.cue.emit("ui", global_position)
+	# Overcharge (the wanted end state): it costs nothing and has no wait.
+	if pools != null and c.over_request >= 0:
+		var was_over := pools.over
+		pools.set_over(clampi(c.over_request, 0, 3) - 1)
+		if pools.over != was_over and controller is PlayerController:
+			Events.cue.emit("ui", global_position)
 	# Energy routing (changes the stats).
-	if c.energy_request >= 0 and energy_cd <= 0.0 and c.energy_request != energy.mode:
+	# (With the energy pools there is no routing setting: the request is dropped and no wait starts.)
+	if pools == null and c.energy_request >= 0 and energy_cd <= 0.0 and c.energy_request != energy.mode:
 		energy.mode = c.energy_request
 		energy_cd = float(Rules.ENERGY_COOLDOWN[size_class]) * maxf(0.2, stats.mul("redirect_cd_pct"))
 		stats_dirty = true
@@ -831,8 +909,9 @@ func _weapons(dt: float) -> void:
 	var window := special_t > 0.0 and charge_side != 0 and String(def.get("special", "")) == "broadside"
 	# The parts: a gun that is knocked out does nothing and a hurt one fires at half rate; the
 	# sensor sets the turrets' swing (a ship with no parts is unchanged).
-	# Speed: with no parts, the systems on and no Broadside or volley, the loop below comes to this for every gun.
-	if parts == null and not off and not (held or volley or window):
+	# Speed: with no parts, no energy pools, the systems on and no Broadside or volley, the loop below comes to this for
+	# every gun. (With energy pools the guns pay from their own pool and may be overcharged: the loop below does that.)
+	if parts == null and pools == null and not off and not (held or volley or window):
 		for m: WeaponMount in mounts:
 			if m.kind == Rules.W_TORP:
 				m.torp_hp_mult = 1.0 + t.torp_hp_bonus
@@ -845,6 +924,11 @@ func _weapons(dt: float) -> void:
 				m.update(dt, c.aim_point, c.fire and not m.out_latch, fire_mult, dmg_mult, range_mult, energy)
 		return
 	var slew := parts.sensor_slew() if parts != null else 1.0
+	var battery := gun_energy()
+	# Overcharged guns (energy pools): the guns that pay work that much faster. Not on top of a Destroyer's double fire.
+	var lift := pools.gain(EnergyPoolRules.GUNS) if pools != null else 1.0
+	if lift != 1.0 and special_t > 0.0 and String(def.get("special", "")) == "overcharge":
+		lift = 1.0
 	for mi in mounts.size():
 		var m: WeaponMount = mounts[mi]
 		if m.kind == Rules.W_TORP:
@@ -890,10 +974,20 @@ func _weapons(dt: float) -> void:
 					m.cd = 0.0
 					m.beam_off = 0.0
 					trigger = true
+		if pools != null:
+			# A gun that pays nothing gains nothing, and neither does a gun of the side a Broadside's window already
+			# speeds up. A burst beam's rate is its rest: only that runs faster, so its damage stays.
+			var own := lift
+			if float(m.def.get("energy", 0.0)) <= 0.0 or (window and m.mount_type != WeaponMount.FIXED and int(signf(m.offset.y)) == charge_side):
+				own = 1.0
+			var burst := m.is_beam and not m.is_bolt
+			m.rest_mult = own if burst else 1.0
+			if not burst:
+				mult *= own
 		if not trigger and m.mount_type == WeaponMount.FIXED and m.run == null and not m.is_beam:
 			m.rest(dt, range_mult)
 		else:
-			m.update(dt, c.aim_point, trigger, mult, dmg_mult, range_mult, energy)
+			m.update(dt, c.aim_point, trigger, mult, dmg_mult, range_mult, battery)
 
 
 ## True while the ship's systems are off: an overload lockout or a Vent runs. Guns (the
@@ -917,9 +1011,11 @@ func rack_out() -> bool:
 
 
 ## Fill the battery and end every overload state: no hard energy, no lockout, no Vent
-## (a ship made whole, as at launch).
+## (a ship made whole, as at launch). Energy pools are filled, with nothing locked.
 func fill_energy() -> void:
 	energy.fill()
+	if pools != null:
+		pools.fill()
 	overload_left = 0.0
 	venting = false
 	if shields != null:
@@ -935,7 +1031,21 @@ func fill_energy() -> void:
 ## dark or lit for the next hits. A ship with no shield never loads or overloads.
 ## A quiet ship (no lockout, no Vent, no hard energy, nothing blocked this tick) has nothing
 ## to count, load, drain or end: it only lights its shield and returns at once.
+## With the energy pools it is the shields' lockout alone: count it down, lock this tick's blocked
+## damage in the shields' pool (a hit that needs more than the pool holds starts a lockout), clear
+## locked energy, and set the shield dark or lit. Guns, boost and special never stop.
 func _overload_step(dt: float) -> void:
+	if pools != null:
+		if shields != null:
+			var hit := shields.last_blocked
+			shields.last_blocked = 0.0
+			pools.dark_left = maxi(pools.dark_left - 1, 0)
+			if hit > 0.0 and shields.max_total > 0.0 and pools.load_blocked(hit, shields.max_total):
+				pools.dark_left = roundi(OverloadRules.lockout_seconds(hull_id, hit) * 60.0)
+				Game.count_usage("overloads_started")
+			pools.clear_lock(shields.since_hit >= maxf(0.5, shields.delay + shield_delay_bonus) or not OverloadRules.DRAIN_ONLY_RESTING)
+			shields.dark = pools.dark_left > 0
+		return
 	if overload_left <= 0.0 and not venting and energy.hard <= 0.0 and (shields == null or shields.last_blocked <= 0.0):
 		if shields != null:
 			shields.dark = false
@@ -998,7 +1108,7 @@ func has_active_kit() -> bool:
 ## only (the computer at the human's seat presses again and again, and would talk over the warnings).
 func use_repair_kit() -> void:
 	var kept := ShipAbilities.use_repair_kit(self)
-	if kept != "" and controller is PlayerController and profile == world.human and not world.orders.replaying \
+	if kept != "" and controller is PlayerController and profile == world.human and not world.orders.playing_back() \
 			and not world.orders.replaying_ai:
 		Events.toast.emit(kept)
 
