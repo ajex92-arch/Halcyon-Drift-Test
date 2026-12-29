@@ -1,0 +1,74 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+preset: pick = minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote,jungle_scale:on,bounties:on,slipstream:on
+difficulty: none (no human seat), both teams earn x1.00
+admiral switches: team 0 Aurelian profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+admiral switches: team 1 Vhorr profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+features: surrender, ms, minion_cap, bomber_role, slipstream, redeploy, bounties, gear_mk2, jungle_scale, node_persist, admiral_sinks
+match: role=spectator variants={ "retreat": "systems_failure", "escort_wing": "extra", "siege_fix": "off", "breach": "off", "ms_cap": "off", "attrition": "off", "surrender": "vote", "breach_extra": "off", "ms_soft": "off", "waves_late": "off", "lanespawn": "off", "eff": "off", "ms": "nosmall", "minion_cap": "on", "escort_pd": "off", "routing_payoff": "off", "jungle_big": "off", "zoom_max": "off", "bomber_role": "both", "slipstream": "on", "redeploy": "on", "recall": "off", "respawn": "off", "respawn_site": "off", "bay_shop": "off", "respawn_curve": "off", "bayA": "off", "econ": "off", "bounties": "on", "gear_mk2": "on", "buyback": "off", "doctrine": "off", "catchup": "off", "pilot_mining": "off", "ms_spend_weak": "off", "morale": "off", "group_late": "off", "salvage_core": "off", "jungle_scale": "on", "node_persist": "on", "epic": "off", "beacons": "off", "camp4": "off", "feats": "off", "assets": "off", "orders": "off", "fortify": "off", "admiral_smart": "off", "ms_move": "off", "home_vision": "off", "mutiny": "off", "admiral_sinks": "fleet", "fleet_cap": "30", "ai_calib": "off", "ail_c4_flak": "off", "capital_handling": "off", "break_turn": "off", "hangar_ledger": "off", "wing_shop": "off", "wing_camp": "on", "ai_drone_rule": "on", "cpu_templates": "on", "damage_model": "off", "order_hold": "on", "drone_stay": "on", "drone_hunt": "on", "ai_hunt_drones": "off", "drone_safe": "on", "deputy_hand": "on", "jungle_roads": "on", "move_free": "on", "move_dot": "on", "move_net": "off", "abandon_ship": "off", "aiw_hunt": "b", "aiw_ground": "off", "aiw_post": "off", "aiw_fleet": "one", "aiw_home": "off", "aiw_dock": "off", "aiw_keep": "off", "aiw_drone": "off", "aiw_mid": "off", "aiw_leash": "off", "aiw_wing": "home", "aiw_arrive": "off", "aiw_lane": "off", "aiw_rebuy": "off", "aiw_bay": "off", "aiw_finish": "off", "aiw_noblock": "on", "aiw_tie": "mid", "aiw_fifth": "off", "aiw_shop": "off", "aiw_holdlane": "off", "aiw_raider": "off" } rocks=4824 nodes=26 camps=4 route_nodes=329
+build: unknown
+YARD t=1 team=0 buys Fighter x3 (450) over the plan: the first squadron comes before the second step, treasury 704
+YARD t=1 team=1 buys Fighter x3 (450) over the plan: the first squadron comes before the second step, treasury 705
+hash t=5 48 units, b849947a
+hash t=10 50 units, 58bbb6c3
+hash t=15 52 units, f743fc2c
+hash t=20 52 units, c2927d78
+hash t=25 58 units, f35ceebb
+hash t=30 58 units, c8a44b24
+hash t=35 58 units, 2872b426
+hash t=40 58 units, 7dbcbd09
+hash t=45 64 units, 80dd0db7
+hash t=50 100 units, 5dc7af04
+hash t=55 100 units, 5ac53a61
+hash t=60 100 units, db0c7b2c
+t=1:00  sim 99.5 ms/sim-s  worst tick 9.2 ms  units=100 ships=16 minions=42 drones=12 projectiles=0 fps=393
+  Halcyon tr=230 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=520 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=230 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=520 ms=100% sh=100% flying={ "fighter": 8 }
+FLEET {"s":60,"fleet":[3,3]}
+hash t=65 100 units, 3f95c519
+hash t=70 100 units, d1c9002d
+hash t=75 100 units, 8e3fcfd2
+hash t=80 106 units, 629b5f94
+hash t=85 144 units, 60193845
+hash t=90 144 units, 6c18aadc
+hash t=95 144 units, 5b4a1b8f
+hash t=100 144 units, 5fe18fec
+hash t=105 144 units, 3f28667b
+hash t=110 144 units, ad93e02f
+hash t=115 149 units, 3c60902a
+hash t=120 186 units, 898f88db
+t=2:00  sim 142.3 ms/sim-s  worst tick 10.6 ms  units=186 ships=16 minions=125 drones=12 projectiles=20 fps=258
+  Halcyon tr=335 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=612 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=335 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=610 ms=100% sh=100% flying={ "fighter": 8 }
+FLEET {"s":120,"fleet":[3,3]}
+hash t=125 178 units, 8f7aad8e
+hash t=130 176 units, 9518aa27
+hash t=135 172 units, 3e991ce4
+hash t=140 166 units, 7a5aba38
+hash t=145 165 units, 4ce833ca
+hash t=150 168 units, 1da1b99e
+hash t=155 195 units, c4a1cb9e
+hash t=160 186 units, c0387695
+hash t=165 182 units, c7b00f90
+hash t=170 176 units, db83d6a7
+hash t=175 171 units, 36b08061
+hash t=180 165 units, ed11e1f7
+t=3:00  sim 187.8 ms/sim-s  worst tick 11.9 ms  units=165 ships=16 minions=101 drones=16 projectiles=29 fps=235
+  Halcyon tr=20 ore=1799 fac=3 tech=1 turrets=9 killed_turrets=0 K/D=0/3 avg_cr=632 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=20 ore=1800 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=1008 ms=100% sh=100% flying={ "fighter": 8 }
+FLEET {"s":180,"fleet":[3,3]}
+hash t=185 163 units, 2923483e
+hash t=190 191 units, 94155a98
+hash t=195 190 units, 04746c08
+YARD t=197 team=0 holds Repair Bays (300): the treasury 72 and the income 9 a second do not pay it within 20 seconds, so the next item may start
+YARD t=198 team=1 holds Repair Bays (300): the treasury 74 and the income 9 a second do not pay it within 20 seconds, so the next item may start
+hash t=200 181 units, 288a9795
+hash t=205 177 units, 4a189b72
+hash t=210 171 units, 9ca3796e
+hash t=215 164 units, f648c8be
+hash t=220 161 units, f7ee9a2f
+hash t=225 190 units, 590f6605
+hash t=230 188 units, 9c58729f
+hash t=235 180 units, 09ba0015
+hash t=240 176 units, 5399f0ce
+DET_HASH END t=240 176 units, 5399f0ce
