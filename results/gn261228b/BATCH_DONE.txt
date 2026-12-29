@@ -1,0 +1,12 @@
+batch: gn261228b
+run: 52444496443
+finished: 2026-12-29T04:43:59Z
+runs: 6
+jobs: 26
+expected: 222
+present: 222
+missing: 0
+failed_jobs: 0
+filled_by_collect: 0
+matches_nonzero_exit: 0
+run_jobs_result: success
