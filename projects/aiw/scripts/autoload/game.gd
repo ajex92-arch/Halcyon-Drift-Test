@@ -103,9 +103,19 @@ extends Node
 ##                                    test option: sets tuned numbers (Rules.TUNABLES) for this match, from its very
 ##                                    start (before the nodes are made): ore_per_rock (1200), ore_regen (6),
 ##                                    node_value_scale (1), passive_income (1.5), ore_treasury_share (0.6), escort_bonus
-##                                    (0.2) and turret_hull (1). A value is a finite number, at least 0, above 0 for
-##                                    ore_per_rock, node_value_scale and turret_hull, and at most 1 for ore_treasury_share and escort_bonus
-##                                    (shares of delivered ore). A pair that is not name:number, an unknown
+##                                    (0.2), turret_hull (1), and by a turret's site turret_hull_<site> and turret_rate_<site>
+##                                    (outer, inner, inhibitor; TurretData.SITE_HULL, SITE_RATE) and, for one bought back,
+##                                    turret_hull_back and turret_rate_back; turret_kit (0: a lane turret has its main gun only;
+##                                    above 0 the inner and inhibitor turrets have their batteries, at that share of their
+##                                    damage), turret_size_inner and turret_size_inhibitor (radius factors, 1); turret_pair
+##                                    (0 = off) with turret_hull_twin; turret_face (0 = off: above 0 a lane turret faces the
+##                                    enemy along its lane); admiral_kill_pay (0), drone_price (200), drone_fleet (0),
+##                                    ai_drone_cap (14), home_fields (0), home_a_room (3), home_b_room (2), home_a_refill (8),
+##                                    home_b_refill (6), home_stock (1200) and home_cut (0.066) (Rules.ADMIRAL_KILL_PAY and on).
+##                                    A value is a finite number, at least 0, above 0 for ore_per_rock, node_value_scale, the
+##                                    turret names but turret_kit, turret_pair and turret_face, drone_price, home_a_refill,
+##                                    home_b_refill, home_stock and home_cut, and at most 1 for ore_treasury_share, escort_bonus
+##                                    (shares of delivered ore) and turret_kit. A pair that is not name:number, an unknown
 ##                                    name, a value out of range, or any --tune in a match with the variant econ:play (whose
 ##                                    install() would write over the tuned numbers: tune_clash()) stops the match at its start (FeatureRegistry,
 ##                                    exit code 3). Without it every number is as it was. Read into Game.tune_pairs
@@ -280,8 +290,6 @@ extends Node
 ##   --no-tail-gun                    tests: the Bomber is built without its rear
 ##                                    gun (the tail gun), to measure what the
 ##                                    gunner adds. A bare switch. (Ship.setup)
-##   --no-overcharge[=team0|team1]    tests: with the energy pools, no ship (or no
-##                                    ship of that team) can overcharge. (Ship.setup)
 ##   --weapons=<ids>, --targets=<ids>  tests: the weapon ids and the target ids
 ##                                    the time-to-kill table measures (comma
 ##                                    separated; all of them when not given).
@@ -357,13 +365,11 @@ extends Node
 ##                                    pilots, no jungle monster camps, no AI
 ##                                    admirals. (WorldSetup)
 ##   --map=<id>                       play on the map file data/maps/<id>.json
-##                                    (a launch with no --map plays Halcyon Trace,
-##                                    trace; a --replay plays the map its log names,
-##                                    and the old standard map when the log names
-##                                    none); an unknown or unusable id prints a
-##                                    reason and Halcyon Trace is played.
-##                                    --map=standard plays the old standard map: a
-##                                    developer switch that will go. (WorldSetup)
+##                                    instead of the new map (a launch with no --map plays it; a --replay plays the
+##                                    map its log names, else the standard map; --map=standard plays the standard
+##                                    map); an unknown or
+##                                    unusable id prints a reason and the standard
+##                                    map is used. (WorldSetup)
 ##   --no-admiral-field               the computer admiral never takes the
 ##                                    field in its own ship (it keeps its
 ##                                    seat, so the economy is the same). For
@@ -458,13 +464,6 @@ var restart_role := ""
 var options := {}
 ## Did "auto" come from --replay (the command line gave none)? forget_replay() then takes it out again.
 var replay_set_auto := false
-## What a recording changed in `options` (keep_typed_options()): name -> the value there before it was read, null when
-## there was none. restore_typed_options() puts these back. Empty without a recording.
-var _replay_changed := {}
-## Was a recording read (--replay or --admiral-replay)? Its options and rules then stand until restore_typed_options().
-var _recording_read := false
-## True from forget_replay() until the next match is built from the typed options again (restore_typed_options()).
-var _restore_due := false
 ## The hull the saving pilots save for (--pilot-save-for), "" for none. Read from `options`
 ## once, by pilot_save_target().
 var _save_hull := ""
@@ -525,18 +524,32 @@ var tune_pairs := {}
 ## (tune_clash()). FeatureRegistry.install() then
 ## refuses the match (exit code 3), so a mistyped number never quietly plays the default.
 var tune_error := ""
+## The --tune of the launch as typed ("" for none), kept before a recording's header can add its own numbers to the
+## options (null before the options are read); forget_replay() puts it back.
+var launch_tune: Variant = null
 ## Why --ai-set cannot be used ("" when it can); main.start() then refuses.
 var ai_set_error := ""
 ## True once a match was started in this run: the next one drops --ai-set (it sets one match).
 var _ai_set_used := false
 ## The tuned numbers --tune may set (each is a row of Rules.TUNABLES that the game reads).
-const TUNE_NAMES := ["ore_per_rock", "ore_regen", "node_value_scale", "passive_income", "ore_treasury_share", "escort_bonus", "turret_hull"]
+const TUNE_NAMES := ["ore_per_rock", "ore_regen", "node_value_scale", "passive_income", "ore_treasury_share", "escort_bonus", "turret_hull", "turret_hull_outer", "turret_hull_inner", "turret_hull_inhibitor", "turret_hull_back", "turret_rate_outer", "turret_rate_inner", "turret_rate_inhibitor", "turret_rate_back", "turret_kit", "turret_size_inner", "turret_size_inhibitor", "turret_pair", "turret_hull_twin", "turret_face",
+	"admiral_kill_pay", "drone_price", "drone_fleet", "ai_drone_cap", "home_fields", "home_a_room", "home_b_room", "home_a_refill", "home_b_refill", "home_stock", "home_cut"]
 ## The names of TUNE_NAMES whose number must be above 0 (a rock with no ore, a node worth nothing or a turret with no
-## hull is not a setting); every other name allows 0.
-const TUNE_ABOVE_ZERO := ["ore_per_rock", "node_value_scale", "turret_hull"]
-## The names of TUNE_NAMES that are shares of delivered ore, so at most 1 (Economy pays the pilots 1 minus the treasury's
-## share, and the escorts split the escort share of the ore).
-const TUNE_SHARES := ["ore_treasury_share", "escort_bonus"]
+## hull or size is not a setting, nor a free drone or an empty or dead home field); every other name allows 0.
+const TUNE_ABOVE_ZERO := ["ore_per_rock", "node_value_scale", "turret_hull", "turret_hull_outer", "turret_hull_inner", "turret_hull_inhibitor", "turret_hull_back", "turret_rate_outer", "turret_rate_inner", "turret_rate_inhibitor", "turret_rate_back", "turret_size_inner", "turret_size_inhibitor", "turret_hull_twin", "drone_price", "home_a_refill", "home_b_refill", "home_stock", "home_cut"]
+## The names of TUNE_NAMES that are at most 1: the shares of delivered ore (Economy pays the pilots 1 minus the treasury's
+## share, and the escorts split the escort share of the ore) and "turret_kit", a share of the batteries' damage.
+const TUNE_SHARES := ["ore_treasury_share", "escort_bonus", "turret_kit"]
+## The number that stands when nothing sets each name of TUNE_NAMES. Read with no fallback, so a name added there
+## without a row here fails loudly.
+const TUNE_DEFAULTS := {"ore_per_rock": MapLayout.ORE_PER_ROCK, "ore_regen": MapLayout.ORE_REGEN, "node_value_scale": 1.0,
+	"passive_income": Rules.PASSIVE_INCOME, "ore_treasury_share": Rules.ORE_TREASURY_SHARE, "escort_bonus": Rules.ESCORT_BONUS, "turret_hull": 1.0,
+	"turret_hull_outer": TurretData.SITE_HULL["outer"], "turret_hull_inner": TurretData.SITE_HULL["inner"], "turret_hull_inhibitor": TurretData.SITE_HULL["inhibitor"], "turret_hull_back": TurretData.BACK_HULL,
+	"turret_rate_outer": TurretData.SITE_RATE["outer"], "turret_rate_inner": TurretData.SITE_RATE["inner"], "turret_rate_inhibitor": TurretData.SITE_RATE["inhibitor"], "turret_rate_back": TurretData.BACK_RATE,
+	"turret_kit": TurretData.KIT, "turret_size_inner": TurretData.SITE_SIZE["inner"], "turret_size_inhibitor": TurretData.SITE_SIZE["inhibitor"], "turret_pair": TurretData.PAIR, "turret_hull_twin": TurretData.TWIN_HULL, "turret_face": TurretData.FACE,
+	"admiral_kill_pay": Rules.ADMIRAL_KILL_PAY, "drone_price": Structures.MINING_DRONE["cost"], "drone_fleet": Rules.DRONE_FLEET, "ai_drone_cap": Rules.AI_DRONE_CAP,
+	"home_fields": Rules.HOME_FIELDS, "home_a_room": Rules.HOME_A_ROOM, "home_b_room": Rules.HOME_B_ROOM, "home_a_refill": Rules.HOME_A_REFILL,
+	"home_b_refill": Rules.HOME_B_REFILL, "home_stock": Rules.HOME_STOCK, "home_cut": Rules.HOME_CUT}
 ## Feature hook: tuned numbers changed for this match, by name: name ->
 ## new value (for example "kill_base" -> 150.0). Empty (the default) =
 ## every number has its normal value. A feature module sets entries in its
@@ -736,38 +749,15 @@ func _parse_options() -> void:
 	# Step 1a: --replay=<file> brings the settings its log was made with (the seed, the seat, the
 	# team, the rules, the test switches) for every option the command line did not give.
 	var typed_rules := options.has("variant") or options.has("preset")
-	var typed := options.duplicate()
+	var typed_auto := options.has("auto")
+	launch_tune = str(options.get("tune", ""))
 	var replay_variants := ReplayOptions.fill(options)
+	replay_set_auto = not typed_auto and options.has("auto")
 	# The computer Admirals' replay (--admiral-replay) takes its recording's preset and rules too.
 	if replay_variants.is_empty():
 		replay_variants = ReplayOptions.recorded_rules(options)
-	keep_typed_options(typed)
-	# A value --no-overcharge does not know bars nobody (Ship.setup()), yet would stand in the header: say so once.
-	var barred := str(options.get("no-overcharge", ""))
-	if not ["", "true", "team0", "team1"].has(barred):
-		push_warning("--no-overcharge: unknown value \"%s\", no ship is barred (bare, team0 or team1)" % barred)
-	# Step 1a2: a launch that named no map plays the new map (the default). Not so a replay of an old recording, one that
-	# names no map: it stays on the old map. A replay that names one got it from its log above; one that cannot be read
-	# gets the default.
+	# Step 1a2: a launch that named no map, and is no replay, plays the new map (the default; a --replay got its map from its log above).
 	fill_default_map(options)
-	_read_settings(replay_variants, typed_rules)
-
-
-## Note what reading a recording changed in `options`: `typed` is the options as they were before it was read.
-## restore_typed_options() undoes it after the recording is let go.
-func keep_typed_options(typed: Dictionary) -> void:
-	replay_set_auto = not typed.has("auto") and options.has("auto")
-	_recording_read = typed.get("replay") is String or typed.get("admiral-replay") is String
-	_restore_due = false
-	_replay_changed = {}
-	for key in options.keys() + typed.keys():
-		if not (typed.has(key) and options.has(key) and is_same(typed[key], options[key])):
-			_replay_changed[key] = typed.get(key)
-
-
-## Build the settings and `variants` from `options` (Step 1b onwards of _parse_options()). `replay_variants` is the
-## rules of a recording ({} for none) and `typed_rules` whether the command line named rules, which then win over them.
-func _read_settings(replay_variants: Dictionary, typed_rules: bool) -> void:
 	# Step 1b: --sim-only (a bare switch; "--sim-only=0" or "=false" turns it
 	# off again) is read here once, into the plain variable `sim_only`, so
 	# the many places that check it need no lookup in `options`.
@@ -858,14 +848,8 @@ func _read_settings(replay_variants: Dictionary, typed_rules: bool) -> void:
 	# in `team_variants`. An unknown name sets team_variant_error, which
 	# FeatureRegistry turns into a refusal.
 	_read_team_variants()
-	# Step 3b: the tuned numbers of --tune (read_tune_pairs); a bare --tune gives "true", which is refused.
-	var tuned := read_tune_pairs(str(options.get("tune", "")))
-	tune_pairs = tuned["pairs"]
-	tune_error = str(tuned["error"])
-	# Step 3c: --tune in a match with the variant econ:play is refused too (tune_clash()): econ:play's install() would
-	# write over the tuned numbers.
-	if tune_error == "":
-		tune_error = tune_clash(tune_pairs)
+	# Step 3b and 3c: the tuned numbers of --tune.
+	_read_tune()
 	# Step 3d: --ai-set (TEST ONLY). All of it or none.
 	AiSet.clear()
 	ai_set_error = AiSet.words_error(OS.get_cmdline_user_args())
@@ -881,12 +865,23 @@ func _read_settings(replay_variants: Dictionary, typed_rules: bool) -> void:
 	ai_level_error = str(al["error"])
 
 
-## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand", "move_group" and "buy_repeat" rules it was made with
+## Read tune_pairs and tune_error from the option "tune": _parse_options() at its start, forget_replay() when a
+## recording's numbers have to go. A bare --tune gives "true", which is refused; so is --tune in a match with the
+## variant econ:play (tune_clash()), whose install() would write over the tuned numbers.
+func _read_tune() -> void:
+	var tuned := read_tune_pairs(str(options.get("tune", "")))
+	tune_pairs = tuned["pairs"]
+	tune_error = str(tuned["error"])
+	if tune_error == "":
+		tune_error = tune_clash(tune_pairs)
+
+
+## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand", "jungle_roads", "aiw_fleet", "aiw_hunt", "aiw_wing", "wing_camp", "aiw_noblock", "aiw_tie", "aiw_holdlane" and "aiw_raider" rules it was made with
 ## (ReplayOptions.recorded_key()): one that names none was made before the standard rules had it on. Only a --variant that
 ## names the rule itself wins over the recording. It covers what the recording's rules cannot carry over: a header without
 ## a variants word or without the name, and a replay that is given other rules by hand.
 func _apply_recorded_model() -> void:
-	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand", "move_group", "buy_repeat"]:
+	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "drone_hunt", "ai_hunt_drones", "drone_safe", "deputy_hand", "jungle_roads", "aiw_fleet", "aiw_hunt", "aiw_wing", "wing_camp", "aiw_noblock", "aiw_tie", "aiw_holdlane", "aiw_raider"]:
 		var recorded := ReplayOptions.recorded_key(options, key)
 		if recorded != "" and not str(options.get("variant", "")).contains(key + ":"):
 			variants[key] = recorded
@@ -949,6 +944,10 @@ func _apply_pairs(text: String) -> void:
 		elif not Rules.VARIANT_DEFAULTS.has(kv[0]):
 			if variant_error == "":
 				variant_error = "unknown variant name \"%s\" (check its spelling)" % kv[0]
+		# A rule listed in Rules.AIW_WORDS takes its listed words only; any other rule takes any word.
+		elif not (Rules.AIW_WORDS.get(kv[0], [kv[1]]) as Array).has(kv[1]):
+			if variant_error == "":
+				variant_error = "\"%s\" is not a word of %s (its words are: %s)" % [kv[1], kv[0], ", ".join(PackedStringArray(Rules.AIW_WORDS[kv[0]]))]
 		else:
 			variants[kv[0]] = kv[1]
 
@@ -956,7 +955,7 @@ func _apply_pairs(text: String) -> void:
 ## Read the text of --tune, "name:number,name:number", into {"pairs": {name: number}, "error": ""}. A pair that is not
 ## exactly name:number (an empty name or number, a third part, a word that is not a number), whose name is not in
 ## TUNE_NAMES, or whose number is not finite, is below 0, is 0 for a name of TUNE_ABOVE_ZERO, or is
-## above 1 for ore_treasury_share or escort_bonus (TUNE_SHARES), is not kept; the first
+## above 1 for ore_treasury_share, escort_bonus or turret_kit (TUNE_SHARES), is not kept; the first
 ## such pair is named in "error". The empty text gives no pairs and no error. It takes the text as an argument so that a
 ## check can try it on made-up text.
 func read_tune_pairs(text: String) -> Dictionary:
@@ -1008,9 +1007,9 @@ func _read_team_variants() -> void:
 		var opt_name := "variant-team%d" % team
 		for pair in str(options.get(opt_name, "")).split(",", false):
 			var kv := pair.split(":")
-			if kv.size() != 2 or not Rules.VARIANT_DEFAULTS.has(kv[0]):
+			if kv.size() != 2 or not Rules.VARIANT_DEFAULTS.has(kv[0]) or not (Rules.AIW_WORDS.get(kv[0], [kv[1]]) as Array).has(kv[1]):
 				if team_variant_error == "":
-					team_variant_error = "--%s: \"%s\" is not a name:value pair with a name from Rules.VARIANT_DEFAULTS" % [opt_name, pair]
+					team_variant_error = "--%s: \"%s\" is not a name:value pair with a name from Rules.VARIANT_DEFAULTS (and, for a rule in Rules.AIW_WORDS, one of its words)" % [opt_name, pair]
 				continue
 			team_variants[team][kv[0]] = kv[1]
 			team_variants_given = true
@@ -1391,21 +1390,32 @@ func choose_admiral_profile(p_name: String) -> bool:
 const DEFAULT_MAP := "trace"
 
 
-## Put the default map into the launch options `opts` (under "map") unless they name one (any --map but an empty one,
-## "standard" included) or their --replay is a recording that names no map. Such a recording was made on the old standard
-## map, which WorldSetup plays for an absent option (a recording that names a map got it from ReplayOptions.fill(), which
-## runs before this). A --replay that cannot be read, or a bare one, plays nothing, so it gets the default too.
-## _parse_options() calls it once, on `options`; it takes the dictionary as an argument so that a check can try it on
-## made-up options. Nothing writes the map to the settings file.
+## Put the default map into the launch options `opts` (under "map") unless the launch named a map (any --map, "standard"
+## included) or is a --replay: a replay takes the map its log names (ReplayOptions.fill() added it before this runs), and a
+## recording that names none was played on the standard map, which WorldSetup plays for an absent option. _parse_options()
+## calls it once, on `options`, after the replay fill; it takes the dictionary as an argument so that a check can try it on
+## made-up options. It is the only place the default is set: choose_map() changes the option later, and nothing writes it
+## to the settings file.
 func fill_default_map(opts: Dictionary) -> void:
-	if str(opts.get("map", "")) != "":
+	if opts.has("map") or opts.has("replay"):
 		return
-	var file: Variant = opts.get("replay")
-	if file is String:
-		var head := ReplayOptions.header_of(file as String)
-		if not head.is_empty() and str(head.get("map", "")) == "":
-			return
 	opts["map"] = DEFAULT_MAP
+
+
+## The player picked the map `id` on the start screen's MAP row: "standard" or "trace" (the new map). It sets
+## exactly the launch option --map: "trace" goes into options["map"], as --map=trace would; "standard" takes
+## the option away (WorldSetup.read_map_option() reads no option as the standard map, as it reads --map=standard).
+## WorldSetup.build() reads the option again at every match start. Not written to the settings file, so
+## every launch starts on the new map (fill_default_map) unless --map is given. Any other id changes nothing and returns
+## false.
+func choose_map(id: String) -> bool:
+	if id == "standard":
+		options.erase("map")
+		return true
+	if id == "trace":
+		options["map"] = "trace"
+		return true
+	return false
 
 
 ## The player switched "Show the computer's memory" on or off (`on`) on the start screen: use it for the coming match. It is a
@@ -1439,61 +1449,20 @@ func quit_to_start() -> void:
 	_load_main_scene_again()
 
 
-## Take the recording out of the run (a refused playback, or one that has ended in a window): the next match is neither played nor checked against it, and
-## an "auto" that only --replay brought goes with it, so that "Quit to start" shows the start screen. With no map named
-## (an old recording) the next match is a normal one and plays the default map. What else the recording brought (the seed,
-## the seat, the rules, the test switches) goes when that next match is built (restore_typed_options()), not here: the
-## match that played the recording goes on after it stops, under the recording's rules.
+## Take the recording out of the run (a refused or unreadable playback): the next match is neither played nor checked
+## against it, and an "auto" that only --replay brought goes with it, so that "Quit to start" shows the start screen.
+## The numbers the recording brought go too: the next match has the --tune of the launch (none if none was typed).
 func forget_replay() -> void:
-	_restore_due = _recording_read
 	options.erase("replay")
 	options.erase("admiral-replay")
 	if replay_set_auto:
 		options.erase("auto")
 	replay_set_auto = false
-	if str(options.get("map", "")) == "":
-		options["map"] = DEFAULT_MAP
-
-
-## The first thing a new match's main scene does (main.gd): after a recording was let go (forget_replay()), take out what
-## it brought, so that the match is built as the command line asks: the typed options, the settings read from them and
-## the rules. A setting the recording set goes back to what a launch starts with (the start screen then loads the
-## remembered pick again). Does nothing otherwise.
-func restore_typed_options() -> void:
-	if not _restore_due:
-		return
-	_restore_due = false
-	_recording_read = false
-	for key: String in _replay_changed:
-		if _replay_changed[key] == null:
-			options.erase(key)
-		else:
-			options[key] = _replay_changed[key]
-	if str(options.get("map", "")) == "":
-		options["map"] = DEFAULT_MAP
-	if _replay_changed.has("difficulty"):
-		difficulty = Difficulty.DEFAULT
-		difficulty_error = ""
-		_difficulty_open = true
-	if _replay_changed.has("team"):
-		human_team = Rules.HALCYON
-		team_error = ""
-		_team_open = true
-	if _replay_changed.has("unlock-all"):
-		unlock_everything = false
-		_unlock_open = true
-	if _replay_changed.has("damage-modifiers-removed"):
-		damage_modifiers_removed = Rules.DAMAGE_MODIFIERS_REMOVED
-	if _replay_changed.has("big-hull-flight"):
-		big_hull_flight = Rules.BIG_HULL_FLIGHT
-	if _replay_changed.has("test-wing"):
-		test_wing = false
-		_test_wing_open = true
-	if _replay_changed.has("cpu-wings"):
-		cpu_wings = false
-		_cpu_wings_open = true
-	_replay_changed = {}
-	_read_settings({}, false)
+	if launch_tune == null or str(launch_tune) == "":
+		options.erase("tune")
+	else:
+		options["tune"] = launch_tune
+	_read_tune()
 
 
 ## Forget the running match, lift the pause and load the main scene again (what
@@ -1547,12 +1516,17 @@ func variant(key: String) -> String:
 ## The value of rule variant `key` as team `team`'s AI sees it: the team's own
 ## value when --variant-team0 / --variant-team1 gave one for it, else the
 ## match-wide variant(key). A team outside 0-1 gets variant(key).
+## A rule of the computer's (Rules.AIW_WORDS) is "off" unless the value is one of its listed words: a recording made
+## before the rule takes the whole set of variants without its key, and plays with it off.
 func variant_for(team: int, key: String) -> String:
+	var word := variant(key)
 	if team >= 0 and team < 2:
 		var own: Dictionary = team_variants[team]
 		if own.has(key):
-			return str(own[key])
-	return variant(key)
+			word = str(own[key])
+	if Rules.AIW_WORDS.has(key) and not (Rules.AIW_WORDS[key] as Array).has(word):
+		return "off"
+	return word
 
 
 ## Was any per-team variant given (--variant-team0 or --variant-team1)? False

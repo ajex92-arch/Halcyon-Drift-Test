@@ -22,7 +22,7 @@ extends Control
 ##   - hull_arc: the chin, a 100 degree arc straight below the ship at R + 5 that does not turn: a 1 pixel track and the hull fill in
 ##     the team colour, from its left end rightward;
 ##   - route_triangle: a solid 5 x 4 pixel triangle pointing up at the chin, at its left end for Weapons, bottom for Shields, right end
-##     for Engines (Balanced shows none); with energy pools it stands at the system the player has picked;
+##     for Engines (Balanced shows none);
 ##   - warning_marks: one arrowhead (8 pixels long, 7 wide, a 2 pixel notch in its back) for each enemy torpedo the team can see whose
 ##     path will cross the ship's hit circle (the lane test HudAlarm uses, run on the live torpedo) and that will be armed when it
 ##     arrives, on the bearing to the torpedo and pointing at the ship, its tip at R + 4 + 18 x (seconds to impact / 3) pixels. In the
@@ -32,7 +32,7 @@ extends Control
 ##   - hit_notch: a 10 degree notch on the ring toward a shooter that hit the ship from off the screen, fading over one second of match
 ##     time. It shows a direction only, never who or where the shooter is;
 ##   - energy_empty: when the battery turns from able to unable to pay the cheapest gun of the ship (energy_empty(); not while an
-##     overload or a battery's Vent already says so on the energy bar), one pulse of 120 ms (480 ms under reduced motion) lights a full circle
+##     overload or a Vent already says so on the energy bar), one pulse of 120 ms (480 ms under reduced motion) lights a full circle
 ##     at R in DANGER with the danger sign straight below the ship, ENERGY_SIGN_OUT pixels outside the ring, and the "energy_empty"
 ##     cue sounds once. At most one pulse every ENERGY_GAP seconds of match time; steady for its whole length, never blinking. It has no
 ##     switch of its own in the pause menu.
@@ -485,15 +485,9 @@ func _draw_chin(s: Ship, c: Vector2, r: float) -> void:
 		drawn += 1
 
 
-## What the route triangle of ship `s` shows: the energy route, or, with energy pools (which have no route), the system
-## the player has picked (Guns when no player flies it). One of Rules.ENERGY_*.
-static func route_mode(s: Ship) -> int:
-	return s.energy.mode if s.pools == null else PoolPanel.pick_of(s) + 1
-
-
 ## The route triangle: pointing up, at the chin's left end (Weapons), bottom (Shields) or right end (Engines).
 func _draw_route(s: Ship, c: Vector2, r: float) -> void:
-	var at := _route_place(route_mode(s))
+	var at := _route_place(s.energy.mode)
 	if at < -900.0:
 		return
 	var q := c + Vector2.from_angle(at) * (r + ROUTE_OUT)
@@ -565,9 +559,6 @@ static func arrow_tip_px(r: float, t: float) -> float:
 ## Can ship `s`'s battery not pay for its cheapest gun? False for no ship, a dead ship, and a ship whose systems are off (an overload or
 ## a Vent already says so on the energy bar). A gun costs its "energy" a shot; a beam pays that every physics tick, so its cost here is
 ## that over the ticks a second (the Lance's bolt, a beam with a "recharge", pays its cost once a bolt, so it keeps the whole cost). A mount with no energy cost counts for none, so a ship with no energy-spending mount is never empty.
-## With energy pools it is empty only when the guns' pool cannot pay that cost AND the main pool, which fills it, holds less
-## than it too (or a Vent runs, when it fills nothing): a small gun pool is under its own gun's cost after every shot of a
-## big one.
 static func energy_empty(s: Ship) -> bool:
 	if s == null or not s.alive or s.systems_off():
 		return false
@@ -577,12 +568,8 @@ static func energy_empty(s: Ship) -> bool:
 		if cost <= 0.0:
 			continue
 		if m.is_beam and not m.is_bolt:
-			# With the energy pools a beam pays a tick of the match (1/60 s), whatever the match speed.
-			cost /= 60.0 if s.pools != null else float(Engine.physics_ticks_per_second)
+			cost /= float(Engine.physics_ticks_per_second)
 		need = minf(need, cost)
-	if s.pools != null:
-		# In a Vent the main pool feeds nothing, so what it holds is no help.
-		return need < INF and s.pools.guns.mp < roundi(need * 1000.0) and (s.pools.venting or s.pools.main.mp < roundi(need * 1000.0))
 	return need < INF and s.energy.value < need
 
 

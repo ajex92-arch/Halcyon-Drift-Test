@@ -12,8 +12,8 @@ extends Unit
 ## with the team's ward research. It is fragile (25 hull) and stealthy:
 ## enemies see a ward only within Structures.WARD "stealth_radius" (500)
 ## of one of their units, or with a Scout Ping (WorldVisibility handles
-## this). A team may have 6 wards; placing another shuts down an older one
-## (AdmiralCommand.ward_room picks it, by placed_by and placed_at).
+## this). A team may have 6 wards; placing another shuts down the oldest
+## (AdmiralCommand, by placed_at).
 ##
 ## WHO USES IT: AdmiralCommand places wards (World.spawn_ward ->
 ## WorldSpawner, which starts it at the mothership's launch point 1 and
@@ -35,15 +35,6 @@ var speed := 900.0
 ## The match time (seconds) when it was launched; the oldest ward shuts
 ## down first.
 var placed_at := 0.0
-## Who may place a ward: the Admiral's order, ...
-const BY_ADMIRAL := 0
-## ... the automatic spending of a computer Admiral (AdmiralSinksFeature) ...
-const BY_AUTO := 1
-## ... or a pilot.
-const BY_PILOT := 2
-## Who placed this one (a BY_ value); it decides which wards it may make room
-## for at the team limit (AdmiralCommand.ward_room).
-var placed_by := BY_ADMIRAL
 ## A reusable list for the asteroid search in Steer.avoid_rocks().
 var _rocks := PackedInt32Array()
 

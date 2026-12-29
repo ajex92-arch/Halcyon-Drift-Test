@@ -52,6 +52,7 @@ const TURRET := {
 	"tail": {"dist": 0.35, "time": 0.10},
 	"light": {"dist": 0.55, "time": 0.16},
 	"flak": {"dist": 0.55, "time": 0.16},
+	"missile": {"dist": 0.55, "time": 0.16},
 	"torp": {"dist": 0.70, "time": 0.26},
 	"ion": {"dist": 0.80, "time": 0.30},
 	"heavy": {"dist": 1.10, "time": 0.34},
@@ -107,7 +108,7 @@ static func set_on(is_on: bool) -> void:
 
 
 ## How far, in turret units, the barrel of a turret of weapon class `cls` ("pd", "flak",
-## "light", "heavy", "ion", "tail" or "torp") is pushed back `age` seconds after its shot:
+## "light", "heavy", "ion", "tail", "torp" or "missile") is pushed back `age` seconds after its shot:
 ## 0 when the shot is long ago.
 static func turret_back(cls: String, age: float) -> float:
 	if age < 0.0 or age >= MAX_TIME:

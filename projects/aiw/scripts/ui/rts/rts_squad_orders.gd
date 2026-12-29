@@ -238,7 +238,7 @@ static func first_ahead(world: World, team: int, item: Dictionary) -> Dictionary
 static func send_first(ov: CommandOverlay, kind: String, target_kind: String, target: Variant) -> String:
 	var mode := take_mode(ov)
 	var world := ov.world
-	if world.orders.playing_back():
+	if world.orders.replaying:
 		ov.say(OrderKinds.TEXT_REPLAY, false)
 		return OrderKinds.TEXT_REPLAY
 	var production: Production = (world.teams[ov.team] as TeamState).production
@@ -325,9 +325,8 @@ static func remove_entry(ov: CommandOverlay, squad_id: int, n: int) -> String:
 
 ## Take the order whose dot was clicked (waiting entry `n` of squadron `squad_id`) off every selected squadron that has it: a
 ## waiting order of the same kind within one world unit of the same point, one for each squadron (number `n` when that one
-## matches, else the lowest). Two orders that both hold a clicked point (MovePlaces gave each squadron its own place) are
-## matched by the clicks instead. The squadrons are grouped by the number their Stop must carry (place_after_queue()), one
-## Stop for each group. Returns the refusal text, else "".
+## matches, else the lowest). The squadrons are grouped by the number their Stop must carry (place_after_queue()), one Stop for
+## each group. Returns the refusal text, else "".
 static func remove_at_dot(ov: CommandOverlay, squad_id: int, n: int) -> String:
 	var world := ov.world
 	var first: Squad = world.squads.get(squad_id)
@@ -345,8 +344,7 @@ static func remove_at_dot(ov: CommandOverlay, squad_id: int, n: int) -> String:
 		var take := -1
 		for m: Dictionary in OrderLines.marks(world, rec):
 			var k := int(m["n"])
-			var by := "click" if m.has("click") and clicked.has("click") else "p"
-			if k < 1 or str(m["kind"]) != str(clicked["kind"]) or (m[by] as Vector2).distance_to(clicked[by]) > 1.0:
+			if k < 1 or str(m["kind"]) != str(clicked["kind"]) or (m["p"] as Vector2).distance_to(clicked["p"]) > 1.0:
 				continue
 			if take < 0 or k == n:
 				take = k

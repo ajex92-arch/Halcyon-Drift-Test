@@ -154,19 +154,14 @@ static func fly(ship: Ship, dt: float) -> void:
 	var sp0 := ship.velocity.length()
 	var speed_frac := minf(1.0, sp0 / ship.f_max) if ship.f_max > 0.0 else 0.0
 	var asked := ShipFlight.boost_asked(ship, c, dt)
-	ship.boosting = asked and ship.drift_wait_t <= 0.0005 and ship.can_boost and c.forward > 0.2 and ship.engine_energy().value > 2.0 and not ship.systems_off()
-	if ship.boosting and not ship.engine_energy().spend(ship.f_boost_drain * dt):
+	ship.boosting = asked and ship.drift_wait_t <= 0.0005 and ship.can_boost and c.forward > 0.2 and ship.energy.value > 2.0 and not ship.systems_off()
+	if ship.boosting and not ship.energy.spend(ship.f_boost_drain * dt):
 		ship.boosting = false
 	# As in ShipFlight: a boost that could not be paid starts the straight run again.
 	if asked and not ship.boosting:
 		ship.straight_t = 0.0
-	var main := ship.f_accel * (ship.f_boost_mul if ship.boosting else 1.0) * ship.engine_gain()
+	var main := ship.f_accel * (ship.f_boost_mul if ship.boosting else 1.0)
 	var cap := ship.f_max * (ship.f_boost_cap if ship.boosting else 1.0)
-	# As in ShipFlight: with energy pools the forward key is paid here. Only the push ahead is weakened (`ahead`), never
-	# the engines' turning or braking (`main`), and only the speed they can push to (`reach`) is lowered.
-	var thrust := ShipFlight.pay_thrust(ship, c.forward)
-	var ahead := main * thrust.x
-	var reach := cap * thrust.y
 	var arm_e := ship.f_eng_arm
 	var arm_s := ship.f_side_arm
 	var k2 := ship.f_gyr2
@@ -293,8 +288,8 @@ static func fly(ship: Ship, dt: float) -> void:
 		var e1 := 0.0
 		var e2 := 0.0
 		if push > 0.0:
-			e1 = 0.5 * ahead * push * clampf((c1 - 0.2) / 0.6, 0.0, 1.0)
-			e2 = 0.5 * ahead * push * clampf((c2 - 0.2) / 0.6, 0.0, 1.0)
+			e1 = 0.5 * main * push * clampf((c1 - 0.2) / 0.6, 0.0, 1.0)
+			e2 = 0.5 * main * push * clampf((c2 - 0.2) / 0.6, 0.0, 1.0)
 		elif push < 0.0 and v_fwd > 0.0:
 			var pace := clampf(v_fwd / (0.15 * ship.f_max), 0.0, 1.0)
 			e1 = 0.5 * main * -push * clampf((-c1 - BRAKE_BURN_START) / (BRAKE_BURN_FULL - BRAKE_BURN_START), 0.0, 1.0) * pace
@@ -304,7 +299,7 @@ static func fly(ship: Ship, dt: float) -> void:
 		f_eng_y = e1 * sin(a1) + e2 * sin(a2)
 	else:
 		if push > 0.0:
-			e = ahead * push * clampf((cphi - 0.2) / 0.6, 0.0, 1.0)
+			e = main * push * clampf((cphi - 0.2) / 0.6, 0.0, 1.0)
 		elif push < 0.0 and v_fwd > 0.0:
 			var hold_nose := (cs + maxf(0.0, f_yaw * signf(sphi))) / maxf(absf(sphi), 0.2)
 			var want := main * -push * clampf((-cphi - 0.2) / 0.6, 0.0, 1.0) * clampf(v_fwd / (0.15 * ship.f_max), 0.0, 1.0)
@@ -342,7 +337,7 @@ static func fly(ship: Ship, dt: float) -> void:
 	# thrusters. At or past the cap the engines can still turn the velocity
 	# vector but can't add speed along it.
 	var acc := f * (eng_fwd - r) + star * f_eng_y
-	if sp0 >= reach and sp0 > 0.0:
+	if sp0 >= cap and sp0 > 0.0:
 		var along := acc.dot(ship.velocity) / sp0
 		if along > 0.0:
 			acc -= ship.velocity / sp0 * along

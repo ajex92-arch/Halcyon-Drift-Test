@@ -30,14 +30,6 @@ static func snapshot(card: CommandCard, page_id: String, id: String) -> Dictiona
 			_build(card, id, d)
 		"base":
 			_base(card, id, d)
-	# In flight the card takes only Research and the hull digits, and only with the command view up
-	# (CommandView.key()): a cell it would not take shows no key.
-	if card.view.flying():
-		var up := card.view.world.mode3()
-		if not (up and page_id == "base" and id == "research"):
-			d["key"] = ""
-		if not up:
-			d["digit"] = ""
 	if str(d["key"]) != "" and str(d["sub"]) != "once built":
 		d["tip"] = "%s (%s)" % [d["tip"], d["key"]]
 	return d
@@ -171,18 +163,27 @@ static func _short_text(n: int) -> String:
 static func _drone(card: CommandCard, d: Dictionary) -> void:
 	var view := card.view
 	var ts: TeamState = view.world.teams[view.team]
-	var cost := int(Structures.MINING_DRONE["cost"])
+	var cost := int(Rules.drone_price())
 	var working := view.world.mining_drone_count(view.team)
 	var most := int(Structures.MINING_DRONE["max"])
 	# The count is what the limit counts (AdmiralCommand.drone_blocker): working drones plus the ones queued (being
 	# built, waiting or on hold), so at the limit the cell reads 14/14, not "4/14" with ten still in the queue.
-	d["count"] = "%d/%d" % [working + ts.drones_queued(), most]
+	# With "drone_fleet" on there is no limit of 14: the number alone, and a full fleet holds a drone like a ship.
+	var fleet_drones := Rules.drone_fleet()
+	var cap := ts.production.capacity
+	d["count"] = str(working + ts.drones_queued()) if fleet_drones else "%d/%d" % [working + ts.drones_queued(), most]
 	d["sub"] = str(cost)
+	if fleet_drones:
+		d["tip"] = "%s Takes one fleet place." % d["tip"]  # DRAFT
 	var why: String = view.world.command.drone_blocker(view.team)
 	if why != "":
 		d["state"] = "full"
 		d["sub"] = "limit"
 		d["tip"] = "%s %s." % [d["tip"], why]
+	elif fleet_drones and cap.used() >= cap.limit():
+		d["state"] = "full"
+		d["sub"] = "fleet full"
+		d["tip"] = "%s The fleet is full (%d of %d): the order still goes in and waits for room." % [d["tip"], cap.used(), cap.limit()]
 	elif ts.treasury < float(cost):
 		d["state"] = "cannot_pay"
 		d["sub"] = _short_text(int(ceil(float(cost) - ts.treasury)))

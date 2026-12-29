@@ -37,7 +37,7 @@ func note(a: AdmiralProduction, ts: TeamState, spare: float, income: float, targ
 		why = "saving"
 	elif prod.ship_items() >= RtsHulls.DEPTH_SHIPS:
 		why = "list_full_yard_busy" if running >= RtsHulls.LINE_YARD else "list_full_yard_free"
-	elif hull == "" or fleet + count > prod.capacity.limit():
+	elif hull == "" or fleet + count > prod.capacity.ship_limit():
 		why = "room"
 	elif price > have:
 		why = "due_too_dear"

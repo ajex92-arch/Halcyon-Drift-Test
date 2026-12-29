@@ -11,9 +11,9 @@ extends Node2D
 ## soft-edged line in Palette.ROCK_EDGE; destroyed rocks are simply left out.
 ## All rocks of the patch go to the graphics card as ONE list of triangles
 ## (drawing()), rock by rock, each rock's fill and then its edge, so a patch
-## costs one drawing command instead of two a rock. The edge is what the engine's
-## smooth line 4 units wide draws: solid 1.42 units to each side, fading to clear
-## at 2.66, its corners mitred. A shape that cannot be cut into triangles is
+## costs one drawing command instead of two a rock. The edge is what a smooth
+## line 4 units wide draws: solid 2 units to each side, fading to clear at
+## 3.25, its corners mitred. A shape that cannot be cut into triangles is
 ## drawn by the two plain calls between two such lists.
 ## Splitting the map into chunks means a destroyed rock only redraws its
 ## own patch, not the whole map.
@@ -30,8 +30,8 @@ var members := PackedInt32Array()
 
 
 ## Half the width of the edge line's solid part, and where its soft border has faded to clear (world units).
-const EDGE_SOLID := 1.42
-const EDGE_CLEAR := 2.66
+const EDGE_SOLID := 2.0
+const EDGE_CLEAR := 3.25
 
 
 ## The steps of drawing(), kept from the first drawing until remake() so that breaking a rock builds nothing anew; empty =

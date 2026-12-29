@@ -37,8 +37,7 @@ extends RefCounted
 ## ship's controller goes back to the same PlayerController, the takeover state is cleared, and the trip closes with the result word
 ## "handed_back" (the brain is not recalled). While taken over the ship reads "deputy" (mark()). The takeover and the hand-back are
 ## written to the match log as field lines (AdmiralField), so a replay repeats them. A taken-over ship is not a PilotAI to the
-## slipstream rule, so it stays out of the slipstream like any human ship. With energy pools (rule variant
-## energy_pools) the hand-back also gives the ship the priorities it had when it was taken.
+## slipstream rule, so it stays out of the slipstream like any human ship.
 ##
 ## A SHIP THE DEPUTY LAUNCHED (the switch "deputy_hand", on by default; off is the game before it, for older recordings): a
 ## ship the deputy launches from the hangar gets a TakeoverDriver too (World.launch asks drive_launch()), marked `launched`.
@@ -87,10 +86,6 @@ var _driver: TakeoverDriver = null
 var _taken_ship: Ship = null
 ## The field whose trip the takeover opened (null when none).
 var _taken_field: AdmiralField = null
-## With energy pools: the priority word of the ship as the takeover began, or as the deputy launched it (-1 without pools).
-var _taken_word := -1
-## With energy pools: the system overcharged as the takeover began (-1 for none).
-var _taken_over := -1
 
 
 ## The driver of a ship the deputy took over from the human (not a PlayerController: Deputy.mark reads "deputy" on it, and the slipstream
@@ -226,8 +221,6 @@ func drive_launch(ship: Ship, brain: PilotAI) -> Variant:
 	_driver = drv
 	_taken_ship = ship
 	_taken_field = ai.field
-	# With energy pools the person gets the ship back with the launch values: priorities 0 and no overcharge.
-	_take_pools(ship)
 	absence.forget_held()
 	return drv
 
@@ -396,21 +389,10 @@ func _try_takeover(reason: String = "", lane: Variant = null) -> void:
 	drv.deputy = self
 	drv.human = ship.controller as PlayerController
 	drv.brain = brain
-	_take_pools(ship)
 	ship.controller = drv
 	_driver = drv
 	_taken_ship = ship
 	_taken_field = ai.field
-
-
-## With energy pools: keep the human's priority word and overcharged system for the hand-back, and switch the overcharge
-## off, so the deputy never flies on with the human's: its brain asks for its own.
-func _take_pools(ship: Ship) -> void:
-	_taken_word = ship.pools.priority_word() if ship.pools != null else -1
-	_taken_over = ship.pools.over if ship.pools != null else -1
-	if ship.pools != null:
-		ship.pools.set_over(-1)
-		ship.controls.over_request = -1
 
 
 ## A replay of the match log calls this for a "takeover" line (AdmiralField.replay): carry the takeover out with the log's own reason
@@ -443,13 +425,6 @@ func _end_takeover() -> void:
 	var fld := _taken_field
 	if is_instance_valid(ship) and ship.controller == drv:
 		ship.controller = drv.human
-		# The pools' priorities go back to the human's, and what the brain asked for this tick is dropped. (A click of the
-		# human's in the tick their own controls ended the takeover is lost with it, in a replay too.)
-		if ship.pools != null:
-			ship.pools.set_priority_word(_taken_word)
-			ship.controls.priority_request = -1
-			ship.pools.set_over(_taken_over)
-			ship.controls.over_request = -1
 	_driver = null
 	_taken_ship = null
 	_taken_field = null

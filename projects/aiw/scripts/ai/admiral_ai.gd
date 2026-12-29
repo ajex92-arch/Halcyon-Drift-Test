@@ -15,11 +15,16 @@ extends RefCounted
 ##   1. Mining drones come first. They mine ore, and delivered ore pays the
 ##      treasury and the pilots (Economy.deliver_ore), so a thin drone line
 ##      jumps every queue. The number it wants grows with match time.
+##      With the switch aiw_drone (words p and pc) no paid drone is ordered while its drones are being shot down
+##      (_drone_pause); with the words c and pc a Fighter squadron that the cover owes (AdmiralProduction) is paid
+##      before the turret of step 2 and holds back this drone, that turret and steps 3 and 4.
 ##   2. A destroyed defense post rebuilt once its timer has run out
 ##      (AdmiralBuilder.rebuild_posts), then a PD turret (point defence: a
 ##      fast-firing defence gun) back at each of our lane turret sites that
 ##      lost its turret (the 18 lane turrets stand from the start;
 ##      AdmiralBuilder.rebuy_lost_sites).
+##      With the switch aiw_fleet a Fighter squadron that is owed (AdmiralProduction, step 7) is paid before this
+##      turret, and while it is owed steps 3 and 4 and the turret wait; the drone floor and the post do not.
 ##   3. The next step of the build PLAN: facilities (modules built onto the
 ##      mothership) and research, bought as soon as we can afford them
 ##      (AdmiralPlan).
@@ -134,6 +139,12 @@ var plan_front: Array = []
 ## that only the human seat has (Deputy.allows): the mothership move always, and the waypoint, sieges, the field and the
 ## fleet layer while the human is there.
 var deputy: Deputy
+## The switch aiw_drone, the pause: the lost mining drones seen so far, the match second of each still inside the
+## window, the last second the sign was true, and whether the pause holds.
+var _lost_seen := 0
+var _losses: Array = []
+var _sign_at := -1000000.0
+var _paused := false
 
 
 ## Set up the admiral for team `t` in world `w`, and make its parts.
@@ -142,6 +153,9 @@ func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	team = t
 	profile = p if p != null else AdmiralProfile.for_team(t, Game.options)
 	plan_front = AdmiralProfile.plan_front(profile.profile_name)
+	# (The row plan_mining: Improved Mining, which PLAN does not hold, behind a preset's steps and so ahead of PLAN.)
+	if profile.on("plan_mining"):
+		plan_front.append(["t", "improvedMining"])
 	think_t = profile.f("think_start_s") + float(t) * profile.f("think_stagger_s")
 	ward_t = profile.f("ward_first_s")
 	waypoint_t = profile.f("waypoint_first_s")
@@ -155,6 +169,7 @@ func _init(w: World, t: int, p: AdmiralProfile = null) -> void:
 	siege = AdmiralSiege.new(w, t, lanes, profile)
 	mothership_mover = AdmiralMothershipMover.new(w, t, lanes, profile)
 	production = AdmiralProduction.new(w, t, lanes, profile)
+	_lost_seen = w.teams[t].drones_lost  # aiw_drone: losses from before this Admiral took the chair are not new
 	field = AdmiralField.new(w, t, profile)
 	react = AdmiralReactions.new(w, t, lanes, field, profile)
 	# The fleet layer is made only while its switch is on: with it off no object, order or read is added to the match.
@@ -205,35 +220,64 @@ func tick(dt: float) -> void:
 	# target) jumps every queue (playtest: a team that lost its drones never
 	# recovered). The target is 6, plus 1 for every 75 s of match time, up
 	# to the drone limit (14). A drone costs 200 credits.
+	# With "drone_fleet" on the limit is the computer's own "ai_drone_cap", a drone is ordered only while the fleet
+	# has a place for it beside those waiting, and the money the profile asks moves with "drone_price".
+	var fleet_drones := Rules.drone_fleet()
+	var most := int(Rules.tune("ai_drone_cap", Rules.AI_DRONE_CAP)) if fleet_drones else int(Structures.MINING_DRONE["max"])
+	var price_k := Rules.drone_price() / float(Structures.MINING_DRONE["cost"])
+	var want_drones := mini(most, profile.i("drone_base") + int(world.time / profile.f("drone_every_s")))
+	# The switch aiw_drone: while its drones are being shot down, no paid drone is ordered, here or in step 4.
+	var paused := _drone_pause(ts, want_drones)
+	# (Words c and pc, the cover: asked once a think, before any money is spent. In the think in which its debt begins,
+	# every unpaid item of the list is cancelled; the plan lists its steps again when the debt has ended.)
+	var cover := production.cover_owed(ts)
 	var drones := world.mining_drone_count(team) + ts.drones_queued()
-	var want_drones := mini(int(Structures.MINING_DRONE["max"]), profile.i("drone_base") + int(world.time / profile.f("drone_every_s")))
 	# Not while the build queue is full (6 at a time): the order would only
 	# fail with "Drone build queue is full", every second.
 	var drone_floor := maxi(profile.i("drone_min"), int(want_drones * profile.f("drone_floor")))
-	if drones < drone_floor and ts.can_afford(profile.f("drone_cost")) and ts.drones_queued() < RtsHulls.DEPTH_DRONES:
+	if not paused and not cover and drones < drone_floor and ts.can_afford(profile.f("drone_cost") * price_k) and ts.drones_queued() < RtsHulls.DEPTH_DRONES and _drone_place(ts):
 		lg.expect(team, "DRONE", "drones.floor", "orders a mining drone", "a fleet ship", "only %d drones (counting the ones building) against %d wanted, and the floor is %d" % [drones, want_drones, drone_floor])
 		cmd.build_drone(team)
 	# Step 2: a destroyed defense post is rebuilt (once its timer has run out),
 	# then a lost lane turret is bought again.
 	builder.rebuild_posts(ts)
-	builder.rebuy_lost_sites(ts)
+	# The switch aiw_fleet (AdmiralProduction, step 7): while a Fighter squadron is owed it is paid first, and this think
+	# buys back no turret, takes no plan step, orders no drone above the floor, no repair bay and no ward.
+	# The cover of aiw_drone owes its squadron the same way, after that one, and holds back the drone floor too.
+	var owed := production.owes(ts)
+	if owed:
+		production.pay_owed(ts, AdmiralPlan.next_step(ts, profile.i("plan_lookahead"), plan_front))
+		production.cover_waits()
+	elif cover:
+		production.pay_cover(ts)
+	else:
+		builder.rebuy_lost_sites(ts)
+		# aiw_rebuy, the word ship: a squadron in the turret's place. Its money is spent on nothing else in this think (a
+		# listed item reserves none, so a ward could take a part of it before the yard is paid).
+		if production.buy_in_place(ts, builder.skipped_buy):
+			builder.rebuy_ships += 1
+			owed = true
+	owed = owed or cover
 	# Step 3: the tech plan. If we can't afford the next step yet, keep
 	# half its price back ("reserve") so spare spending doesn't starve it.
-	var step := AdmiralPlan.next_step(ts, profile.i("plan_lookahead"), plan_front)
+	var step := {} if owed else AdmiralPlan.next_step(ts, profile.i("plan_lookahead"), plan_front)
 	# A weak admiral (test option) starts a plan step only every 90 s (the profile's plan_gap_s; 0 = no gap).
 	var plan_gap := profile.f("plan_gap_s")
 	if plan_gap > 0.0 and weak_plan_t > 0.0:
 		step = {}
+	# aiw_finish, the row finish_first (0 = off, the default): while the yard wants Bombers for an open mothership the plan
+	# takes no step and keeps nothing back for one, so that the money goes to the Bombers (step 8).
+	if not step.is_empty() and production.finish_holds_plan(ts):
+		step = {}
+		production.count_finish_held()
 	var reserve := 0.0
 	if not step.is_empty():
 		reserve = float(step["cost"])
 		if ts.can_afford(reserve):
 			lg.expect(team, "MODULE" if step["kind"] == "f" else "RESEARCH", "plan.step", "%s %s" % ["builds" if step["kind"] == "f" else "researches", str(step["id"])],
 				"the steps behind it in the plan", "it is the next step of the build plan and the treasury %d pays its %d" % [int(ts.treasury), int(step["cost"])])
-			if step["kind"] == "f":
-				cmd.build_facility(team, step["id"])
-			else:
-				cmd.research(team, step["id"])
+			var said := cmd.build_facility(team, step["id"]) if step["kind"] == "f" else cmd.research(team, step["id"])
+			production.steps_since += int(said == "" and str(step["id"]) != "research")  # aiw_fleet: an order the yard took
 			reserve = 0.0
 			weak_plan_t = plan_gap
 	# Step 4: spend spare money (the treasury minus half the plan's reserve).
@@ -242,19 +286,19 @@ func tick(dt: float) -> void:
 	# Step 1 may just have queued a drone: count again, so one think never
 	# queues two (and not into a full queue, as in step 1).
 	drones = world.mining_drone_count(team) + ts.drones_queued()
-	if drones < want_drones and spare > profile.f("drone_spare") and ts.drones_queued() < RtsHulls.DEPTH_DRONES:
+	if not owed and not paused and drones < want_drones and spare > profile.f("drone_spare") * price_k and ts.drones_queued() < RtsHulls.DEPTH_DRONES and _drone_place(ts):
 		lg.expect(team, "DRONE", "drones.target", "orders a mining drone", "keeping the money", "%d drones against %d wanted and %d credits to spare" % [drones, want_drones, int(spare)])
 		cmd.build_drone(team)
-		spare -= profile.f("drone_cost")
+		spare -= profile.f("drone_cost") * price_k
 	# The drone rule (AdmiralDroneRule, through _drone_rule): with its switch on, one free drone is sent to the richest node below its limit; never a deputy's.
 	_drone_rule()
 	# ...a repair bay (once researched, a try at most every 40 s) with over
 	# 500 spare, and a ward (a try at most every 45 s) while the treasury
 	# holds over 300. (A weak admiral places neither.)
-	if ts.repair_bays and bay_t <= 0.0 and spare > profile.f("bay_spare") and profile.on("bays"):
+	if not owed and ts.repair_bays and bay_t <= 0.0 and spare > profile.f("bay_spare") and profile.on("bays"):
 		bay_t = profile.f("bay_gap_s")
 		builder.place_bay()
-	if ward_t <= 0.0 and ts.treasury > profile.f("ward_treasury") and profile.on("wards"):
+	if not owed and ward_t <= 0.0 and ts.treasury > profile.f("ward_treasury") and profile.on("wards"):
 		ward_t = profile.f("ward_gap_s")
 		builder.place_ward()
 	# Step 5: the waypoint, when its timer runs out (never a deputy's).
@@ -277,14 +321,46 @@ func tick(dt: float) -> void:
 		mothership_mover.maybe_move()
 	# Step 8: buy fleet ships (a weak admiral buys none).
 	if profile.on("buys"):
-		production.run(ts, spare)
+		production.run(ts, spare, owed)
 	# Step 8b (RT8): the fleet layer plays the bought squadrons (made only when fleet_play is on: on for the computer seats of a match since T-144).
 	if fleet != null and (deputy == null or deputy.allows("fleet")):
+		var guard_was_open := fleet.influence.guard_open
+		var pauses := fleet.influence.wave_pauses
 		fleet.think(ts)
+		# aiw_lane: the marker follows the guard of the middle at the next think, not in 75 s. When a pause of the wave
+		# begins it is placed again however near it lies: it must not stay ahead of THE LINE.
+		var guard_point := waypoint.guard_point()
+		if (guard_point != Vector2.INF and guard_point.distance_to(ts.waypoint) > profile.f("react_resend_dist")) \
+				or (guard_was_open and not fleet.influence.guard_open) or fleet.influence.wave_pauses != pauses:
+			waypoint_t = 0.0
 	# Step 9: take the field, or dock again (AdmiralField). All of the above
 	# ran as usual whether the admiral's own ship is out or not. (Never a deputy's: the ship is the human's.)
 	if deputy == null or deputy.allows("field"):
 		field.update(ts)
+
+
+## The switch aiw_drone: true while no paid mining drone is ordered. The sign is drone_pause_losses drones lost
+## within drone_pause_window_s; the pause holds until drone_pause_quiet_s have passed since the sign was last true.
+## When it begins, the drone orders that are not paid yet are cancelled. `want` is the wanted number of drones.
+func _drone_pause(ts: TeamState, want: int) -> bool:
+	if not production.drone_word() in ["p", "pc"]:
+		return false
+	_losses.append_array(range(ts.drones_lost - _lost_seen).map(func(_i: int) -> float: return world.time))
+	_lost_seen = ts.drones_lost
+	_losses = _losses.filter(func(at: float) -> bool: return world.time - at <= profile.f("drone_pause_window_s"))
+	var most := profile.i("drone_pause_losses")
+	if _losses.size() >= most:
+		_sign_at = world.time
+	var holds := world.time - _sign_at < profile.f("drone_pause_quiet_s")
+	if holds != _paused:
+		_paused = holds
+		if holds:
+			var cancelled := production.cancel_unpaid(ts, Production.DRONE)
+			production.drone_say("pauses paid mining drones over ordering one: %d lost in the last %d seconds, %d working, %d unpaid orders cancelled" % [_losses.size(), int(profile.f("drone_pause_window_s")), world.mining_drone_count(team), cancelled], "drones.pause", {"word": production.drone_word()})
+			AdmiralLog.feed(world, team, "The %s Admiral orders no mining drones while they are being shot down." % Rules.TEAM_DISPLAY[team])
+		else:
+			production.drone_say("orders mining drones again over holding the money: the last %d seconds with fewer than %d lost, %d working against %d wanted" % [int(profile.f("drone_pause_quiet_s")), most, world.mining_drone_count(team), want], "drones.pause", {"word": production.drone_word()})
+	return holds
 
 
 ## Turn the fleet layer on or off while the match runs (the deputy does this when the human goes away and comes back).
@@ -303,6 +379,13 @@ func set_fleet(on: bool) -> void:
 		profile.set_value("fleet_play", 0)
 		fleet = null
 		waypoint.fleet = null
+		react.guard_mid = false
+
+
+## May one more drone be ordered into the fleet? Always with "drone_fleet" off; with it on, only while there is a
+## place for it beside the drones that wait to start.
+func _drone_place(ts: TeamState) -> bool:
+	return not Rules.drone_fleet() or ts.production.capacity.room_for(1 + ts.production.idle_count(Production.DRONE))
 
 
 ## Step 4b: the drone rule (AdmiralDroneRule.sends), once a think. Never a deputy's: the AdmiralAI the deputy builds for a human

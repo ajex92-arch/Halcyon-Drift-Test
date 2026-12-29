@@ -93,6 +93,10 @@ const OPENING_FALLBACK := 2200.0
 ## lane (top stays top when the map is mirrored left to right, so the two
 ## sides stay symmetric).
 const FLEX_ROTATION_SHIFT := 2
+## (aiw_bay "stay".) The most match seconds a stop at a repair bay goes on only because of that word.
+const BAY_STAY_S := 20
+## (aiw_fifth.) The match second from which the words "lane" and "hunt" change what the computer's jungle pilot does.
+const FIFTH_FROM := 600.0
 
 ## Which side of the lane station each of the 5 pilot seats parks on: 0 = on
 ## the lane's middle line, -1 and +1 = 450 world units to one side or the
@@ -129,6 +133,14 @@ static var _lines := {}
 ## points its nose, so that its broadside faces up and down the lane; Vector2.ZERO when the post is not
 ## a plain one or the ship is not a ship of the line. _pick_station() sets it.
 var post_across := Vector2.ZERO
+## The lane of the last station (_pick_station() sets it; _give_ground() reads it).
+var station_lane := "mid"
+## True when an order set that station's goal: a waypoint's rally, a siege, the base alarm or a hold point.
+var ordered := false
+## aiw_keep: True when this think moved the goal to keep it out of the enemy mothership's guns (for the decision log).
+var keep_moved := false
+## aiw_keep: The last lane think's goal as it stood after it stepped round the enemy turrets.
+var _way_out := Vector2.ZERO
 ## True while a jungler with no camp for it does the lane job (think_jungle()): in_jungle() answers false then, and
 ## _pick_station() gives it its own side of the lane.
 var helping_lane := false
@@ -151,6 +163,13 @@ func lane_id() -> String:
 	if brain.cover_lane != "":
 		return brain.cover_lane
 	return brain.profile.role if brain.profile.role in ["top", "mid", "bot"] else "mid"
+
+
+## Does the base alarm take the goal of `ship`: it is on, and its point is within the ship's reach? (The lane goal's
+## "defend the mothership" step; TeamWaveCall.coming() asks too.)
+static func alarm_takes(ts: TeamState, ship: Ship) -> bool:
+	var answer_r := DEFEND_REACH_BIG if not ship.is_small() else DEFEND_REACH_SMALL
+	return ts.defending(ts.world.time) and ship.global_position.distance_to(ts.defend_point) < answer_r
 
 
 ## The furthest point our minions hold on a lane (how far our wave has
@@ -196,8 +215,9 @@ func front_minion(lane: String, team: int) -> Minion:
 ## as Util.project_on_polyline() inline, with the lane line and the length of
 ## the line before each point worked out once per lane and team (_lane_line),
 ## instead of building a Dictionary for each minion. The numbers, the order of
-## the sums and so the answer are exactly the same.
-func _scan_front(lane: String, team: int) -> Minion:
+## the sums and so the answer are exactly the same. With `seen_by` a team, only
+## the minions that team sees count.
+func _scan_front(lane: String, team: int, seen_by := -1) -> Minion:
 	var line := _lane_line(lane, team)
 	var pts: PackedVector2Array = line[0]
 	var cum: PackedFloat64Array = line[1]
@@ -205,7 +225,7 @@ func _scan_front(lane: String, team: int) -> Minion:
 	var best: Minion = null
 	var best_s := -1.0
 	for m in ai.world.minions:
-		if m.team != team or not m.alive or m.lane != lane:
+		if m.team != team or not m.alive or m.lane != lane or (seen_by >= 0 and not m.visible_to(seen_by)):
 			continue
 		var p := m.global_position
 		# Util.project_on_polyline(p, pts), its "s" and "dist" only.
@@ -388,10 +408,19 @@ func set_helping(on: bool) -> void:
 	lg.pilot(brain.profile.team, PilotLog.who_of(brain), text, "plan", {"rule": "pilot.help" if on else "pilot.help_end", "seat": brain.profile.slot})
 
 
+## One lane think (_lane_think()), then aiw_keep's last step for a ship that keeps out of the mothership's guns. A
+## ship that falls back, is called home or gives ground keeps its goal.
+func think_lane(ship: Ship) -> void:
+	var station := _lane_think(ship)
+	if ai.keep_word != "" and station != Vector2.INF:
+		_keep_out(ship, station)
+
+
 ## Lane state: choose our station, keep out from under enemy turrets, then
 ## choose what to attack (assault, push, prey or farm). Sets the brain's goal,
-## target, lock_target and intent.
-func think_lane(ship: Ship) -> void:
+## target, lock_target and intent. Returns the station, or Vector2.INF when the think ended falling back, called home
+## or giving ground.
+func _lane_think(ship: Ship) -> Vector2:
 	var brain := ai
 	var world := brain.world
 	var ts := world.teams[ship.team]
@@ -402,18 +431,46 @@ func think_lane(ship: Ship) -> void:
 	var station := brain.goal
 	# Step 2: don't park under an enemy turret unless our minions are
 	# tanking it: move to 350 outside its range instead. Large and capital
-	# ships ignore PD turrets (they shrug off their fire).
+	# ships ignore PD turrets with their one gun (they shrug off its fire; not one with batteries).
 	for t in world.turrets:
 		if t.team == ship.team or not t.alive or not t.is_built():
 			continue
-		var shrugs := ship.size_class >= Rules.SIZE_LARGE and t.ttype == "pd"
+		var shrugs := ship.size_class >= Rules.SIZE_LARGE and t.ttype == "pd" and t.mounts.size() == 1
 		if brain.goal.distance_to(t.global_position) < t.range_r + 250.0 and not brain.senses.minions_tanking(t, ship.team) and not shrugs:
 			brain.goal = t.global_position + (brain.goal - t.global_position).normalized() * (t.range_r + 350.0)
+	brain.goal = _clear_of_pair(ship, station, brain.goal)
+	_way_out = brain.goal
+	# (aiw_hunt, the rule of the waves: the word of this think, "" for off. A yard crew's brain never follows it, nor
+	# does a frigate or larger.)
+	brain.wave_word = "" if brain.profile.is_crew or ship.size_class >= Rules.SIZE_LARGE else Game.variant_for(ship.team, "aiw_hunt").trim_prefix("off")
+	# (aiw_raider: this think's word, for a computer pilot under the wave rule only.)
+	brain.raid_word = Game.variant_for(ship.team, "aiw_raider") if brain.wave_word != "" and brain.profile.is_ai_pilot() else ""
+	# (aiw_raider: a raider once taken is forgotten when it is gone or past RAID_KEEP, whether the rule asks or not.)
+	if not brain.raid_taken.is_empty():
+		var hull := world.mothership(ship.team)
+		for uid: int in brain.raid_taken.keys():
+			var raider: Unit = world.by_uid.get(uid)
+			if raider == null or hull == null or hull.hull_dist(raider.global_position) > WaveRule.RAID_KEEP:
+				brain.raid_taken.erase(uid)
+	brain.wave_free = free_lane != ""
+	brain.wave_here = WaveRule.weight(brain.world, ship.global_position, ship.team, []) if brain.wave_word != "" else 0
 	# Step 3: the best target near us. While falling back, that's all.
+	brain.wave_pick = brain.wave_word != ""
+	# (aiw_keep, the words k and k2: nor is a unit in the ring that we would have to fly to. Asked only near the ring.)
+	brain.keep_pick = brain.keep_word.begins_with("k") and ts.known_ems_hull_dist(ship.global_position) < KeepRule.ring(brain.keep_word) + PilotTargeting.engage_range(ship) + 500.0
 	brain.target = brain.targeting.pick_target(ship, PilotTargeting.engage_range(ship))
+	brain.wave_pick = false
+	brain.keep_pick = false
 	brain.intent = ""
-	if brain.fallback_t > 0.0:
-		return
+	# (aiw_ground: give ground in time. It goes before the fall-back and a call home; an order goes before it.)
+	if _give_ground(ship):
+		return Vector2.INF
+	# (Called home against a minion wave: no assault, push, prey or farm either.)
+	var called := ts.waves.holds(brain.profile)
+	if brain.fallback_t > 0.0 or called:
+		if called and brain.target == null and brain.fallback_t <= 0.0:
+			brain.goal = ts.waves.hunt_goal(ship, brain.goal)
+		return Vector2.INF
 	# Step 4: assault. Once the enemy mothership is in reach and seen, big ships put
 	# their main guns on it; their point defense and flak deal with the
 	# defenders (who respawn right there and would otherwise soak every
@@ -425,7 +482,7 @@ func think_lane(ship: Ship) -> void:
 			brain.lock_target = ems
 			brain.intent = "push"
 			brain.goal = _spread_siege(ship, ems.global_position, PilotTargeting.standoff(ship, ems, station))
-			return
+			return station
 	# Step 5: push. A structure our minions are tanking near our front (or
 	# one a big ship can take on its own). It beats farming minions, but we
 	# don't drop a pilot we're already fighting for it.
@@ -435,7 +492,11 @@ func think_lane(ship: Ship) -> void:
 		brain.lock_target = push
 		brain.intent = "push"
 		brain.goal = PilotTargeting.standoff(ship, push, station)
-		return
+		brain.goal = _clear_of_pair(ship, brain.goal, brain.goal)
+		return station
+	# (aiw_hunt, the word b: pressed by a wave, give ground; no hunting and no farming meanwhile.)
+	if brain.wave_word == "b" and free_lane != "" and _wave_hold(ship, free_lane):
+		return Vector2.INF
 	# Step 6: skirmish. Hunt an enemy pilot near our station when it's a
 	# fair fight (unless we're already shooting a pilot).
 	if brain.target == null or brain.target.kind != Unit.K_SHIP:
@@ -447,8 +508,9 @@ func think_lane(ship: Ship) -> void:
 	# Step 7: farm. Nothing to shoot, no structure to push, no pilot to hunt,
 	# and the goal is a plain station behind our wave (no order): fly out to
 	# the best enemy minion near our wave's front minion, to gun reach of it
-	# on our side of it, and shoot it (PilotTargeting.farm_target()).
-	if brain.target == null and free_lane != "":
+	# on our side of it, and shoot it (PilotTargeting.farm_target()). A pilot the middle holds after a fallen turret
+	# (TeamMidCall) stays: it shoots what comes into its reach at the turret.
+	if brain.target == null and free_lane != "" and not ts.mid.holds(brain.profile):
 		var front := front_minion(free_lane, ship.team)
 		if front != null:
 			var farm := brain.targeting.farm_target(ship, front)
@@ -457,6 +519,207 @@ func think_lane(ship: Ship) -> void:
 				brain.lock_target = farm
 				brain.intent = "farm"
 				brain.goal = PilotTargeting.standoff(ship, farm, station)
+				brain.goal = _clear_of_pair(ship, brain.goal, brain.goal)
+	return station
+
+
+## Near a pair of turrets (the switch TurretData.PAIR) a goal is checked against both where it ends. `goal` stands,
+## unless a twin's keep-out is concerned and `goal` lies inside the keep-out (reach + 250) of an enemy turret that
+## nothing tanks, or beside the lane: then the point of the lane line back toward our end from `from`, clear of every
+## such turret (AdmiralPosture.back_along_lane()). A large ship ignores a PD turret with its one gun, as in think_lane.
+func _clear_of_pair(ship: Ship, from: Vector2, goal: Vector2) -> Vector2:
+	if not TurretData.pair_on():
+		return goal
+	var brain := ai
+	var open: Array = []
+	var keep := 0.0
+	var pair := false
+	var inside := false
+	for t: Turret in brain.world.turrets:
+		if t.team == ship.team or not t.alive or not t.is_built():
+			continue
+		if ship.size_class >= Rules.SIZE_LARGE and t.ttype == "pd" and t.mounts.size() == 1:
+			continue
+		if brain.senses.minions_tanking(t, ship.team):
+			continue
+		open.append(t.global_position)
+		var r := t.range_r + 250.0
+		if from.distance_to(t.global_position) < r or goal.distance_to(t.global_position) < r:
+			keep = maxf(keep, r)
+			pair = pair or t.node.is_pair()
+		inside = inside or goal.distance_to(t.global_position) < r - 0.5
+	if not pair or not (inside or AdmiralPosture.outside_lane(goal)):
+		return goal
+	return AdmiralPosture.back_along_lane(from, open, keep, MapLayout.mothership_pos(ship.team))
+
+
+## aiw_keep, the last step of a bound ship's lane think (`station` is the think's own, taken before it stepped round
+## the enemy turrets; where the stepped one is as far out as a station must be, that one is used, else the station goes
+## back down the lane out of the turrets' reach). Every word: no goal in the ring. k and k2: in the ring, fly out to the station (the hold pushes a small gun ship there, its nose on any
+## target); outside it, with the target in there, stay where we are and brake. A torpedo craft, which no hold pushes,
+## gives its target up instead. One line of the decision log, WaveRule.QUIET_S apart.
+func _keep_out(ship: Ship, station: Vector2) -> void:
+	var brain := ai
+	var ts := brain.world.teams[ship.team]
+	var ring := KeepRule.ring(brain.keep_word)
+	if ts.known_ems_hull_dist(_way_out) >= ring + KeepRule.OUT + KeepRule.CLEAR:
+		station = _way_out
+	else:
+		# (A turret homeward of the station pushed it too far in: go back down the lane instead, until no enemy turret
+		# covers it, over 6,000 at most, more than one turret's reach.)
+		var pts := MapLayout.lane_points(station_lane, ship.team)
+		var s := float(Util.project_on_polyline(station, pts)["s"])
+		var off := station - Util.polyline_at(pts, s)
+		for i in 61:
+			station = Util.polyline_at(pts, maxf(0.0, s - KeepRule.STEP * i)) + off
+			if brain.senses.enemy_turret_at(station, ship.team, 250.0) == null:
+				break
+	if ts.known_ems_hull_dist(brain.goal) < ring:
+		brain.goal = station
+		keep_moved = true
+	var text := ""
+	var far := 0.0
+	if keep_moved:
+		text = "keeps its station out of the enemy mothership's guns: the wave stands %s from its hull"
+		far = ts.known_ems_hull_dist(lane_front(station_lane, ship.team))
+	if brain.keep_word != "st":
+		var at := ship.global_position
+		var here := ts.known_ems_hull_dist(at)
+		var t := brain.target
+		var in_ring := t != null and not t is Mothership and ts.known_ems_hull_dist(t.global_position) < ring
+		var torpedo := Ships.has_role(ship.hull_id, "torpedo")
+		brain.keep_in = here < ring or (brain.keep_in and here < ring + KeepRule.OUT)
+		if brain.keep_in or (in_ring and not torpedo):
+			brain.wave_hold = true
+			brain.keep_brake = not brain.keep_in and here >= ring + KeepRule.OUT
+			brain.goal = at if brain.keep_brake else station
+			far = here if brain.keep_in else ts.known_ems_hull_dist(t.global_position)
+			text = "flies out of the enemy mothership's guns over staying: %s from its hull" if brain.keep_in else "stands off from " + PilotLog._target_words(t) + " over closing on it: it is %s from the enemy mothership's hull"
+		if torpedo and (brain.keep_in or in_ring):
+			brain.target = null
+			brain.lock_target = null
+	if text != "" and brain.world.time - brain.keep_said >= WaveRule.QUIET_S:
+		brain.keep_said = brain.world.time
+		brain.aiw_say("pilot.keep", brain.keep_word, text % Util.money(snappedf(far, 50.0)) + ", the ring is " + Util.money(ring))
+
+
+## aiw_ground: give ground while GroundRule.why() gives a reason, and for WaveRule.KEEP_S after it last did (dwm's
+## hold over a mob of minions ends at once when its reason does). The target is what step 3 found, else the nearest
+## counted enemy if we still see it and have not given it up (a Bomber takes none); over a mob that enemy takes the
+## place of a farther minion. The goal is the point of the lane line WaveRule.GIVE nearer home than our own place; once
+## we are near our mothership's hull it is away from the counted enemies, and stays that until the hold ends. Where the
+## lane point lies toward the enemies' middle, the goal is away from that middle instead, inside the map.
+## PilotCombat.fight() pushes a small gun ship's sticks there as for aiw_hunt's hold; with the word run
+## steer() flies there nose first. Only computer pilots' ships smaller than a frigate, and never past an order
+## (`ordered`). True while it holds: the think ends there.
+func _give_ground(ship: Ship) -> bool:
+	var brain := ai
+	var word := "" if brain.profile.is_crew or ship.size_class >= Rules.SIZE_LARGE else Game.variant_for(ship.team, "aiw_ground")
+	# (n35 and n45 are no rule of their own: they only move the soft retreat's number.)
+	if ordered or not word in ["d", "w", "dw", "dwm", "run"]:
+		return false
+	var now := brain.world.time
+	var why := GroundRule.why(brain.world, ship, word, now - brain.launched_at, [], now < brain.ground_until and brain.ground_seen.has("mob"))
+	if not why.is_empty():
+		if now >= brain.ground_until:
+			brain.ground_keep = {}
+			if now - brain.ground_said >= WaveRule.QUIET_S:
+				brain.ground_said = now
+				brain.aiw_say("pilot.ground", word, str(why["text"]))
+		brain.ground_until = now + WaveRule.KEEP_S
+		brain.ground_seen = why
+	elif now >= brain.ground_until or brain.ground_seen.has("mob"):
+		brain.ground_until = minf(brain.ground_until, now)  # (a mob hold ends at once)
+		return false
+	var at := ship.global_position
+	# (Untyped: the nearest counted enemy may be freed by now.)
+	var near: Variant = brain.ground_seen["near"]
+	if Ships.has_role(ship.hull_id, "torpedo"):
+		brain.target = null
+		brain.lock_target = null
+	elif is_instance_valid(near) and near.alive and near.visible_to(ship.team) \
+			and (brain.target == null or (brain.ground_seen.has("mob") and brain.target is Minion and at.distance_to(near.global_position) < at.distance_to(brain.target.global_position))) \
+			and not (brain.skip_id != 0 and near.get_instance_id() == brain.skip_id and now < brain.skip_until):
+		brain.target = near
+		if brain.ground_seen.has("mob"):
+			brain.lock_target = near
+	brain.fallback_t = 0.0
+	var pts := MapLayout.lane_points(station_lane, ship.team)
+	brain.goal = Util.polyline_at(pts, maxf(0.0, float(Util.project_on_polyline(at, pts)["s"]) - WaveRule.GIVE))
+	var ms := brain.world.mothership(ship.team)
+	var middle: Vector2 = brain.ground_seen["middle"]
+	if ms != null and (brain.ground_keep.has("out") or ms.hull_dist(at) <= GroundRule.HULL_NEAR):
+		brain.ground_keep["out"] = true
+		brain.goal = at + GroundRule.away(ms, at, middle, brain.ground_keep) * GroundRule.HULL_STEP
+	elif (brain.goal - at).dot(middle - at) > 0.0:
+		# (The enemy stands between us and that goal: away from its middle instead, kept inside the map; a ship nearer
+		# the edge than MAP_KEEP is not turned back by it.)
+		var edge := Vector2.ONE * GroundRule.MAP_KEEP
+		brain.goal = (at + (at - middle).normalized() * GroundRule.HULL_STEP).clamp(edge.min(at), (Vector2(MapLayout.W, MapLayout.H) - edge).max(at))
+	brain.goal = _clear_of_pair(ship, at, brain.goal)
+	brain.ground_run = word == "run"
+	brain.wave_hold = word != "run"
+	return true
+
+
+## aiw_post: `s_goal` (a place along `lane` from our end), or a place GroundRule.POST_SHORT short of the enemy minion of
+## the lane that we see and that stands nearest to our end. It holds there only while the waves at that minion weigh
+## GroundRule.W_LIMIT or more (WaveRule.weight()) or we have no wave out on the lane: one leaked minion moves nobody. It
+## is never nearer our end than GroundRule.POST_CLEAR in front of our mothership.
+func _short_of_wave(ship: Ship, lane: String, s_goal: float) -> float:
+	var brain := ai
+	var word := "" if brain.profile.is_crew else Game.variant_for(ship.team, "aiw_post")
+	if word != "st" and word != "t":
+		return s_goal
+	# (The enemy's front minion is the nearest one to our end: the two teams' lane lines are each other reversed.)
+	var first := _scan_front(lane, Rules.enemy_of(ship.team), ship.team)
+	if first == null:
+		brain.post_held = false
+		return s_goal
+	var pts := MapLayout.lane_points(lane, ship.team)
+	var first_s := Util.polyline_length(pts) - _front_s
+	var ms := brain.world.mothership(ship.team)
+	var bow := 0.0 if ms == null else float(Util.project_on_polyline(ms.global_position, pts)["s"]) + ms.half_len + ms.beam * 0.5 + GroundRule.POST_CLEAR
+	var at_s := maxf(bow, first_s - GroundRule.POST_SHORT)
+	var held := s_goal > at_s and (wave_front_s(lane, ship.team) < 0.0 or WaveRule.weight(brain.world, first.global_position, ship.team, []) >= GroundRule.W_LIMIT)
+	if held and not brain.post_held and brain.world.time - brain.post_said >= WaveRule.QUIET_S:
+		brain.post_said = brain.world.time
+		var far := str(roundi(first_s / 100.0) * 100)
+		var far_words := far.insert(far.length() - 3, ",") if far.length() > 3 else far
+		brain.aiw_say("pilot.post", word, "holds back over flying to its post past the wave: the wave stands %s from our end of the %s lane" % [far_words, {"top": "top", "mid": "middle", "bot": "bottom"}.get(lane, lane)])
+	brain.post_held = held
+	return at_s if held else s_goal
+
+
+## aiw_hunt, the word b: hold off while we are pressed (PilotTargeting.wave_pressed()), for WaveRule.KEEP_S once
+## it is true. The target stays (a Bomber takes none) and the goal becomes the point of the lane line WaveRule.GIVE
+## nearer home than our own place; PilotCombat.fight() pushes a small gun ship's sticks there. True while it holds.
+## Never under an order (`free_lane` is "" then). With the switch aiw_holdlane on, a computer pilot held in another
+## lane than `free_lane` gives ground along the lane it is in (the nearest one, MapInfo.lane_for()).
+func _wave_hold(ship: Ship, free_lane: String) -> bool:
+	var brain := ai
+	if brain.world.time >= brain.wave_hold_until:
+		if not brain.targeting.wave_pressed(ship):
+			return false
+		brain.wave_hold_until = brain.world.time + WaveRule.KEEP_S
+	brain.wave_hold = true
+	if Ships.has_role(ship.hull_id, "torpedo"):
+		brain.target = null
+		brain.lock_target = null
+	var lane := brain.world.map.lane_for(ship.global_position)
+	if lane == free_lane or not brain.profile.is_ai_pilot():
+		lane = free_lane
+	else:
+		# (Counted with the word off too: how often a hold finds its ship outside its station's lane.)
+		brain._count_cross_hold()
+		if Game.variant_for(ship.team, "aiw_holdlane") == "on":
+			brain._count("holdlane_acted_thinks")
+		else:
+			lane = free_lane
+	var pts := MapLayout.lane_points(lane, ship.team)
+	brain.goal = Util.polyline_at(pts, maxf(0.0, float(Util.project_on_polyline(ship.global_position, pts)["s"]) - WaveRule.GIVE))
+	brain.goal = _clear_of_pair(ship, ship.global_position, brain.goal)
+	return true
 
 
 ## Set the brain's goal to our station on the lane: behind our wave front
@@ -500,6 +763,12 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 		rally = false
 	if rally and profile.slot == 4 and not ts.waypoint_by_human and AiSet.value(ship.team, "post_guard", 0.0) == 3.0 and _mid_post_alone(ship.team):
 		rally = false
+	# A pilot called home against a minion wave does not follow the computer Admiral's waypoint (TeamWaveCall).
+	if rally and not ts.waypoint_by_human and ts.waves.holds(profile):
+		rally = false
+	# Nor does a pilot the middle keeps (TeamMidCall); a person's waypoint and our siege call as before.
+	if rally and not ts.waypoint_by_human and ts.siege_lane == "" and ts.mid.keeps(profile, ts.waypoint):
+		rally = false
 	# Feature hook (the group_late variant, GroupLateFeature): after 25:00 it
 	# replaces this rally with its own grouping on the push lane. `grouped`
 	# is empty (nothing changes) unless the feature is on, active for our
@@ -518,6 +787,11 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 	# opening, under a rally or a feature's grouping, and, below, whenever an
 	# order sets the goal.)
 	var plain := not opening and not rally and grouped.is_empty()
+	# (aiw_keep: does this ship keep out of the enemy mothership's guns this think? Not while we do not know where it is.)
+	var person_order := brain.hold_point != Vector2.INF or (rally and ts.waypoint_by_human)
+	var word := Game.variant_for(ship.team, "aiw_keep")
+	brain.keep_word = word if word != "off" and KeepRule.bound(world, ship, profile.is_crew, person_order, brain.senses) and not bool(ts.known_ems()["lost"]) else ""
+	keep_moved = false
 	# The opening (no admiral order, no feature grouping): our own lane
 	# (the middle for junglers and the flex pilot), and the station is the
 	# one opening_goal() gives instead of a spot behind the wave.
@@ -544,6 +818,20 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 			# to 600 short of it, unless our station is already closer or past.
 			var s_wp: float = Util.project_on_polyline(ts.waypoint, pts)["s"]
 			s_goal = maxf(minf(s_goal, s_wp), s_wp - 600.0) if s_goal < s_wp else s_goal
+		# (aiw_post: the post stays on our side of the enemy's wave. A person's waypoint wins over that, the computer
+		# Admiral's does not; the later steps still win.)
+		# A pilot the middle holds after a fallen turret (TeamMidCall) takes its station at the next one, and the post
+		# is not asked for it (it would say the pilot holds back). A rally that still stands here is a person's or our
+		# siege's, and keeps its own.
+		var middle: bool = lane == "mid" and not rally and ts.mid.holds(profile)
+		s_goal = s_goal if middle or (rally and ts.waypoint_by_human) else _short_of_wave(ship, lane, s_goal)
+		if middle:
+			s_goal = maxf(0.0, ts.mid.station_s(profile) - (2200.0 if brain.fallback_t > 0.0 else 0.0))
+		# (aiw_keep: the station stops short of the ring; after the hold above, so the ring wins over it.)
+		if brain.keep_word != "":
+			var cap := KeepRule.s_keep(ts, pts, KeepRule.ring(brain.keep_word))
+			keep_moved = cap < s_goal
+			s_goal = minf(s_goal, cap)
 		brain.goal = Util.polyline_at(pts, s_goal)
 		# Step 3: spread pilots across the lane so they don't stack on one spot
 		# (450 to one side, the middle, or 450 to the other side, by seat; see
@@ -569,19 +857,30 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 			_clear_of(brain, ship, t, side)
 		for t: Unit in world.posts:
 			_clear_of(brain, ship, t, side)
+	# (For aiw_ground: the lane of this station, and whether an order set the goal: the rally, and the siege, the base
+	# alarm and the hold point below. A turret in trouble and the opening are not orders.)
+	station_lane = lane
+	ordered = rally
 	# Step 4: defend our turrets on this lane when enemy pilots are hitting
 	# them (if within 9,000 of us, and not while falling back): park 300
 	# from the turret, toward our end of the lane.
 	var threatened := brain.senses.turret_under_attack(ship.team, lane)
 	if threatened != null and brain.fallback_t <= 0.0 and threatened.global_position.distance_to(ship.global_position) < 9000.0:
 		brain.goal = threatened.global_position + (Util.polyline_at(pts, 0.0) - threatened.global_position).normalized() * 300.0
+		# (A turret of a pair stands by the wall: there the 300 toward our end go along the lane.)
+		if threatened.node.is_pair():
+			var at_s := float(Util.project_on_polyline(threatened.global_position, pts)["s"])
+			brain.goal = threatened.global_position + Util.polyline_at(pts, at_s - 300.0) - Util.polyline_at(pts, at_s)
 		plain = false
 	# Step 5: siege. When our admiral declares one (TeamState.siege_lane),
 	# big ships and bombers converge on that lane and close on the enemy
 	# mothership - the only win condition (playtest: 17 turrets fell in a
 	# match but no mothership was ever touched while big ships held separate
 	# stations).
-	if brain.fallback_t <= 0.0 and ts.siege_lane != "" and not siege_lost and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
+	var siege: bool = ts.siege_lane != "" and not siege_lost and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege"))
+	# (For aiw_ground a siege is an order while we fall back too.)
+	ordered = ordered or siege
+	if siege and brain.fallback_t <= 0.0:
 		plain = false
 		if ts.siege_phase == "gather":
 			# Mass at the staging point (spread 400 around it by seat) so the
@@ -589,18 +888,31 @@ func _pick_station(ship: Ship, ts: TeamState) -> String:
 			brain.goal = ts.siege_stage_point(ts.siege_lane) + Vector2.from_angle(float(profile.slot) * 1.3) * 400.0
 		else:
 			brain.goal = siege_point(ts.siege_lane, ship)
+	# Step 5b: called home against a minion wave (TeamWaveCall): behind the hull first, then to the fight. The base
+	# alarm and a hold point still win.
+	var home := ts.waves.goal_of(ship, brain.fallback_t > 0.0)
+	if home != Vector2.INF:
+		brain.goal = home
+		plain = false
 	# Step 6: defend the mothership. Corvettes and bigger come back from far
 	# (18,000), strike craft only from nearby (12,000), so the lanes keep
 	# their pressure elsewhere. We ring the defend point 300 to 750 out
 	# (bigger ships further), placed around it by seat.
-	var answer_r := DEFEND_REACH_BIG if not ship.is_small() else DEFEND_REACH_SMALL
-	if ts.defending(world.time) and ship.global_position.distance_to(ts.defend_point) < answer_r:
+	if alarm_takes(ts, ship):
 		brain.goal = ts.defend_point + Vector2.from_angle(float(profile.slot) * 0.9) * (300.0 + 150.0 * float(Rules.size_index(ship.size_class)))
 		plain = false
+		ordered = true
 	# Step 7: a test (or an order) pinned us to a point.
 	if brain.hold_point != Vector2.INF:
 		brain.goal = brain.hold_point
 		plain = false
+		ordered = true
+	# (aiw_keep: asked again after the spread and the later steps: back along the lane, as far beside it as before.)
+	if brain.keep_word != "" and ts.known_ems_hull_dist(brain.goal) < KeepRule.ring(brain.keep_word) + KeepRule.OUT + KeepRule.CLEAR:
+		var s := float(Util.project_on_polyline(brain.goal, pts)["s"])
+		var off := brain.goal - Util.polyline_at(pts, s)
+		brain.goal = Util.polyline_at(pts, KeepRule.s_keep(ts, pts, KeepRule.ring(brain.keep_word), s, off)) + off
+		keep_moved = true
 	post_across = across if (plain and PilotCombat.is_line(ship, profile)) else Vector2.ZERO
 	return lane if plain else ""
 
@@ -687,6 +999,19 @@ static func flies_jungle(ship: Ship) -> bool:
 	return ship.is_small() or (JungleBigFeature.new_map_levels() and PilotAI.level_of(ship) == RouteGraph.LEVEL_CORVETTE)
 
 
+## The word of the switch aiw_fifth for pilot `p`: the team's own for a computer pilot with the job "jungle" (never a
+## crew's), else "off".
+static func fifth_word(p: PilotProfile) -> String:
+	if p.role != "jungle" or p.is_human or p.is_crew:
+		return "off"
+	return Game.variant_for(p.team, "aiw_fifth")
+
+
+## (aiw_fifth "lane".) Is `p` at match second `now` a lane pilot in the jungle seat?
+static func fifth_on_lane(p: PilotProfile, now: float) -> bool:
+	return now >= FIFTH_FROM and fifth_word(p) == "lane"
+
+
 ## Jungle state. Ships that cannot fly the jungle (flies_jungle: frigates and capital ships, and corvettes on the standard map) go back to the
 ## lane. Ships that fly it pick a derelict camp (the nearest, with camps on the
 ## enemy's half counting 6,000 further), fly to 450 from it, and shoot it
@@ -694,6 +1019,14 @@ static func flies_jungle(ship: Ship) -> bool:
 ## the lane.
 func think_jungle(ship: Ship) -> void:
 	var brain := ai
+	# (aiw_fifth "lane": from FIFTH_FROM the lane job on the middle for good; the camp is dropped and a help is over.)
+	if fifth_on_lane(brain.profile, brain.world.time):
+		brain.camp = null
+		set_helping(false)
+		brain.state = "lane"
+		brain.consider_fallback(ship)
+		think_lane(ship)
+		return
 	if not flies_jungle(ship):
 		brain.state = "lane"
 		return
@@ -704,6 +1037,21 @@ func think_jungle(ship: Ship) -> void:
 	# reaches the anchor; the state stays "jungle", so the camp choice
 	# below simply starts then.
 	if opening_active():
+		think_lane(ship)
+		return
+	# Called home against a minion wave (TeamWaveCall): the lane job until it is over, with its fall-back; the camp
+	# is kept.
+	if brain.world.teams[ship.team].waves.holds(brain.profile):
+		brain.consider_fallback(ship)
+		think_lane(ship)
+		return
+	# While the middle's hold after a fallen turret lasts (TeamMidCall) the jungle pilot helps that lane: a helper is
+	# not on the jungle's job and leaves the camps' monsters alone. The next camp it takes ends the help.
+	if brain.world.teams[ship.team].mid.holds(brain.profile):
+		# (Not set_helping(true): its log line says no camp is free. The log words the hold itself: PilotLog.)
+		helping_lane = true
+		helped_lane = "mid"
+		brain.consider_fallback(ship)
 		think_lane(ship)
 		return
 	# New map (four camps): with no camp up, stay a jungler and help the nearest lane until one is.
@@ -812,6 +1160,9 @@ func home_bay(ship: Ship, ms: Mothership) -> RepairBay:
 		return bay if near and (full or not ship.by_function) else null
 	if is_instance_valid(brain.bay_left) and bay == brain.bay_left:
 		return null
+	# (Where a hit ended the word's stop and broke a part: still the place for a hole.)
+	if is_instance_valid(brain.bay_struck) and bay == brain.bay_struck and HurtRule.holes(ship) == 0:
+		return null
 	if HurtRule.holes(ship) > 0:
 		var beyond := HurtRule.with_reserve(HurtRule.way_home(ship, ms)) >= HurtRule.until(ship, 0)
 		return bay if (near or beyond) and _can_seal(bay, ship) else null
@@ -824,10 +1175,21 @@ func home_bay(ship: Ship, ms: Mothership) -> RepairBay:
 ## The bay of the trip that runs (PilotAI.trip_bay), or null. It is dropped when the breach it was chosen for is sealed
 ## (chosen for none: when no engine, aimed gun or cockpit is under half health), when it is dead, or when the ship has
 ## been inside its range without its drone for LifeData.BAY_WAIT_S in sum over the trip; that last bay is not chosen again in
-## this trip.
+## this trip. With aiw_bay "stay" a stop that would end only because nothing is under half goes on: on a ship under
+## frigate size that still needs mending, inside the range, with a drone for it, BAY_CALM_S or more since an enemy's
+## hit, and until BAY_STAY_S after the first look at which the word kept it (PilotAI.bay_clock), also when today's rule
+## has kept it in between. An enemy's hit ends a stop that the word has kept (PilotAI.bay_kept), also when it broke a
+## part (that bay is then not taken again for a part, PilotAI.bay_struck) or made a hole (the trip then stands for the
+## seal). What ends such a stop is counted once: "bay end calm", "bay end drone" (the drone or the bay itself), "bay end
+## out" (out of its range) or "bay end time".
 func _trip_bay(ship: Ship) -> RepairBay:
 	var brain := ai
 	if not is_instance_valid(brain.trip_bay):
+		if brain.bay_kept:
+			# The bay is gone, after the word had kept the stop.
+			brain._count("bay end drone")
+			brain.bay_kept = false
+		brain.bay_clock = -1.0
 		return null
 	var bay := brain.trip_bay
 	var holed := HurtRule.holes(ship) > 0
@@ -835,6 +1197,35 @@ func _trip_bay(ship: Ship) -> RepairBay:
 		brain.trip_holed = true
 	var over := not bay.alive or (not holed and (brain.trip_holed or not HurtRule.bay_hurt(ship, true)))
 	var inside := ship.global_position.distance_to(bay.global_position) <= float(Structures.REPAIR_BAY["range"])
+	var ended := ""
+	# An enemy's hit ends a stop that the word has kept, whatever it broke.
+	var struck := brain.bay_kept and bay.alive and brain.world.time - ship.last_enemy_hit_time < float(RepairData.BAY_CALM_S)
+	if struck and holed:
+		# (The hole is today's business: the trip stands for the seal.)
+		brain._count("bay end calm")
+		brain.bay_kept = false
+		brain.bay_clock = -1.0
+	elif struck:
+		ended = "bay end calm"
+		over = true
+		# (With a part broken, home_bay() would take this bay again at once.)
+		if HurtRule.bay_hurt(ship, true):
+			brain.bay_struck = bay
+	elif over and bay.alive and not holed and not brain.trip_holed and Game.variant_for(ship.team, "aiw_bay") == "stay" \
+			and ship.size_class < Rules.SIZE_LARGE and ship.repair != null and ship.repair.needs(ship):
+		if brain.world.time - ship.last_enemy_hit_time < float(RepairData.BAY_CALM_S):
+			ended = "bay end calm"
+		elif not inside:
+			ended = "bay end out"
+		elif not _can_seal(bay, ship):
+			ended = "bay end drone"
+		elif brain.bay_clock >= 0.0 and brain.world.time - brain.bay_clock >= float(BAY_STAY_S):
+			ended = "bay end time"
+		else:
+			over = false
+			brain.bay_kept = true
+			if brain.bay_clock < 0.0:
+				brain.bay_clock = brain.world.time
 	var waits := not over and inside and not _can_seal(bay, ship)
 	# The time since a look that found the ship waiting counts, whatever this one finds.
 	if brain.bay_wait >= 0:
@@ -846,6 +1237,14 @@ func _trip_bay(ship: Ship) -> RepairBay:
 		over = true
 	if not over:
 		return bay
+	if brain.bay_kept:
+		# The end of a stop that the word has kept. (A ship that is whole ends it with none of the counts.)
+		if ended == "" and (not bay.alive or brain.bay_left == bay):
+			ended = "bay end drone"
+		if ended != "":
+			brain._count(ended)
+		brain.bay_kept = false
+	brain.bay_clock = -1.0
 	brain.trip_bay = null
 	brain.bay_wait = -1
 	return null
@@ -886,6 +1285,9 @@ func think_home(ship: Ship, ms: Mothership) -> void:
 		brain.bay_wait = -1
 	if bay != null:
 		brain.goal = bay.global_position
+		# (Counted here, once a think: _trip_bay() runs more than once in one.)
+		if bay == brain.trip_bay and brain.bay_clock >= 0.0 and HurtRule.holes(ship) == 0 and not HurtRule.bay_hurt(ship, true):
+			brain._count("bay stay")
 	else:
 		brain.goal = ms.global_position + Vector2.from_angle(ms.rotation) * (ms.half_len + 200.0)
 		# Close to the hull (90% of the docking radius): ask to dock.

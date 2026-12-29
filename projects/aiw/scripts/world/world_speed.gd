@@ -84,8 +84,6 @@ var _acc := 0.0
 ## For each action pressed on a frame without a tick: the physics frame it was
 ## pressed on. just_pressed() uses the ones newer than the last tick.
 var _tapped := {}
-## The actions of _tapped whose press the command card had (card_had()).
-var _on_card := {}
 ## Actions a mouse click stands in for, not yet seen by a tick (tap() adds one; the next
 ## tick moves them to `_clicked_now`).
 var _clicked := {}
@@ -200,9 +198,8 @@ func tag() -> String:
 ## top of World._physics_process. At normal speed and above every frame ticks. Below
 ## 1 it says no on some frames: it then notes the actions that were pressed on the
 ## frame (see just_pressed()), and the physics server does not step at the end of
-## the frame. `card_open` says the command card has the keys on this frame (World.mode3()), noted with a press on a
-## frame without a tick (see card_had()).
-func step(card_open: bool = false) -> bool:
+## the frame.
+func step() -> bool:
 	if factor >= 1.0:
 		_acc = 0.0
 		_take_tick()
@@ -212,7 +209,7 @@ func step(card_open: bool = false) -> bool:
 		_acc -= 1.0
 		_take_tick()
 		return true
-	_note_taps(card_open)
+	_note_taps()
 	_switch_physics(false)
 	return false
 
@@ -295,24 +292,11 @@ func _restore_engine() -> void:
 	_engine_set = false
 
 
-## Remember the actions pressed on this frame (which has no tick), and which of them the command card had then.
-func _note_taps(card_open: bool) -> void:
+## Remember the actions pressed on this frame (which has no tick).
+func _note_taps() -> void:
 	for action: StringName in InputMap.get_actions():
 		if Input.is_action_just_pressed(action):
 			_tapped[action] = Engine.get_physics_frames()
-			if card_open:
-				_on_card[action] = true
-			else:
-				_on_card.erase(action)
-
-
-## Did the command card have the press of `action` that the tick now running sees? A press is one action: one made on a
-## frame without a tick is judged as it was then, whatever has opened or closed since; one made on this tick is judged by
-## `card_open_now`.
-func card_had(action: String, card_open_now: bool) -> bool:
-	if int(_tapped.get(action, -1)) > _prev_tick_frame:
-		return _on_card.has(action)
-	return card_open_now
 
 
 ## Was action `action` just pressed, as the tick now running sees it? Like
@@ -329,12 +313,6 @@ func just_pressed(action: String) -> bool:
 ## At normal speed and above it is the same as Input.is_action_just_pressed(), as no frame is skipped.
 func key_tapped(action: String) -> bool:
 	return Input.is_action_just_pressed(action) or int(_tapped.get(action, -1)) > _prev_tick_frame
-
-
-## Was `action` handed to the tick now running by a click (tap())? It asks no key, so the name need not be an InputMap action
-## (the energy readout's "pool_raise_0" and its like are not: just_pressed() would print an error for them).
-func clicked(action: String) -> bool:
-	return _clicked_now.has(action)
 
 
 ## A mouse click stands in for a press of action `action` (the HUD's buttons call this): the next

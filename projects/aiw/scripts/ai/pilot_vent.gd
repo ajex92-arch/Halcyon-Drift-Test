@@ -1,8 +1,7 @@
 class_name PilotVent
 extends RefCounted
 ## WHAT THIS IS: the AI pilot's hand on the Vent key (a part of PilotAI): it presses Vent
-## when its battery is loaded and nothing can punish a ship that cannot fire or use its shield,
-## or, with energy pools, when its main pool is low and nobody is near.
+## when its battery is loaded and nothing can punish a ship that cannot fire or use its shield.
 ##
 ## HOW IT WORKS: after every think, think() asks wants_vent(): the pilot must be skilled
 ## enough (PilotVentRules vent_skill, a gate of its own since every pilot routes energy), must not be in a
@@ -11,9 +10,6 @@ extends RefCounted
 ## its team sees (a mothership: has ever seen) may be within safe_range. Then it sets the Vent edge on the ship's controls, the same one the
 ## human's key sets. Everything else (the quiet guns, the dark zones, the end of the Vent)
 ## is the ship's own business.
-## With energy pools a Vent switches nothing off, so every skill takes it: the pools must allow one (EnergyPools.can_vent()),
-## the main pool must hold less than pool_main_pm of its size, the ship must not be boosting, and the same enemies must be
-## out of safe_range.
 ##
 ## WHO USES IT: PilotAI._think() calls think() at the end of every think, beside
 ## PilotSystems; tests/pilot_vent_check.gd calls wants_vent() on its own.
@@ -45,21 +41,12 @@ func think(ship: Ship) -> void:
 ## True when a pilot of skill `skill` flying `ship` in `world` should press Vent now, by the
 ## rules in `row` (a PilotVentRules row).
 static func wants_vent(ship: Ship, world: World, skill: float, row: Dictionary) -> bool:
-	if ship.pools != null:
-		var main := ship.pools.main
-		return ship.pools.can_vent() and main.mp * 1000 < main.cap_mp * int(row["pool_main_pm"]) and not ship.boosting \
-			and _nobody_near(ship, world, float(row["safe_range"]))
 	if skill <= float(row["vent_skill"]) or ship.systems_off():
 		return false
 	if ship.energy.load_frac() < float(row["vent_load"]) or ship.energy.regen <= 0.0:
 		return false
-	return _nobody_near(ship, world, float(row["safe_range"]))
-
-
-## True when no enemy that could punish a Vent of `ship` is within `safe` world units.
-static func _nobody_near(ship: Ship, world: World, safe: float) -> bool:
-	var near := world.nearest_enemy(ship.global_position, safe, ship.team, func(u: Unit) -> bool: return u.visible_to(ship.team) and (u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION or (u.kind == Unit.K_BAY and not (u as RepairBay).mounts.is_empty())))
+	var near := world.nearest_enemy(ship.global_position, float(row["safe_range"]), ship.team, func(u: Unit) -> bool: return u.visible_to(ship.team) and (u.kind == Unit.K_SHIP or u.kind == Unit.K_TURRET or u.kind == Unit.K_MINION or (u.kind == Unit.K_BAY and not (u as RepairBay).mounts.is_empty())))
 	# Motherships are not in that search: measure to the enemy's hull, once our team has seen it, where the team
 	# knows it (TeamState.known_ems_hull_dist).
 	var ms := world.mothership(1 - ship.team)
-	return near == null and (ms == null or not ms.alive or (ms.seen_mask & (1 << ship.team)) == 0 or world.teams[ship.team].known_ems_hull_dist(ship.global_position) >= safe)
+	return near == null and (ms == null or not ms.alive or (ms.seen_mask & (1 << ship.team)) == 0 or world.teams[ship.team].known_ems_hull_dist(ship.global_position) >= float(row["safe_range"]))

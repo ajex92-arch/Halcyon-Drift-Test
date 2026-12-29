@@ -19,7 +19,6 @@ extends RefCounted
 ## that change the simulation, such as no-jungle); and the wings. Display-only switches (`screen=`,
 ## such as No fog) are not applied: they never change the match.
 ## The header also names the map, as map=<id>, only for a match on a map other than the standard one; fill() gives it as the launch option map.
-## A header with no map word is an old recording, made on the standard map: fill() says so in one line unless --map was typed.
 ## parse_until() turns the text of --replay-until (seconds, or minutes and seconds as m:ss)
 ## into seconds.
 ##
@@ -32,7 +31,7 @@ extends RefCounted
 ## OrderQueue.configure() (parse_until).
 
 ## The test options that change the simulation and that the header lists in `opts=`.
-const SIM_OPTIONS := ["no-crew-captains", "no-pilots", "no-jungle", "no-admiral-ai", "no-admiral-field", "no-tail-gun", "skill-jitter", "admiral-ai", "admiral-profile", "admiral-set", "team-view-sees-all", "ai-level", "ai-set", "no-ms-memory", "no-siege-fleet", "parts", "no-overcharge"]
+const SIM_OPTIONS := ["no-crew-captains", "no-pilots", "no-jungle", "no-admiral-ai", "no-admiral-field", "no-tail-gun", "skill-jitter", "admiral-ai", "admiral-profile", "admiral-set", "team-view-sees-all", "ai-level", "ai-set", "no-ms-memory", "no-siege-fleet", "parts", "tune"]
 ## The header words that name a team's own rule variants: this text plus the team (0 or 1), for
 ## example "variants_team0".
 const TEAM_KEY := "variants_team"
@@ -79,8 +78,6 @@ static func fill(options: Dictionary) -> Dictionary:
 		_give(options, "preset", str(head["preset"]))
 	if str(head.get("map", "")) != "":
 		_give(options, "map", str(head["map"]))
-	elif str(options.get("map", "")) == "":
-		print("replay: this recording was made on the old map, which is being removed")
 	_team_variant_options(options, head)
 	_play_options(options, str(head.get("play", "")))
 	_sim_options(options, str(head.get("opts", "")))
@@ -90,8 +87,8 @@ static func fill(options: Dictionary) -> Dictionary:
 
 
 ## For --admiral-replay=<file> (and no --replay): the rules the computer Admirals' recording was
-## made with. Adds the header's preset to `options` unless one was typed, and returns the header's
-## rule variants; {} when there is no such replay or the file cannot be read. The seed, the map and
+## made with. Adds the header's preset and its --tune numbers to `options` unless one was typed, and returns the
+## header's rule variants; {} when there is no such replay or the file cannot be read. The seed, the map and
 ## the seat are typed by hand as before.
 static func recorded_rules(options: Dictionary) -> Dictionary:
 	var file: Variant = options.get("admiral-replay")
@@ -102,6 +99,9 @@ static func recorded_rules(options: Dictionary) -> Dictionary:
 		return {}
 	if str(head.get("preset", "")) != "":
 		_give(options, "preset", str(head["preset"]))
+	for item: String in str(head.get("opts", "")).split(",", false):
+		if item.begins_with("tune:"):
+			_give(options, "tune", item.substr(5).replace(";", ","))
 	var variants = JSON.parse_string(str(head.get("variants", "")))
 	return variants if typeof(variants) == TYPE_DICTIONARY else {}
 
@@ -114,7 +114,9 @@ static func recorded_model(options: Dictionary) -> String:
 
 
 ## recorded_model() for any rule `key` that a recording made before it plays "off" (damage_model, order_hold,
-## cpu_templates, move_free, move_dot, move_net, drone_stay, deputy_hand, move_group, buy_repeat).
+## cpu_templates, move_free, move_dot, move_net, drone_stay, drone_hunt, ai_hunt_drones, drone_safe, deputy_hand,
+## jungle_roads, aiw_fleet, aiw_hunt, aiw_wing, wing_camp, aiw_noblock, aiw_tie, aiw_holdlane,
+## aiw_raider).
 static func recorded_key(options: Dictionary, key: String) -> String:
 	var file: Variant = options.get("replay")
 	if not (file is String) or (file as String) == "":
@@ -232,7 +234,8 @@ static func _sim_options(options: Dictionary, word: String) -> void:
 		var colon := item.find(":")
 		var key := item if colon < 0 else item.substr(0, colon)
 		if SIM_OPTIONS.has(key):
-			_give(options, key, true if colon < 0 else item.substr(colon + 1))
+			# (The tune item's pairs are split by ";" in the header; the option's by ",".)
+			_give(options, key, true if colon < 0 else (item.substr(colon + 1).replace(";", ",") if key == "tune" else item.substr(colon + 1)))
 
 
 ## The wings: `wings` is the human seat's wing ("off" or "hull,hull,hull"), `cwings` is 1 when the

@@ -108,7 +108,6 @@ func _ready() -> void:
 	# Step 1: Launch launches (its true / false answer is not needed),
 	# Close sends `closed`, and each tab button opens the tab whose key is
 	# its node name (its text is only what the pilot reads).
-	UiKit.mark_more(_card_scroll)
 	_launch.pressed.connect(launch)
 	$Col/Head/Close.pressed.connect(func() -> void: closed.emit())
 	for b in _tab_buttons:
@@ -303,10 +302,6 @@ func _refresh() -> void:
 	# The Ships tab, with a ship to change from, says what changing it gives back.
 	if tab == "Ships" and profile.hull_id != "" and shop:
 		said += "\nChanging ships sells your ship for %d%% and its parts for %d%%. You keep gear." % [roundi(Rules.HULL_TRADE_IN * 100.0), roundi(Rules.MODULE_TRADE_IN * 100.0)]
-		# With the ledger in the hangar a part bought since the launch gives more back when sold by itself.
-		if Game.variant_for(profile.team, "hangar_ledger") == "on":
-			## DRAFT: the words until the user has seen them.
-			said += " Sell new parts first for the full price."
 	UiKit.set_text(_sub, said)
 	HangarLaunch.refresh_button(self, m)
 	HangarLaunch.refresh_bay_row(self, m == "dock" and ts.facilities.has("hyperspace"))

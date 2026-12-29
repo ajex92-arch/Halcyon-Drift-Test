@@ -419,7 +419,7 @@ func _search(ship: Ship, to: Vector2, fine: bool, spent: int) -> Dictionary:
 ## route", as RouteGraph.entry() weighs them), topped up with the nearest dots
 ## when fewer than that are in range; then the goal itself.
 func _candidates(ship: Ship, to: Vector2) -> PackedVector2Array:
-	var route := ai.world.map.route
+	var route := JungleRoads.graph(ship)
 	var p := ship.global_position
 	var lv := ai.route_level(ship)
 	var costs := route.costs_to_level(route.end_dot(p, to, lv, ai.sight_pad(ship, to)), lv)
@@ -463,7 +463,7 @@ func _publish_route(ship: Ship) -> void:
 	var brain := ai
 	var route := PackedVector2Array(_path)
 	if _dot != Vector2.INF:
-		route.append_array(brain.world.map.route.path_level(_dot, _goal, brain.route_level(ship), 0.0, PackedInt32Array(), brain.sight_pad(ship, _goal)))
+		route.append_array(JungleRoads.path(ship, _dot, _goal, brain.route_level(ship), 0.0, PackedInt32Array(), brain.sight_pad(ship, _goal), "escape"))
 	brain.path = route
 	brain.path_i = 0
 	brain.path_goal = _goal
@@ -550,7 +550,7 @@ func follow(ship: Ship) -> bool:
 		_path = PackedVector2Array()
 		_time_left = 0.0
 		if done and _dot != Vector2.INF:
-			brain.path = brain.world.map.route.path_level(_dot, _goal, brain.route_level(ship), 0.0, PackedInt32Array(), brain.sight_pad(ship, _goal))
+			brain.path = JungleRoads.path(ship, _dot, _goal, brain.route_level(ship), 0.0, PackedInt32Array(), brain.sight_pad(ship, _goal), "escape")
 			brain.path_i = 0
 			brain.path_goal = _goal
 		else:

@@ -10,7 +10,6 @@ extends RefCounted
 ##      Fighter, General, Corvette, Frigate, Capital, Platform, Sensors,
 ##      Flagship). Each column shows its name, a "Needs the ..." line
 ##      while its module is missing, and one card per tech.
-##   3. one stat card per ship class under the columns (StatCard).
 ## The headings tell the player the limits: one module builds at a time
 ## with 2 queued (waiting in line), one research at a time with 3 queued.
 ## Clicking a card asks AdmiralCommand to build the module or research the
@@ -57,13 +56,14 @@ static func build(b: AdmiralBoard) -> void:
 		b._hover(c, "%s: %s" % [d["label"], Tech.facility_blurb(id)])
 		g.add_child(c)
 		b._cards["fac:" + id] = c
+	# Step 1b: one stat card for each ship class: what research has given it so far (StatCard).
+	b._content.add_child(UiKit.heading("Ship classes · what research has given each one so far"))
+	StatCard.build_row(b)
 	# Step 2: the research columns side by side: 8 columns share the width
 	# after their 7 gaps of 6 pixels.
-	var head := UiKit.hbox(16)
-	head.add_child(UiKit.heading("Research · one at a time, 3 can be queued · each column needs its module"))
-	b._content.add_child(head)
-	# The filters and the search box sit above the columns, the count of what they show beside the heading (ResearchBoard).
-	ResearchBoard.build_row(b, head)
+	b._content.add_child(UiKit.heading("Research · one at a time, 3 can be queued · each column needs its module"))
+	# The filters and the search box sit above the columns (ResearchBoard).
+	ResearchBoard.build_row(b)
 	var row := UiKit.hbox(6)
 	b._content.add_child(row)
 	var cw := floorf((b._inner_w() - 7.0 * 6.0) / 8.0)
@@ -76,8 +76,7 @@ static func build(b: AdmiralBoard) -> void:
 		b._cards["col:" + col] = cv
 		var h := UiKit.label(String(Tech.COLUMN_LABEL[col]), 14, Palette.ICE)
 		cv.add_child(h)
-		# 10 pixels, so "Needs the Research Module" stays on one line in a narrow column.
-		var need := UiKit.label("", 10, Palette.MIST, true)
+		var need := UiKit.label("", 11, Palette.MIST, true)
 		UiKit.pin_width(need, cw)
 		cv.add_child(need)
 		b._cards["colneed:" + col] = need
@@ -86,10 +85,6 @@ static func build(b: AdmiralBoard) -> void:
 			if Tech.TECHS[id]["column"] != col:
 				continue
 			cv.add_child(tech_card(b, id, cw))
-	# Step 3: one stat card for each ship class: what research has given it so far (StatCard). Under the columns, so a
-	# research card is in sight when the tab opens.
-	b._content.add_child(UiKit.heading("Ship classes · what research has given each one so far"))
-	StatCard.build_row(b)
 
 
 ## Make the card for tech `id`, `w` pixels wide, with smaller text that

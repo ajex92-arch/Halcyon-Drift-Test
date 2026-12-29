@@ -88,37 +88,6 @@ const COMES_WITH := {
 ## mode in every combination of presets by tests/key_map_check.gd (the wing preset B of
 ## the wingmen, which spends Y U I O K L N and Shift+N there, included). Not K.
 ##
-## With energy pools in the world (KeyMap.set_pools) these fields of these rows of ROWS differ: "mode/id" -> fields.
-## E and Q stop being slide keys (and so camera keys), 1 to 3 pick a system, and 4 overcharges the picked one. Words
-## are DRAFT.
-const POOL_ROWS := {
-	"flying/strafe_left": {"keys": "A"},
-	"flying/strafe_right": {"keys": "D"},
-	"flying/energy_weapons": {"label": "Pick guns", "route": "Click its bar on the readout"},
-	"flying/energy_shields": {"label": "Pick shields", "route": "Click its bar on the readout"},
-	"flying/energy_thrusters": {"label": "Pick engines", "route": "Click its bar on the readout"},
-	"flying/energy_balanced": {"label": "Overcharge the picked system", "route": "Overcharge button on the readout"},
-}
-
-## The rows only a world with energy pools has, listed after the row "after" ("mode/id"). The board's rows rest: the digits
-## are the command card's there, so they have no key and cannot be changed.
-const POOL_NEW_ROWS := [
-	{"id": "pool_up", "mode": "flying", "after": "flying/energy_balanced", "label": "Raise the picked system", "keys": "E", "route": "Left click on its bar", "since": "today", "group": "Pilot"},
-	{"id": "pool_down", "mode": "flying", "after": "flying/pool_up", "label": "Lower the picked system", "keys": "Q", "route": "Right click on its bar", "since": "today", "group": "Pilot"},
-	{"id": "energy_weapons", "mode": "flying_board", "after": "flying_board/strafe_right", "label": "Pick guns (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
-	{"id": "energy_shields", "mode": "flying_board", "after": "flying_board/energy_weapons", "label": "Pick shields (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
-	{"id": "energy_thrusters", "mode": "flying_board", "after": "flying_board/energy_shields", "label": "Pick engines (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
-	{"id": "energy_balanced", "mode": "flying_board", "after": "flying_board/energy_thrusters", "label": "Overcharge the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the Overcharge button."},
-	{"id": "pool_up", "mode": "flying_board", "after": "flying_board/energy_balanced", "label": "Raise the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
-	{"id": "pool_down", "mode": "flying_board", "after": "flying_board/pool_up", "label": "Lower the picked system (rests)", "keys": "", "since": "today", "group": "Pilot", "fixed": true, "note": "While the board is open, click the bars."},
-]
-
-## The sentence every tab of the Controls page shows with the pools, as nothing is saved then (DRAFT).
-const POOL_CONTROLS_NOTE := "Energy pools are a trial: key changes made now last only for this match."
-
-## With the pools, words of a key set's description that are not true then: [old words, new words] (DRAFT).
-const POOL_TEXT_CHANGE := ["W A S D Q E", "W A S D"]
-
 ## The rows (see the header for the fields). Editing a key means editing its row.
 const ROWS := [
 	# --- shared: every mode ------------------------------------------------------

@@ -472,12 +472,8 @@ func _get_ready(ship: Ship, target: Unit, tp: Vector2, d: float, reach: float) -
 		_give_up(brain, target, BLOCKED_SKIP_SECS)
 		Game.count_usage("torpedo_runs_ai_declined_touch")
 		return
-	# Then commit if all the conditions hold. The guns' energy wanted is 1.2 times the run's cost; with energy pools a
-	# gun pool can be smaller than that, and then a full pool is enough.
-	var need_energy := float(m.def.get("energy", 0.0)) * 1.2
-	if ship.pools != null:
-		need_energy = minf(need_energy, ship.pools.guns.max_value)
-	if _cool_t > 0.0 or m.run.reload > 0 or ship.gun_is_out(m) or ship.gun_energy().value < need_energy or (ship.parts != null and ship.parts.model and (ship.systems_off() or ship.controls.vent)):
+	# Then commit if all the conditions hold.
+	if _cool_t > 0.0 or m.run.reload > 0 or ship.gun_is_out(m) or ship.energy.value < float(m.def.get("energy", 0.0)) * 1.2 or (ship.parts != null and ship.parts.model and (ship.systems_off() or ship.controls.vent)):
 		return
 	# A ship that is touching something solid would see its run end on the same
 	# tick (ShipFlight.move() cancels it): wait until it is clear.

@@ -44,12 +44,6 @@ static func text(world: World) -> String:
 			t += "%s  shields %d/%d  energy %d/%d  routing %s  focus %s  speed %d/%d\n" % [
 				body, int(s.shields.total()), int(s.shields.max_total), int(s.energy.value), int(s.energy.max_value),
 				Rules.ENERGY_NAMES[s.energy.mode], Rules.FOCUS_NAMES[s.shields.focus], int(s.velocity.length()), int(s.f_max)]
-			# With energy pools (the rule switch energy_pools): what each holds, of its size.
-			if s.pools != null:
-				var p := s.pools
-				t += "pools  main %d/%d  guns %d/%d  shields %d/%d  engines %d/%d\n" % [
-					int(p.main.value), int(p.main.max_value), int(p.guns.value), int(p.guns.max_value),
-					int(p.shields.value), int(p.shields.max_value), int(p.engines.value), int(p.engines.max_value)]
 		elif h.state == "docked":
 			t += "Docked. Press Ctrl+F12 to buy a Fighter and launch.\n"
 		elif h.state == "dead":

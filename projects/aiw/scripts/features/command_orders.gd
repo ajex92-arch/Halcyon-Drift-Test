@@ -180,12 +180,10 @@ static func prune(world: World) -> void:
 	world.command.marks = keep
 
 
-## Where the screen draws mark `m` now: its own `pos`, or its unit's place. An enemy turret, post or bay that the screen's
-## team does not see is marked where it was last seen (StructureMemory.place_of()), and is Vector2.INF (no mark) when
-## nothing of it is remembered.
-static func mark_pos(world: World, m: Dictionary) -> Vector2:
+## Where mark `m` is now (its unit's place, or its own `pos`).
+static func mark_pos(m: Dictionary) -> Vector2:
 	if m.has("unit") and m["unit"] != null and is_instance_valid(m["unit"]):
-		return StructureMemory.place_of(world, m["unit"] as Unit)
+		return (m["unit"] as Unit).global_position
 	return m["pos"]
 
 
@@ -202,9 +200,7 @@ static func draw_marks(ov: CommandOverlay, vt: int, px: float) -> void:
 	for m: Dictionary in world.command.marks:
 		if world.time >= float(m["until"]) or not mark_visible(m, vt):
 			continue
-		var p := mark_pos(world, m)
-		if p == Vector2.INF:
-			continue
+		var p := mark_pos(m)
 		var col: Color = m["col"]
 		var r := float(m["r"])
 		match str(m.get("kind", "ring")):
@@ -232,10 +228,7 @@ static func draw_minimap(mm: Minimap, vt: int, ci: CanvasItem) -> void:
 	for m: Dictionary in world.command.marks:
 		if world.time >= float(m["until"]) or not mark_visible(m, vt):
 			continue
-		var p := mark_pos(world, m)
-		if p == Vector2.INF:
-			continue
-		var c := mm.to_map(p)
+		var c := mm.to_map(mark_pos(m))
 		var col: Color = m["col"]
 		if str(m.get("kind", "ring")) == "gold":
 			var s := 4.0

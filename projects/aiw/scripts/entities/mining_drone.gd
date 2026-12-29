@@ -26,7 +26,9 @@ extends Unit
 ## World.best_node_for_drone() picks the best node each trip). In the team of
 ## a human Admiral an automatic drone picks once and then stays (`kept`, the
 ## rule "drone_stay"): it picks anew only after a release, or when its node is
-## held by the enemy or gone.
+## held by the enemy or gone. With the rule "drone_safe" a free drone of a person's
+## team also works only a field whose road is safe, waits beside the mothership
+## (`wait_since`) when none is, and may turn once on the way out (DroneSafe).
 ##
 ## WHO USES IT: TeamState's drone line (TeamDrones: free drones and the ones
 ## the admiral orders) and WorldSetup (the starting drones) make them
@@ -45,11 +47,19 @@ const CARGO_HOVER_PX := 14.0
 const WAIT_REACH := MapLayout.NODE_RADIUS + 200.0
 ## What Help and the drone box say of the drones that stay (DRAFT).
 const STAY_WORDS := "A drone without your order stays at the first field it picks."
+## The same with the rule "drone_safe" (DRAFT).
+const SAFE_WORDS := "A drone without your order stays at its field while the way there is safe; with no safe way it waits at your mothership for up to 90 s, then flies anyway."
 
 ## The node id the admiral ordered it to, or "" to choose automatically.
 var assign := ""
 ## The node it last picked by itself; a free drone of a human Admiral's team stays there (_go_out()).
 var kept := ""
+## The match time it began to wait for a safe field, -1 while it does not.
+var wait_since := -1.0
+## It has had its one turn of this trip, or the rule sent it home (DroneSafe); cleared when it arrives home.
+var turned := false
+## Not to be turned until it next picks: it waited at a dry field, changed rock there, or was released.
+var left_out := false
 ## The id of the node it is flying to or mining now ("" for none).
 var node_id := ""
 ## Which rock of that node it is going to or mining (an index into the
@@ -59,6 +69,8 @@ var rock := -1
 var state := "out"
 ## Ore in the hold right now.
 var cargo := 0.0
+## The part of the hold cut at a home field (the match output's "home_ore" counts it when it is delivered).
+var home_cargo := 0.0
 ## The most ore the hold takes: 300 x (1 + the team's mining capacity
 ## research).
 var capacity := 300.0
@@ -122,9 +134,21 @@ func setup(w: World, t: int, at: Vector2, assigned: String) -> void:
 func _go_out() -> void:
 	state = "out"
 	rock = -1
-	if assign == "" and (not _stays() or _lost(world.node_by_id(kept))):
-		kept = world.best_node_for_drone(team, global_position)
-	node_id = assign if assign != "" else kept
+	left_out = false
+	var safe := assign == "" and DroneSafe.on(world, team)
+	if assign == "" and not safe and (not _stays() or _lost(world.node_by_id(kept))):
+		kept = world.best_node_for_drone(team, global_position, self)
+	var got: String = world.drone_safe.pick(self) if safe else (assign if assign != "" else kept)
+	# A drone that has to wait away from home flies the road home first (the small ships' roads, out of any jungle) and
+	# waits there; its 90 s begin when it is home.
+	if safe and got == "" and world.drop_off_dist(team, global_position) > WAIT_REACH:
+		wait_since = -1.0
+		turned = true
+		state = "home"
+		path = world.map.route.path(global_position, world.drop_off_point(team, global_position), true)
+		path_i = 0
+		return
+	node_id = got
 	var n := world.node_by_id(node_id)
 	if n == null:
 		state = "idle"
@@ -133,8 +157,20 @@ func _go_out() -> void:
 	# Big-ship links only for a node in a lane, so drones keep to the lanes;
 	# the jungle roads (small ships only) for an ore node in the jungle, which
 	# is the only place ore is.
-	path = world.map.route.path(global_position, n.global_position, _in_jungle(n))
+	# A home field near the drop-off point: straight from near that point (no road, which would lead over the base), and
+	# from farther off by the road towards the point first.
+	var drop := world.drop_off_point(team, global_position)
+	if _home_near(n, drop):
+		path = PackedVector2Array() if global_position.distance_to(drop) <= Rules.HOME_STRAIGHT else world.map.route.path(global_position, drop, true)
+	else:
+		path = world.map.route.path(global_position, n.global_position, _in_jungle(n))
 	path_i = 0
+
+
+## Is `n` a home field that lies near enough to the drop-off point `drop` for straight flight? A mothership that has
+## moved away leaves its fields behind, and then their drones take the road like any others.
+func _home_near(n: ResourceNode, drop: Vector2) -> bool:
+	return n != null and n.home != "" and n.global_position.distance_to(drop) <= Rules.HOME_STRAIGHT
 
 
 ## The words that say how much ore a drone carries, for example "Ore 120/300": the cargo and the
@@ -162,6 +198,7 @@ static func cargo_shown(pointer: Vector2, at: Vector2, px: float, radius: float,
 ## trip home that follows, and every later trip goes to the same node.
 func send_to(target_node: String) -> void:
 	assign = target_node
+	wait_since = -1.0
 	_go_out()
 
 
@@ -170,6 +207,7 @@ func send_to(target_node: String) -> void:
 func release() -> void:
 	assign = ""
 	kept = ""
+	left_out = true
 
 
 ## Is this a drone without an order that stays at node `id`? (DroneBox's Release frees these too.)
@@ -183,8 +221,11 @@ func _stays() -> bool:
 	return world.teams[team].admiral == "human" and Game.variant("drone_stay") != "off"
 
 
-## Is node `n` lost to a drone that keeps it: gone, or held by the enemy?
+## Is node `n` lost to a drone that keeps it: gone, or held by the enemy? With the rule "drone_safe" "held" is what the
+## team remembers of their turrets, not what stands there unseen.
 func _lost(n: ResourceNode) -> bool:
+	if n != null and DroneSafe.on(world, team):
+		return world.drone_safe.turrets[team].values().has(n.node_id)
 	return n == null or n.owner_team() == Rules.enemy_of(team)
 
 
@@ -204,7 +245,12 @@ func waits() -> bool:
 ## mothership.
 func _go_home() -> void:
 	state = "home"
-	path = world.map.route.path(global_position, world.drop_off_point(team, global_position), _in_jungle(world.node_by_id(node_id)))
+	var drop := world.drop_off_point(team, global_position)
+	var n := world.node_by_id(node_id)
+	if _home_near(n, drop) and global_position.distance_to(drop) <= Rules.HOME_STRAIGHT:
+		path = PackedVector2Array()  # straight to the drop-off point, never over the base
+	else:
+		path = world.map.route.path(global_position, drop, _in_jungle(n))
 	path_i = 0
 
 
@@ -226,6 +272,11 @@ func sim_update(dt: float) -> void:
 	if escort_t <= 0.0:
 		escort_t = 0.5
 		_note_escorts()
+	# The test match's counters: seconds in the air, and seconds waiting for a safe field.
+	if state == "out" or state == "home":
+		world.teams[team].drone_road["road_s"] += dt
+	elif wait_since >= 0.0:
+		world.teams[team].drone_road["wait_s"] += dt
 	match state:
 		"idle":
 			# Wait 700 world units to the left (team 0) or right (team 1) of
@@ -250,13 +301,14 @@ func sim_update(dt: float) -> void:
 					# A person's drone with a node of its own flies on to its edge and waits there for a rock to fill.
 					if _holds_node():
 						# A kept node the enemy has taken: leave it, when there is another to go to.
-						if assign == "" and _lost(n) and world.best_node_for_drone(team, global_position) != node_id:
+						if assign == "" and _lost(n) and (DroneSafe.on(world, team) or world.best_node_for_drone(team, global_position, self) != node_id):
 							_go_out()
 							return
 						# Brake where the braking ends at the edge.
 						if global_position.distance_to(n.global_position) > MapLayout.NODE_RADIUS + velocity.length_squared() / (2.0 * accel):
 							_follow(n.global_position, dt)
 						else:
+							left_out = true
 							path_i = maxi(0, path.size() - 1)  # the route is done: a rock that fills is flown to directly
 							velocity = velocity.move_toward(Vector2.ZERO, accel * dt)
 							position += velocity * dt
@@ -281,7 +333,10 @@ func sim_update(dt: float) -> void:
 				return
 			# Cut ore, slow to a stop (we don't move while mining) and face
 			# the rock.
-			cargo += n.take_ore(rock, mine_rate * dt)
+			var cut := n.take_ore(rock, mine_rate * n.cut_factor() * dt)
+			cargo += cut
+			if n.home != "":
+				home_cargo += cut
 			velocity = velocity.move_toward(Vector2.ZERO, accel * dt)
 			rotation = (n.ore_pos[rock] - global_position).angle()
 			# Hold full: go home. Rock dry (under 1 ore): pick another rock
@@ -298,6 +353,7 @@ func sim_update(dt: float) -> void:
 						_go_out()
 				else:
 					state = "out"
+					left_out = true
 		"home":
 			# Within 140 of the mothership's hull: deliver (only now does the
 			# ore pay), forget this trip's escorts and go out again.
@@ -306,8 +362,11 @@ func sim_update(dt: float) -> void:
 			if world.drop_off_dist(team, global_position) < 140.0:
 				if cargo > 0.0:
 					Economy.deliver_ore(world, team, cargo, self)
+					world.teams[team].home_ore += home_cargo
 				cargo = 0.0
+				home_cargo = 0.0
 				escorts.clear()
+				turned = false
 				_go_out()
 			else:
 				_follow(drop, dt)
@@ -353,3 +412,7 @@ func _note_escorts() -> void:
 func on_killed(_info: DamageInfo) -> void:
 	world.effects.explosion(global_position, 40.0, Palette.team(team))
 	world.teams[team].note_drone_loss(node_id, world.time)
+	# The test match's counters: lost on the way (flying, and away from its field), or else at the field.
+	var n := world.node_by_id(node_id)
+	var on_way := (state == "out" or state == "home") and (n == null or global_position.distance_to(n.global_position) > WAIT_REACH)
+	world.teams[team].drone_road["lost_" + state if on_way else "lost_field"] += 1

@@ -67,6 +67,14 @@ var rock_node := PackedByteArray()
 var pebble_from := -1
 ## The road map that AI ships and drones follow (made by MapBuilderRoute).
 var route := RouteGraph.new()
+## The road map ships ask: the same object as `route`, or (switch "jungle_roads" on for a team) `route`'s dots and links
+## with the map's extra jungle roads after them (MapBuilderRoute.with_roads(), made by WorldSetup).
+var route_ships: RouteGraph = route
+## Each team's ships' road map (index = team): `route_ships` in which the links by the other team's mothership count many
+## times their length (MapBuilderRoute.avoiding(), made by WorldSetup); `route` itself without the switch.
+var route_teams: Array = [route, route]
+## The place of the other team's mothership each of `route_teams` was made for (JungleRoads.team_map()).
+var route_teams_at: Array = [Vector2.INF, Vector2.INF]
 ## Where each team's mothership starts (index = team).
 var mothership_pos: Array = []
 ## Which way each team's mothership starts facing (radians; index = team).

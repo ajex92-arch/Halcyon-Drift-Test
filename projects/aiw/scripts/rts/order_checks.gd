@@ -34,11 +34,10 @@ static func at_once(w: World, q: OrderQueue, o: Dictionary) -> String:
 		return OrderKinds.TEXT_VALUE
 	if mode != "replace" and not OrderKinds.MODE_KINDS.has(kind):
 		return OrderKinds.TEXT_UNBUILT
-	# A replay of the human plays the human's orders from the log: a screen's order is refused while it
-	# plays (once it has stopped, the person who plays on gives orders as in a live match). The computer
-	# Admirals and pilots go on thinking for themselves (they do the same as in the recorded match), so
-	# their orders pass.
-	if q.playing_back() and kind != OrderKinds.GAME_SPEED and bool(o.get("human", false)):
+	# A replay of the human plays the human's orders from the log: a screen's order is refused. The
+	# computer Admirals and pilots go on thinking for themselves (they do the same as in the recorded
+	# match), so their orders pass.
+	if q.replaying and kind != OrderKinds.GAME_SPEED and bool(o.get("human", false)):
 		return OrderKinds.TEXT_REPLAY
 	if not OrderKinds.may_send(kind, int(o["seat"]), _squad_of(w, o)):
 		return OrderKinds.TEXT_SEAT
@@ -131,7 +130,7 @@ static func blocker(w: World, o: Dictionary) -> String:
 			b = cmd.bay_blocker(team, Vector2(target))
 			return b if b != "" else price(ts, float(Structures.REPAIR_BAY["cost"]))
 		OrderKinds.WARD:
-			b = cmd.ward_blocker(team, Vector2(target), int(s.get("by", Ward.BY_ADMIRAL)))
+			b = cmd.ward_blocker(team, Vector2(target))
 			return b if b != "" else price(ts, float(Structures.WARD["cost"]))
 		OrderKinds.MOTHERSHIP_MOVE:
 			b = cmd.move_blocker(team)

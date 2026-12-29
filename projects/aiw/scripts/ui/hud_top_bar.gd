@@ -109,9 +109,6 @@ var _has := {"ms": false, "turrets": false, "posts": false, "value": false}
 var _nums: Array[Dictionary] = [{}, {}]
 ## The parts the last refresh gave the marker: per part [team 0's number, team 1's number, has data].
 var _parts := {}
-## The lead bar's unfilled box (team 1's side), and whether the bar stands blank: one grey while there is no data.
-var _lead_rest := StyleBoxFlat.new()
-var _lead_blank := false
 ## Seconds of the flash left (0 = no flash).
 var _flash_left := 0.0
 ## The match time of the last flash (far in the past until the first).
@@ -128,8 +125,9 @@ func _ready() -> void:
 		_ms_labels[t].add_theme_color_override("font_color", Palette.team(t))
 		UiKit.tint_bar(_ms_bars[t], Palette.team(t))
 	UiKit.tint_bar(_lead, Palette.team(0))
-	_lead_rest.bg_color = Palette.team(1)
-	_lead.add_theme_stylebox_override("background", _lead_rest)
+	var rest := StyleBoxFlat.new()
+	rest.bg_color = Palette.team(1)
+	_lead.add_theme_stylebox_override("background", rest)
 	Events.turret_destroyed.connect(_on_turret_destroyed)
 	set_process(false)
 
@@ -372,11 +370,6 @@ func _refresh_lead(vt: int, fog: bool) -> void:
 		_parts[key] = [float((_nums[0] as Dictionary).get(key, 0.0)), float((_nums[1] as Dictionary).get(key, 0.0)), _has[key]]
 	var share := lead_share(_parts)
 	_lead.value = share if share >= 0.0 else 0.5
-	# With no data the bar is one neutral grey, not half of each team's colour.
-	if (share < 0.0) != _lead_blank:
-		_lead_blank = share < 0.0
-		UiKit.tint_bar(_lead, Palette.LINE if _lead_blank else Palette.team(0))
-		_lead_rest.bg_color = Palette.LINE if _lead_blank else Palette.team(1)
 	UiKit.set_text(_lead_text, lead_words(share, vt))
 
 
@@ -422,8 +415,7 @@ static func value_text(v: float) -> String:
 
 ## Count team `t`'s live defense posts (finished or being rebuilt, 0 to 3). Like
 ## the turrets, the other team's only count once our team (vt) has seen them (with No fog on,
-## FogOff, every one counts at once), and one that fell with no line in the news counts
-## until its place is seen again (StructureMemory.gone()).
+## FogOff, every one counts at once).
 func _count_posts(world: World, t: int, vt: int) -> int:
 	var n := 0
 	for p: DefensePost in world.posts:
@@ -432,12 +424,12 @@ func _count_posts(world: World, t: int, vt: int) -> int:
 		if vt >= 0 and not FogOff.is_on() and t != vt and (p.seen_mask & (1 << vt)) == 0:
 			continue
 		n += 1
-	return n + StructureMemory.gone(world, vt, t, Unit.K_POST).size()
+	return n
 
 
 ## Count team `t`'s live turrets in each lane ("top", "mid", "bot").
 ## Turrets of the other team only count once our team (vt) has seen them (with No fog on,
-## FogOff, they all count; one that fell with no line in the news counts until its place is seen again):
+## FogOff, they all count):
 ## seen_mask is a row of on/off switches ("bits"), one per team, and bit
 ## number vt (the value 1 << vt) is switched on once team vt has seen it.
 func _count_turrets(world: World, t: int, vt: int) -> Dictionary:
@@ -448,7 +440,4 @@ func _count_turrets(world: World, t: int, vt: int) -> Dictionary:
 		if vt >= 0 and not FogOff.is_on() and t != vt and (tu.seen_mask & (1 << vt)) == 0:
 			continue
 		lanes[tu.node.lane] = int(lanes[tu.node.lane]) + 1
-	for r: Dictionary in StructureMemory.gone(world, vt, t, Unit.K_TURRET):
-		if r["lane"] != "":
-			lanes[r["lane"]] = int(lanes[r["lane"]]) + 1
 	return lanes

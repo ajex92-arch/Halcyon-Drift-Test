@@ -21,6 +21,10 @@ extends RefCounted
 ## 60 s in every match, and in the opening AI pilots ignore it and stay at
 ## their anchors; only a human admiral's waypoint pulls them away).
 
+## The least share of the middle the guard's marker goes to: nearer the mothership all three lanes begin, and the middle
+## pilots would read it as the top lane's.
+const GUARD_LEAST := 0.08
+
 ## The game world (for the match time and the AdmiralCommand).
 var world: World
 ## Our team: 0 = Aurelian, 1 = Vhorr.
@@ -46,6 +50,14 @@ func _init(w: World, t: int, l: AdmiralLanes, p: AdmiralProfile = null) -> void:
 	view = TeamView.of(w, t, prof)
 
 
+## Where the marker goes while the fleet's guard of the middle (aiw_lane) is open: on the middle's line at THE LINE, or at
+## our own wave while the fleet goes with it, never nearer our end than GUARD_LEAST. Vector2.INF while no guard is open.
+func guard_point() -> Vector2:
+	if fleet == null or not fleet.influence.guard_open:
+		return Vector2.INF
+	return fleet.influence.point_at("mid", maxf(GUARD_LEAST, fleet.influence.marker_share))
+
+
 ## Set the team waypoint for the next while (see the notes at the top).
 ## `ts` is our team's shared state.
 func place(ts: TeamState) -> void:
@@ -62,6 +74,10 @@ func place(ts: TeamState) -> void:
 		# the opening only a human's pulls AI pilots off their anchors).
 		AdmiralLog.of(world).expect(team, "WAYPOINT", "waypoint.siege", "puts the waypoint at the %s point of the %s siege" % [ts.siege_phase, ts.siege_lane], "the pushed lane", "the siege is on")
 		cmd.set_waypoint(team, view.assault_point(ts.siege_lane) if ts.siege_phase == "assault" else view.stage_point(ts.siege_lane), false, false)
+	elif guard_point() != Vector2.INF:
+		# (The guard of the middle, in a base alarm on another lane too.)
+		AdmiralLog.of(world).expect(team, "WAYPOINT", "waypoint.lane", "puts the waypoint on the middle lane, where the fleet guards it", "the other lanes", "the middle is being lost")
+		cmd.set_waypoint(team, guard_point(), false, false)
 	elif lane != "":
 		# No siege: rally part-way down the lane we're pushing. Late on,
 		# rally at the enemy's inner node once our wave is past the middle

@@ -47,7 +47,7 @@ static func draw(ov: CommandOverlay) -> void:
 	# 2a. A thin ring round the ore field whose drone box is open.
 	var field := world.node_by_id(ov.drone_node)
 	if field != null:
-		ov.draw_arc(field.global_position, MapLayout.NODE_RADIUS, 0.0, TAU, 64, Palette.with_alpha(UiKit.accent(), 0.55), 1.5 * px, true)
+		ov.draw_arc(field.global_position, field.ring_radius(), 0.0, TAU, 64, Palette.with_alpha(UiKit.accent(), 0.55), 1.5 * px, true)
 	# 2b. The answer to an order click: the order ring and the grey x (OrderFeedback).
 	OrderFeedback.for_overlay(ov).draw(ov, px)
 	# 2c. The line home of each retreating squadron (RetreatPreview).
@@ -117,46 +117,28 @@ static func _draw_admiral_marks(ov: CommandOverlay, px: float) -> void:
 
 
 ## The human's Move and Hold orders of our team that wait in the order queue (an order given in the command pause is stamped
-## for the next tick): a dotted line from each squadron's centre to the place it will go to (pending_marks()), and "on
-## resume" there.
+## for the next tick): a dotted line from each squadron's centre to the place it will go to (the point, or the free place for
+## a point in a rock: OrderFeedback.shown_place()), and "on resume" there.
 static func _draw_pending(ov: CommandOverlay, px: float) -> void:
-	for marks: Array in pending_marks(ov):
-		var marked := {}
-		for pair: Array in marks:
-			var at: Vector2 = pair[1]
-			ov.draw_dashed_line(RtsSelect.centre_of(ov.world, pair[0]), at, Palette.with_alpha(Palette.ICE, 0.8), 1.5 * px, 3.0 * px)
-			marked[at] = true
-		for at: Vector2 in marked:
-			ov.draw_circle(at, 4.0 * px, Palette.ICE)
-			_label(ov, at + Vector2(0.0, -14.0 * px), "on resume", Palette.ICE, px)
-
-
-## What the pause's lines show: for each waiting Move or Hold, [the squadron's record, the point it will go to] for each
-## squadron it names: its own place for a Move that gives places (MovePlaces), else the point, or the free place for a
-## point in a rock (OrderFeedback.shown_place()).
-static func pending_marks(ov: CommandOverlay) -> Array:
 	var world := ov.world
-	var out: Array = []
-	var prior := {}  # the orders the squadrons will have after the ones seen so far (MovePlaces.note())
 	for o: Dictionary in world.orders.queue:
 		if not bool(o.get("human", false)) or int(o["team"]) != ov.team or int(o["apply_tick"]) <= world.tick_count:
 			continue
-		var to: Variant = o["target"]
-		var group := {}
-		if str(o["kind"]) == OrderKinds.MOVE and (to is Vector2i or to is Vector2) and int(o.get("seat", -1)) == Rules.ADMIRAL_SEAT:
-			group = OrderFeedback.for_overlay(ov).group_places(world, ov.team, o["subjects"], to, int((o.get("settings", {}) as Dictionary).get("mass", 0)) == 1,
-				str(o.get("mode", "replace")) == "append", prior)
-		MovePlaces.note(world, prior, o, group)
-		if (str(o["kind"]) != OrderKinds.MOVE and str(o["kind"]) != OrderKinds.HOLD) or not (to is Vector2i or to is Vector2):
+		if str(o["kind"]) != OrderKinds.MOVE and str(o["kind"]) != OrderKinds.HOLD:
 			continue
-		var marks: Array = []
+		var to: Variant = o["target"]
+		if not (to is Vector2i or to is Vector2):
+			continue
+		var marked := {}
 		for sid in o["subjects"]:
 			var rec: Squad = world.squads.get(int(sid))
 			if rec != null:
-				var at: Vector2 = Vector2(group[rec.id]["target"]) if group.has(rec.id) else OrderFeedback.for_overlay(ov).shown_place(world, rec, Vector2(to))
-				marks.append([rec, at])
-		out.append(marks)
-	return out
+				var at := OrderFeedback.for_overlay(ov).shown_place(world, rec, Vector2(to))
+				ov.draw_dashed_line(RtsSelect.centre_of(world, rec), at, Palette.with_alpha(Palette.ICE, 0.8), 1.5 * px, 3.0 * px)
+				marked[at] = true
+		for at: Vector2 in marked:
+			ov.draw_circle(at, 4.0 * px, Palette.ICE)
+			_label(ov, at + Vector2(0.0, -14.0 * px), "on resume", Palette.ICE, px)
 
 
 ## A ring around squad record `rec` (a Squad or null): about all its ships, 10 screen pixels clear of the farthest

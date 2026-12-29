@@ -153,7 +153,7 @@ func _note(row_mode: String, r: Dictionary, slots: Array) -> String:
 		var followed := KeyMap.resolve(row_mode, String(r["id"]))
 		var target := KeyMap.row(String(followed[0]), String(followed[1]))
 		parts.append("Same keys as %s (changing them here changes both)" % String(target["label"]))
-	if not KeyMap.is_live(r) or bool(r["idle"]):
+	if not KeyMap.is_live(r):
 		parts.append("Unavailable")
 	elif row_mode == "home" and HOME_FROM_FLYING.has(String(r["id"])):
 		parts.append("Change it on the Flying tab")

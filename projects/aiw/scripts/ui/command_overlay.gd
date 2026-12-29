@@ -179,7 +179,7 @@ func disarm() -> void:
 func hint() -> String:
 	if tool == "":
 		return ""
-	return "%s.\nRight-click or Esc to cancel." % tool_text()
+	return "%s.  Right-click or Esc to cancel." % tool_text()
 
 
 ## The instruction for the armed tool: its line in TOOL_TEXT, or (for the
@@ -243,6 +243,10 @@ func node_at(p: Vector2, torpedo_only: bool) -> ResourceNode:
 		if torpedo_only and n.node_kind not in TurretData.TORP_SITE_KINDS:
 			continue
 		var d := n.global_position.distance_to(p)
+		# A pair's two circles stand away from the node's centre: a click on either is a click on the site.
+		if n.is_pair():
+			for spot: Vector2 in n.slot_pos:
+				d = minf(d, spot.distance_to(p))
 		if d <= RtsSelect.PICK_PX * px + 60.0 and d < best_d:
 			best_d = d
 			best = n
@@ -607,7 +611,7 @@ func _release(mb: InputEventMouseButton, p: Vector2) -> void:
 		_:
 			if not adding:
 				clear_selection()
-				if not world.board_open and not world.orders.playing_back() and not world.orders.replaying_ai:
+				if not world.board_open and not world.orders.replaying and not world.orders.replaying_ai:
 					drone_node = drone_field_at(p)
 
 

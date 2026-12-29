@@ -29,7 +29,8 @@ static func way_home(ship: Ship, ms: Mothership) -> int:
 
 
 ## The ticks of the way to the repair bay `bay`, -1 for none. With a breach: the way into the bay's range, and the
-## time its drone takes to seal each breach.
+## time its drone takes to seal each breach. With aiw_bay "stay", for a pilot's own ship that will not have been hit
+## by an enemy for RepairData.BAY_CALM_S when it gets there, that time at the calm bay's rate.
 static func way_bay(ship: Ship, bay: RepairBay) -> int:
 	if bay == null:
 		return -1
@@ -38,7 +39,13 @@ static func way_bay(ship: Ship, bay: RepairBay) -> int:
 	if n == 0:
 		return way(ship, d)
 	var into := maxf(0.0, d - float(Structures.REPAIR_BAY["range"]))
-	return way(ship, into) + int(RepairData.SEAL_S[Rules.size_index(ship.size_class)]) * 60 * n
+	var size := Rules.size_index(ship.size_class)
+	var seal := int(RepairData.SEAL_S[size]) * 60 * n
+	var there := way(ship, into)
+	if Game.variant_for(ship.team, "aiw_bay") == "stay" and minds(ship) \
+			and there + roundi((ship.world.time - ship.last_enemy_hit_time) * 60.0) >= RepairData.BAY_CALM_S * 60:
+		seal = seal * 100 / int(RepairData.BAY_CALM_PCT[size])
+	return there + seal
 
 
 ## The open breaches of `ship` (0 for a ship with no crew).

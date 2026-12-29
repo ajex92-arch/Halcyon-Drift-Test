@@ -19,9 +19,7 @@ extends RefCounted
 ##            Rules.MODULE_TRADE_IN (40%); the new hull starts with none.
 ##   modules  need a hull they fit, a free module space (2 per ship) and
 ##            enough credits. Taking one off gives 40% back (rounded down
-##            to whole credits). With the switch parts_wave on, a person
-##            (wave_on()) may also buy the ten parts of Parts.WAVE, and the
-##            Heavy Bomber's one utility slot takes one utility part.
+##            to whole credits).
 ## After gear changes, PilotProfile.gear_changed() makes the gear stats
 ## (and the flying ship's stats) get worked out again.
 ## For a pilot who is unlocked (UnlockAll: the test option "Unlock everything",
@@ -184,7 +182,7 @@ func buy_hull(id: String, ts: TeamState) -> String:
 	if profile.hull_id != "":
 		refund = float(Ships.HULLS[profile.hull_id]["price"]) * Rules.HULL_TRADE_IN
 		for m: String in profile.modules:
-			refund += Parts.price_for(m, profile.hull_id) * Rules.MODULE_TRADE_IN
+			refund += Modules.price_for(m, profile.hull_id) * Rules.MODULE_TRADE_IN
 	# Step 2: can we pay the rest?
 	var price := pay_price(float(Ships.HULLS[id]["price"]))
 	if profile.credits + refund < price:
@@ -196,61 +194,31 @@ func buy_hull(id: String, ts: TeamState) -> String:
 	return ""
 
 
-## True when the ten new parts of the switch parts_wave (Parts.WAVE) are on sale to this pilot: a person, with the
-## switch on for the pilot's team (Game.variant_for). Never true for a computer pilot.
-func wave_on() -> bool:
-	return profile.is_human and Game.variant_for(profile.team, "parts_wave") == "on"
-
-
 ## Why module `id` can't be fitted now, or "" if it can. Also "" when it
 ## is fitted already (toggle_module would then take it off). Checked in
-## this order: a hull, a module that is for sale to this pilot (Parts.for_sale_to: one of the
-## seven dimmed parts gets Parts.RETURNING_REFUSAL), one part per core (core_blocker), a module that fits it (Parts.fit_blocker), with the wave on
-## a free utility slot (utility_blocker_for), a free module space (Modules.MAX_PER_SHIP, 2), enough credits.
+## this order: a hull, a module that is for sale (Parts.for_sale: one of the
+## seven dimmed parts gets Parts.RETURNING_REFUSAL), one part per core (core_blocker), a module that fits it (Modules.fit_blocker), a free
+## module space (Modules.MAX_PER_SHIP, 2), enough credits.
 func module_blocker(id: String) -> String:
 	if profile.hull_id == "":
 		return "Pick a ship first"
 	if profile.modules.has(id):
 		return ""
 	# One of the seven dimmed parts, not fitted: not for sale to anyone.
-	var wave := wave_on()
-	if not Parts.for_sale_to(id, wave):
+	if not Parts.for_sale(id):
 		return Parts.RETURNING_REFUSAL
 	# One part per core (CS3 stage C): a second part of an engine, reactor, shield or armour kind is refused (core_blocker).
 	var core := core_blocker(id)
 	if core != "":
 		return core
-	var fit := Parts.fit_blocker(id, profile.hull_id)
+	var fit := Modules.fit_blocker(id, profile.hull_id)
 	if fit != "":
 		return fit
-	if wave:
-		var utility := utility_blocker_for(profile.hull_id, profile.modules, id)
-		if utility != "":
-			return utility
 	if profile.modules.size() >= Modules.MAX_PER_SHIP:
 		return "Ships hold %d parts; sell one first" % Modules.MAX_PER_SHIP
-	var price := pay_price(Parts.price_for(id, profile.hull_id))
+	var price := pay_price(Modules.price_for(id, profile.hull_id))
 	if profile.credits < price:
 		return "Not enough credits (%d short)" % int(ceil(price - profile.credits))
-	return ""
-
-
-## The utility-slot rule of a hull with fewer utility slots than a ship holds parts (the Heavy Bomber has one): "" when
-## part `id` is not a utility part, or hull `hull` carrying `mods` still has a utility slot free; else the refusal, naming
-## the held utility part. A hull with two utility slots is left to the two-part cap (module_blocker). Pure.
-static func utility_blocker_for(hull: String, mods: Array, id: String) -> String:
-	if not Parts.ROWS.has(id) or String(Parts.ROWS[id]["kind"]) != "utility":
-		return ""
-	var slots := 0
-	for s: Dictionary in Ships.HULLS[hull]["slots"]:
-		if Fit.MODULE_SLOTS.has(String(s["id"])):
-			slots += 1
-	if slots != 1:
-		return ""
-	for pid: Variant in mods:
-		var key := String(pid)
-		if Parts.ROWS.has(key) and String(Parts.ROWS[key]["kind"]) == "utility":
-			return "Only one utility part fits. Sell your %s first." % String(Parts.ROWS[key]["label"])
 	return ""
 
 
@@ -265,24 +233,18 @@ const CORE_KINDS := ["engine", "reactor", "shield", "armour"]
 ## Fit.validate reports as slot_full. A part the pilot already holds is never asked here (module_blocker answers "" for it
 ## first), so a ship that already holds two parts of one core keeps both. Pure: changes nothing.
 func core_blocker(id: String) -> String:
-	return core_blocker_for(profile.hull_id, profile.modules, id)
-
-
-## core_blocker's rule for any hull `hull` carrying the parts `mods`, so that the Parts tab (HangarParts.row_state) can ask
-## it. Pure: changes nothing.
-static func core_blocker_for(hull: String, mods: Array, id: String) -> String:
 	if not Parts.ROWS.has(id):
 		return ""
 	var kind := String(Parts.ROWS[id]["kind"])
 	if not CORE_KINDS.has(kind):
 		return ""
-	var more: Array = mods.duplicate()
-	more.append(id)
-	var placed := Fit.build_from_modules(hull, more)
+	var mods: Array = profile.modules.duplicate()
+	mods.append(id)
+	var placed := Fit.build_from_modules(profile.hull_id, mods)
 	if not (placed["unplaced"] as Array).has(id):
 		return ""
 	var held := ""
-	for pid: Variant in mods:
+	for pid: Variant in profile.modules:
 		var key := String(pid)
 		if Parts.ROWS.has(key) and String(Parts.ROWS[key]["kind"]) == kind:
 			held = String(Parts.ROWS[key]["label"])
@@ -297,12 +259,12 @@ func toggle_module(id: String) -> String:
 	# Fitted already: sell it back.
 	if profile.modules.has(id):
 		profile.modules.erase(id)
-		profile.credits += floorf(Parts.price_for(id, profile.hull_id) * Rules.MODULE_TRADE_IN)
+		profile.credits += floorf(Modules.price_for(id, profile.hull_id) * Rules.MODULE_TRADE_IN)
 		return ""
 	# Not fitted: check the rules, then pay and fit it.
 	var b := module_blocker(id)
 	if b != "":
 		return b
-	profile.credits -= pay_price(Parts.price_for(id, profile.hull_id))
+	profile.credits -= pay_price(Modules.price_for(id, profile.hull_id))
 	profile.modules.append(id)
 	return ""

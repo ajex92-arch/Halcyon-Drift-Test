@@ -337,7 +337,7 @@ func _banned_dots() -> PackedInt32Array:
 ## PilotEscape asks it to know when a retrace has brought the ship far enough
 ## out of the rocks.
 func can_join_route(ship: Ship, to: Vector2) -> bool:
-	var route := ai.world.map.route
+	var route := JungleRoads.graph(ship)
 	if JungleBigFeature.new_map_levels():
 		var lv := ai.route_level(ship)
 		return route.entry_level(ship.global_position, route.end_dot(ship.global_position, to, lv, ai.sight_pad(ship, to)), lv, ship.radius, _banned_dots()) >= 0
@@ -360,7 +360,7 @@ func stall(ship: Ship, to: Vector2, ban_dot := true) -> void:
 	if not brain.path.is_empty() and brain.path_i >= brain.path.size() - 1:
 		brain.pinned_on_last_leg(to)
 	if ban_dot and brain.path_i < brain.path.size() - 1:
-		var dot := brain.world.map.route.dot_at(brain.path[brain.path_i])
+		var dot := JungleRoads.graph(ship).dot_at(brain.path[brain.path_i])
 		if dot >= 0:
 			_banned[dot] = brain.world.time + BAN_T
 	_unstick_t = 1.0
@@ -378,7 +378,9 @@ func stall(ship: Ship, to: Vector2, ban_dot := true) -> void:
 ## seconds is pinned against a rock; it is stalled (stall()). Returns true on
 ## that tick, and the caller gives its target up.
 func watch_pinned(ship: Ship) -> bool:
-	if ship.controls.forward >= PINNED_FWD and ship.velocity.length() < PINNED_SPEED:
+	# (aiw_hunt's word b holds off with the sticks pushed back or sideways, so any push counts while it holds.)
+	var push := ship.controls.forward if not ai.wave_hold else Vector2(ship.controls.forward, ship.controls.strafe).length()
+	if push >= PINNED_FWD and ship.velocity.length() < PINNED_SPEED:
 		_pin_t += 1.0 / 60.0
 		if _pin_t > PINNED_T:
 			_pin_t = 0.0
@@ -415,25 +417,10 @@ func target_hidden(ship: Ship, to: Vector2, of: int = 0) -> bool:
 	return _hid
 
 
-## Do this computer pilot's own limits allow a boost on the way to its goal: a booster, energy (boost_energy()),
+## Do this computer pilot's own limits allow a boost on the way to its goal: a booster, more than half the battery,
 ## more than `need` to go and no jungle? The key needs 3,500; the boost that starts by itself 2,000.
 static func boost_room(ship: Ship, left: float, in_jungle: bool, need := 3500.0) -> bool:
-	return ship.can_boost and boost_energy(ship) and left > need and not in_jungle
-
-
-## Is there energy for a computer's boost: more than `battery_share` of the battery, or with energy pools more than the
-## rules' share of the MAIN pool, which a boost empties first (the engines' own pool stays full until then), and no Vent
-## running (vent_bars_boost()).
-static func boost_energy(ship: Ship, battery_share := 0.5) -> bool:
-	var keep := float(PilotEnergyRules.POOLS["boost_main"]) if ship.pools != null else battery_share
-	return not vent_bars_boost(ship) and ship.main_energy().fraction() > keep
-
-
-## Does a Vent keep a computer craft from boosting? Only with energy pools: while their Vent runs the main pool feeds
-## nothing, so a boost would drain the engines' own pool in under a second. (A battery ship's Vent is left to Ship.)
-## A fight's break turn does not ask: its getaway is worth the engines' pool.
-static func vent_bars_boost(ship: Ship) -> bool:
-	return ship.pools != null and ship.pools.venting
+	return ship.can_boost and ship.energy.fraction() > 0.5 and left > need and not in_jungle
 
 
 ## Fly to a point and arrive slow (as in version 1 of the game): brake when
@@ -480,6 +467,9 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 				brain.path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, PackedInt32Array(), brain.route_level(ship), brain.sight_pad(ship, to))
 			brain.path_i = 0
 			brain.path_goal = to
+			# Switch "jungle_roads": an empty road is asked again only after REPLAN_WAIT, not every steer.
+			if brain.path.is_empty() and JungleRoads.on_for(world, ship.team):
+				_replan_t = REPLAN_WAIT
 			# No dot of the route graph that the ship can fly to from here: the
 			# first leg would end at a dot that rocks hide, and the ship would
 			# press itself against them. Plan an escape at once instead; the
@@ -570,11 +560,7 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	var err := absf(Util.ang_diff(ship.rotation, aim))
 	var closing := ship.velocity.dot(dvec) / dist
 	var rev := maxf(_least(ship, 40.0), ship.f_brake)
-	# Braking pushes against the motion (as avoid_rocks() does): a ship that slides tail first brakes with its main engine.
-	var way := -1.0 if ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0 else 1.0
-	# With energy pools that engine's push can be weakened, so a tail-first stop counts on no more than it gives now.
-	var stop_push := minf(rev, ship.f_accel * ship.push_factor()) if ship.pools != null and way < 0.0 else rev
-	var stop := closing * closing / (2.0 * stop_push) + maxf(closing, 0.0) * ship.f_brake_lag
+	var stop := closing * closing / (2.0 * rev) + maxf(closing, 0.0) * ship.f_brake_lag
 	var left := p.distance_to(to) - arrive
 	# Step 5: thrust: full when lined up (within 0.6 rad), a little when
 	# half turned (within 1.4 rad), none otherwise. On the last leg, brake
@@ -582,6 +568,8 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# closing, else coast.
 	var fwd := 1.0 if err < 0.6 else (0.25 if err < 1.4 else 0.0)
 	if waypoint == to:
+		# Braking pushes against the motion (as avoid_rocks() does): a ship that slides tail first brakes with its main engine.
+		var way := -1.0 if ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0 else 1.0
 		if left < stop * 1.15 and closing > 50.0:
 			fwd = -1.0 * way
 		elif left < 0.0:
@@ -969,8 +957,7 @@ func _hold_for_group(ship: Ship, p: Vector2) -> void:
 		var v := ship.velocity
 		var sp := v.length()
 		if not near_enemy and sp > LINE_GROUP_MOVING:
-			# With energy pools a ship whose engines ran short has a lower top speed, and the group is held to that.
-			var slowest := ship.f_max if ship.pools == null else ship.f_max * ship.pools.speed_factor()
+			var slowest := ship.f_max
 			var sum := Vector2.ZERO
 			var n := 0
 			for u: Unit in world.ship_hash.query(p, LINE_GROUP_R, _group_scratch):
@@ -981,7 +968,7 @@ func _hold_for_group(ship: Ship, p: Vector2) -> void:
 				var osp := ov.length()
 				if osp <= LINE_GROUP_MOVING or v.dot(ov) < 0.70710678 * sp * osp:
 					continue
-				slowest = minf(slowest, o.f_max if o.pools == null else o.f_max * o.pools.speed_factor())
+				slowest = minf(slowest, o.f_max)
 				sum += o.global_position
 				n += 1
 			if n > 0:

@@ -62,8 +62,8 @@ const LOGISTICS_DRONE_RANGE := 1200.0
 ## The ward: a small sensor drone that flies to a spot, anchors there and
 ## keeps watch. Fields:
 ##   label, cost (from the treasury), hp, radius, blurb
-##   max_per_team    the most a team may have; placing one more shuts an
-##                   older one down (AdmiralCommand.ward_room picks it)
+##   max_per_team    the most a team may have; placing one more shuts the
+##                   oldest one down
 ##   speed           how fast it flies to its spot
 ##   vision          how far it sees (x1.4 with Sensor Probes research)
 ##   stealth_radius  enemies see a ward only when one of their units is

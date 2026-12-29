@@ -38,6 +38,10 @@ extends RefCounted
 ##     Ion lance's reach plus MOTHERSHIP_MARGIN, from its hull), so a pilot
 ##     that follows a minion fight toward the enemy base stops at the edge of
 ##     the mothership's guns.
+##   - With the switch aiw_hunt on, wave_refuses() rules out an enemy ship that
+##     stands where a minion wave outweighs ours (WaveRule): prey() asks it, and
+##     pick_target() while PilotGoals.think_lane() asks. A pilot under an order by
+##     our own hull is refused nothing.
 ##   - All four pass over the one unit that PilotCombat gave up on because
 ##     it stayed hidden behind rocks (PilotAI.skip_id), for 6 seconds.
 ##   - main_reach(), engage_range() and standoff() are plain calculations
@@ -122,6 +126,8 @@ var _ai_ref: WeakRef
 ## nearby units fast) fills with nearby units. PilotSenses has its own, so
 ## asking it questions while we walk through this list is safe.
 var _scratch: Array = []
+## The same for the rule of the waves, which is asked while the list above is being walked.
+var _wave_scratch: Array = []
 ## The big ship whose part this pilot is aiming at (the parts build, see part_delta()), or null.
 var part_unit: Unit = null
 ## The number of that part in the ship's parts (-1 = none: aim at the middle).
@@ -178,8 +184,9 @@ func pick_target(ship: Ship, r: float) -> Unit:
 			continue
 		if u.team == Rules.NEUTRAL and brain.state != "jungle":
 			continue
-		# A jungler helping a lane leaves the jungle's monsters alone unless they shoot at it.
-		if u.team == Rules.NEUTRAL and brain.goals.helping_lane and not _shoots_at(u, ship):
+		# A jungler helping a lane, or called home against a minion wave, leaves the jungle's monsters alone unless they
+		# shoot at it.
+		if u.team == Rules.NEUTRAL and (brain.goals.helping_lane or world.teams[ship.team].waves.holds(brain.profile)) and not _shoots_at(u, ship):
 			continue
 		# A target given up on (hidden behind rocks) waits 6 s.
 		if brain.skip_id != 0 and u.get_instance_id() == brain.skip_id and world.time < brain.skip_until:
@@ -199,9 +206,8 @@ func pick_target(ship: Ship, r: float) -> Unit:
 				# (hull and shields together: the hull alone stays at 100%
 				# until the shields are gone).
 				s += 200.0 - (1.0 - u.total_frac()) * 600.0
-				# A pilot that is overloaded or venting cannot fire back: prize it. With the energy pools: one whose shields are
-				# off (their Vent switches nothing off).
-				if u is Ship and ((u as Ship).systems_off() or ((u as Ship).pools != null and (u as Ship).shields.dark)):
+				# A pilot that is overloaded or venting cannot fire back: prize it.
+				if u is Ship and (u as Ship).systems_off():
 					s -= float(PilotVentRules.row(brain.profile)["target_bonus"])
 				# Much bigger hulls (2+ size classes up) are a poor match,
 				# unless our weapons are made for them.
@@ -274,6 +280,14 @@ func pick_target(ship: Ship, r: float) -> Unit:
 				s += 700.0
 				if s >= best_s:
 					continue
+			# (aiw_hunt, only round the lane think's pick: a ship the waves rule out is not taken, not even the one
+			# we are after.)
+			if brain.wave_pick and u.kind == Unit.K_SHIP and wave_refuses(ship, u, d):
+				continue
+			# (aiw_keep, only round that pick too. A torpedo craft, which would only have to give it up again, takes
+			# nothing in there, however near.)
+			if brain.keep_pick and keep_refuses(ship, u, INF if Ships.has_role(ship.hull_id, "torpedo") else d):
+				continue
 			best_s = s
 			best = u
 			best_adj = adj
@@ -401,15 +415,18 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 	for t: Turret in world.turrets:
 		if not t.alive or t.team == ship.team or t.team == Rules.NEUTRAL or not t.is_built() or not t.visible_to(ship.team):
 			continue
-		if brain.skip_id != 0 and t.get_instance_id() == brain.skip_id and world.time < brain.skip_until:
+		if (brain.skip_id != 0 and t.get_instance_id() == brain.skip_id and world.time < brain.skip_until) or keep_refuses(ship, t, INF):
 			continue
 		var d := station.distance_to(t.global_position)
 		if d > (PUSH_RANGE if weighted else bd):
 			continue
 		if not brain.senses.minions_near(t.global_position, ship.team, TurretData.BACKDOOR_RADIUS * 0.8):
 			continue
-		var big_vs_pd := ship.size_class >= Rules.SIZE_LARGE and t.ttype == "pd"
+		var big_vs_pd := ship.size_class >= Rules.SIZE_LARGE and t.ttype == "pd" and t.mounts.size() == 1
 		if not big_vs_pd and not brain.senses.minions_tanking(t, ship.team):
+			continue
+		# With pairs (TurretData.PAIR): not a twin we would have to attack from inside its partner's keep-out.
+		if TurretData.pair_on() and _partner_covers(ship, t, station):
 			continue
 		# A small ship (a bomber) has to be able to hit the turret from its
 		# stand-off point: not one with a rock between that spot and the turret.
@@ -434,7 +451,7 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 	for p: DefensePost in world.posts:
 		if not p.alive or p.team == ship.team or not p.visible_to(ship.team):
 			continue
-		if brain.skip_id != 0 and p.get_instance_id() == brain.skip_id and world.time < brain.skip_until:
+		if (brain.skip_id != 0 and p.get_instance_id() == brain.skip_id and world.time < brain.skip_until) or keep_refuses(ship, p, INF):
 			continue
 		var pd := station.distance_to(p.global_position)
 		if pd > post_d:
@@ -458,6 +475,23 @@ func push_target(ship: Ship, station: Vector2) -> Unit:
 				return null
 			return ems
 	return null
+
+
+## Is the stand-off from twin `t` inside the keep-out (reach + 250) of its partner, which our minions do not tank? A
+## large ship ignores a PD turret with its one gun, as in PilotGoals.think_lane(). False for a turret of no pair.
+func _partner_covers(ship: Ship, t: Turret, station: Vector2) -> bool:
+	if not t.node.is_pair():
+		return false
+	var at := standoff(ship, t, station)
+	for u in t.node.slots:
+		if u == null or not is_instance_valid(u) or u == t or not u.alive:
+			continue
+		var p := u as Turret
+		if not p.is_built() or (ship.size_class >= Rules.SIZE_LARGE and p.ttype == "pd" and p.mounts.size() == 1):
+			continue
+		if not ai.senses.minions_tanking(p, ship.team) and at.distance_to(p.global_position) < p.range_r + 250.0:
+			return true
+	return false
 
 
 ## Feature hook helper for push_target(): run turret `t`'s `score` (its
@@ -500,7 +534,7 @@ func prey(ship: Ship, station: Vector2) -> Unit:
 		var d := ship.global_position.distance_to(u.global_position)
 		if d > seek or u.global_position.distance_to(station) > leash:
 			continue
-		if brain.senses.enemy_turret_at(u.global_position, ship.team, 200.0) != null:
+		if brain.senses.enemy_turret_at(u.global_position, ship.team, 200.0) != null or keep_refuses(ship, u, INF):
 			continue
 		# Step 4: score: distance, minus up to 800 the more damaged it is
 		# (hull and shields together).
@@ -525,10 +559,92 @@ func prey(ship: Ship, station: Vector2) -> Unit:
 			if ship.is_small():
 				continue
 			s += 700.0
-		if s < best_s:
+		# (aiw_hunt: nor a ship the waves rule out.)
+		if s < best_s and not wave_refuses(ship, u, d):
 			best_s = s
 			best = u
 	return best
+
+
+## aiw_keep: is unit `u` (never the mothership), `d` world units away and farther than our main gun reaches, in the
+## ring of a ship that keeps out of the enemy mothership's guns (PilotAI.keep_word; "" answers no)? Hunting and pushing
+## pass INF: nothing in there, however near.
+func keep_refuses(ship: Ship, u: Unit, d: float) -> bool:
+	var brain := ai
+	return brain.keep_word != "" and not u is Mothership and d > main_reach(ship) + u.hit_radius() \
+		and brain.world.teams[ship.team].known_ems_hull_dist(u.global_position) < KeepRule.ring(brain.keep_word)
+
+
+## aiw_hunt: is the enemy ship `u`, `d` world units away, ruled out for `ship` by the minion waves (the word of the
+## lane think, PilotAI.wave_word; "" answers no)? Both ships smaller than a frigate, `u` past our main gun (the word
+## c: in reach too, but never a nearly dead ship while we are fit), and the weight at our place or at its place at
+## the limit or more (WaveRule). A ship once refused stays refused for WaveRule.KEEP_S without a new count. Under an
+## order (PilotGoals.ordered) or a call home, within WaveRule.ORDER_HOME of our mothership's hull, nothing is refused.
+## Nor, with aiw_raider "home", a raider near our hull (_raid_lifts()).
+func wave_refuses(ship: Ship, u: Unit, d: float) -> bool:
+	var brain := ai
+	if brain.wave_word == "" or ship.size_class >= Rules.SIZE_LARGE or u.size_class >= Rules.SIZE_LARGE:
+		return false
+	# (Ordered or called home, a pilot fights what hits the mothership.)
+	var ours := brain.world.mothership(ship.team)
+	if (brain.goals.ordered or brain.world.teams[ship.team].waves.holds(brain.profile)) and ours != null and ours.hull_dist(ship.global_position) <= WaveRule.ORDER_HOME:
+		return false
+	# (The word c: a ship in reach too, but never a nearly dead one while we are fit.)
+	if (u.hull_frac() <= WaveRule.NEARLY_DEAD and ship.hull_frac() >= WaveRule.FIT) if brain.wave_word == "c" else d <= main_reach(ship) + u.hit_radius():
+		return false
+	var now := brain.world.time
+	if now >= float(brain.wave_skip.get(u.uid, 0.0)):
+		var there := WaveRule.weight(brain.world, u.global_position, ship.team, _wave_scratch)
+		var limit := WaveRule.LIMIT_A5 if brain.wave_word == "a5" else WaveRule.LIMIT
+		if maxi(brain.wave_here, there) < limit or (brain.wave_word == "s" and brain.senses.odds_at(u.global_position, ship) >= WaveRule.ODDS_S):
+			return false
+		if brain.raid_word != "" and _raid_lifts(ship, u, true):
+			return false
+		brain.wave_skip[u.uid] = now + WaveRule.KEEP_S
+		var lg := AdmiralLog.of(brain.world)
+		if lg != null and lg.enabled and now - float(brain.wave_seen.get(u.uid, -INF)) >= WaveRule.QUIET_S:
+			var more := " and gives ground" if brain.wave_word == "b" and wave_pressed(ship) else ""
+			var text := "leaves an enemy %s alone over chasing it: the enemy's wave outweighs ours by %d points (limit %d)%s" % [str(Ships.HULLS[(u as Ship).hull_id]["label"]), maxi(brain.wave_here, there), limit, more]
+			lg.pilot(brain.profile.team, PilotLog.who_of(brain), text, "plan", {"rule": "pilot.wave", "word": brain.wave_word, "here": brain.wave_here, "there": there, "odds": brain.senses.odds_at(u.global_position, ship)})
+	elif brain.raid_word != "" and _raid_lifts(ship, u, false):
+		return false
+	brain.wave_seen[u.uid] = now
+	return true
+
+
+## aiw_raider, asked only of a ship the wave rule would refuse (`fresh`: a new refusal, not one that still runs): does
+## the word "home" lift the refusal? It does for a raider within WaveRule.ORDER_HOME of our mothership's hull while we
+## are within RAID_PILOT of it, and for one so found before that has stayed within RAID_KEEP. With "off" the same
+## answer only counts the new refusals it would lift.
+func _raid_lifts(ship: Ship, u: Unit, fresh: bool) -> bool:
+	var ours := ai.world.mothership(ship.team)
+	var far := INF if ours == null else ours.hull_dist(u.global_position)
+	if far > WaveRule.RAID_KEEP:
+		ai.raid_taken.erase(u.uid)
+	elif far <= WaveRule.ORDER_HOME and ours.hull_dist(ship.global_position) <= WaveRule.RAID_PILOT:
+		ai.raid_taken[u.uid] = true
+	if not ai.raid_taken.has(u.uid):
+		return false
+	if ai.raid_word != "home":
+		ai._count("homeraid_refused", int(fresh))
+		return false
+	if ai.world.time >= float(ai.raid_counted.get(u.uid, 0.0)):
+		ai.raid_counted[u.uid] = ai.world.time + WaveRule.KEEP_S
+		ai._count("homeraid_lifted")
+	return true
+
+
+## The word b: are we pressed? No order set the goal, the weight at our own place is at the limit, a seen enemy ship
+## smaller than a frigate is within our hunting range (SEEK), and our mothership's hull is more than HOME_CLEAR off.
+func wave_pressed(ship: Ship) -> bool:
+	var brain := ai
+	if not brain.wave_free or brain.wave_here < WaveRule.LIMIT or brain.world.mothership(ship.team).hull_dist(ship.global_position) <= WaveRule.HOME_CLEAR:
+		return false
+	var seek: float = SEEK[Rules.size_index(ship.size_class)]
+	for u: Unit in brain.world.ship_hash.query(ship.global_position, seek, _wave_scratch):
+		if u.kind == Unit.K_SHIP and u.alive and u.team != ship.team and u.team != Rules.NEUTRAL and u.size_class < Rules.SIZE_LARGE and u.visible_to(ship.team) and ship.global_position.distance_to(u.global_position) <= seek:
+			return true
+	return false
 
 
 ## An enemy minion worth flying out to and shooting, or null: a live minion

@@ -19,8 +19,9 @@ extends RefCounted
 ##     rule; instead it repairs a set number of points a second until it is
 ##     full: "mend" in TurretData.TURRETS, more with Platform Armor in the same
 ##     share as the hull. The tuned number "turret_hull" does not change those
-##     points, so a turret with more hull needs longer. A rebuilt turret is
-##     counted in the usage count "persist_rebuilds".
+##     points, and neither does a site's or a back factor (Turret.full_hull()),
+##     so a turret with more hull needs longer. A rebuilt turret is marked
+##     Turret.bought_back and counted in the usage count "persist_rebuilds".
 ##   - The AI admiral (AdmiralBuilder, through nodes_by_distance) visits the
 ##     nodes nearest its own mothership first, so a lost turret near home is
 ##     rebuilt before a far one. Backdoor protection and the aggro rules are
@@ -78,6 +79,12 @@ func tick(dt: float) -> void:
 			if t.node != null and int(lost.get(t.node.node_id, 0)) > 0:
 				lost[t.node.node_id] = int(lost[t.node.node_id]) - 1
 				rec["rebuilt"] = true
+				# The turret keeps this mark when it is whole again (rec's ends
+				# then), and its full hull and rate are from here on those of one
+				# bought back.
+				t.bought_back = true
+				t.hull_max = Turret.full_hull(t.tdef, world.teams[t.team].turret_armor, true, t.node.node_kind)
+				t.fire_mult = Turret.rate_factor(true, t.node.node_kind)
 				t.hull = minf(t.hull_max, t.hull_max * START_FRAC)
 				Game.count_usage("persist_rebuilds")
 			seen[id] = rec

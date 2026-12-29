@@ -35,6 +35,14 @@ const PRESENCE_R := TurretData.BUILD_CLEAR_RADIUS
 ## How many lane turrets this admiral has bought back so far this match (the
 ## first one is picked by rebuy_order() where our own ships are).
 var rebought := 0
+## The rule aiw_rebuy: the thinks in which a passed site was skipped that today's rule would have bought, the squadrons
+## ordered in a turret's place (the word ship; AdmiralAI counts them), the match second of the first such think (-1.0 for
+## none), and whether the last rebuy_lost_sites() skipped such a site. With the word never a "passed site" is any lane
+## site that stands empty and could be bought, on any lane, with a wave there or not.
+var rebuy_passed := 0
+var rebuy_ships := 0  # aiw_rebuy: the squadrons ordered in a turret's place
+var rebuy_first_s := -1.0  # aiw_rebuy: the match second of the first think that skipped such a site
+var skipped_buy := false  # the last rebuy_lost_sites() skipped a site today's rule would have bought
 ## The game world (the map and the AdmiralCommand; nodes, bays and wards are read through the team view).
 var world: World
 ## Our team: 0 = Aurelian, 1 = Vhorr.
@@ -79,11 +87,19 @@ func _nodes_in_order() -> Array:
 ## enemy ships are close (ResourceNode.build_blocker): such a site is skipped
 ## until the command allows a build there again, instead of failing the same
 ## order every second.
+## With the rule aiw_rebuy a site that the enemy's waves have passed (TeamView.passed: only the middle has waves noted)
+## is skipped: the money stays in the treasury, and `skipped_buy` says so when today's rule would have bought there.
+## With the word never every lane site is skipped so, on any lane and whatever the waves do.
 func rebuy_lost_sites(ts: TeamState) -> void:
 	var cmd := world.command
+	var word := view.rule_word("aiw_rebuy")
+	skipped_buy = false
 	for n: ResourceNode in rebuy_order():
-		if MapLayout.is_lane_site_kind(n.node_kind) and n.side == team and n.turret_count(team) == 0:
+		if MapLayout.is_lane_site_kind(n.node_kind) and n.side == team and n.turret_count(team) < n.slots.size():
 			if cmd.turret_blocker(team, n.node_id, "pd") != "":
+				continue
+			if word == "never" or ((word == "front" or word == "ship") and view.passed(n.lane, view.lane_share(n.lane, (n as Node2D).global_position))):
+				skipped_buy = skipped_buy or ts.can_afford(float(TurretData.TURRETS["pd"]["cost"]))
 				continue
 			var ttype := "torp" if _wants_torp(ts, n) else "pd"
 			var cost := float(TurretData.TURRETS[ttype]["cost"])
@@ -93,6 +109,10 @@ func rebuy_lost_sites(ts: TeamState) -> void:
 				rebought += 1
 				if ttype == "torp":
 					print("BUILD_TORP t=%d team=%d buys a torpedo turret at %s" % [int(world.time), team, str(n.node_id)])
+	if skipped_buy:
+		rebuy_passed += 1
+		if rebuy_first_s < 0.0:
+			rebuy_first_s = world.time
 
 
 ## Should the turret bought back at `n` be a torpedo turret? Only at our inner and inhibitor sites, when the command
@@ -108,7 +128,7 @@ func _wants_torp(ts: TeamState, n: ResourceNode) -> bool:
 	for m: ResourceNode in view.own_nodes():
 		if m.side != team or m.node_kind not in TurretData.TORP_SITE_KINDS:
 			continue
-		sites += 1
+		sites += m.slots.size()
 		for t in m.slots:
 			if t != null and is_instance_valid(t) and t.alive and t.team == team and (t as Turret).ttype == "torp":
 				torps += 1

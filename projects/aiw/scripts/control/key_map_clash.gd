@@ -6,9 +6,7 @@ extends RefCounted
 ##
 ## HOW IT WORKS: two rows clash when they have the same key text in the same mode (the
 ## Shared group counts in every mode), on the same page of the command card or when
-## either row has no page. A Shared row is checked against the rows of every mode, and a
-## flying row with no board row of its name against the board's rows too, as it works with
-## the board open. A link
+## either row has no page. A Shared row is checked against the rows of every mode. A link
 ## row (the camera keys follow the pilot's movement keys) is checked together with
 ## everything it follows and everything that follows it. A rule variant counts only
 ## while it is on (variant_on), because its key is then really read by that feature.
@@ -75,8 +73,7 @@ static func variant_hits(mode: String, keys: Array) -> Array:
 ## row `id` of `mode` would use it. `page` is the row's command card page. Returns
 ## [{mode, action, label, fixed, variant}]: the actions, Shared ones and a rule
 ## variant that is on included ("variant" is "" for an action). A Shared row clashes
-## with the rows of every mode; any other row with its own mode and the Shared rows, a
-## flying row with no board row of its name with the board's rows as well.
+## with the rows of every mode; any other row with its own mode and the Shared rows.
 static func conflicts(mode: String, id: String, keys: Array, page: String = "") -> Array:
 	var want := {}
 	for k in keys:
@@ -93,9 +90,6 @@ static func conflicts(mode: String, id: String, keys: Array, page: String = "") 
 	for pair: Array in pairs:
 		var pg := page if (pair[0] == mode and pair[1] == id) else KeyMap.page_of(String(pair[0]), String(pair[1]))
 		var scope: Array = ["home", "flying", "flying_board", "wheel"] if pair[0] == "shared" else [pair[0]]
-		# A flying row with no board row of its name works with the board open too, so it meets the board's keys.
-		if pair[0] == "flying" and KeyMap.row("flying_board", String(pair[1])).is_empty():
-			scope.append("flying_board")
 		for s: String in scope:
 			for r: Dictionary in KeyMap.rows_in_force(s):
 				var rk := "%s/%s" % [r["mode"], r["id"]]
@@ -103,9 +97,6 @@ static func conflicts(mode: String, id: String, keys: Array, page: String = "") 
 					continue
 				# A build strip digit is the home row's key: the home row reports a clash with it, so the strip row stays quiet.
 				if String(r["mode"]) == "wheel" and KeyMap.is_linked("wheel", String(r["id"])):
-					continue
-				# For a flying row the same holds of a camera row of the board: its key is the movement row's.
-				if pair[0] == "flying" and String(r["mode"]) == "flying_board" and KeyMap.is_linked("flying_board", String(r["id"])):
 					continue
 				var rp := KeyMap.page_of(String(r["mode"]), String(r["id"]))
 				if pg != "" and rp != "" and pg != rp:

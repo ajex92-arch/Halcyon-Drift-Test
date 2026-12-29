@@ -69,7 +69,6 @@ var _t := 0.0
 ## drop our box and let the mouse pass through (and do not scroll: the board
 ## does); give each team's heading the team's colour.
 func _ready() -> void:
-	UiKit.mark_more(_scroll)
 	if embedded:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())

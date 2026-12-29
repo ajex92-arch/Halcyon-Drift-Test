@@ -91,6 +91,18 @@ func tick(dt: float) -> void:
 		update()
 
 
+## Where to meet enemies gathered at `centre`: 1,500 units from them towards
+## the mothership `ms`. (Playtest: a point at the hull left the whole team
+## idling there while frigates took an inner turret 8,000 to 12,000 away.)
+## When they are right at the hull (under 2,500), the point is between the
+## mothership and them instead, at most half its length + 1,800 from its centre.
+static func meet_point(centre: Vector2, ms: Mothership) -> Vector2:
+	var near := centre.move_toward(ms.global_position, 1500.0)
+	if ms.hull_dist(centre) < 2500.0:
+		near = ms.global_position + (centre - ms.global_position).limit_length(ms.half_len + 1800.0)
+	return near
+
+
 ## The check: are enemy big ships pushing into our base? If so, set the
 ## defend point and call off our siege (see HOW IT WORKS at the top).
 func update() -> void:
@@ -140,15 +152,8 @@ func update() -> void:
 	# goal, PilotGoals step 6) within seconds.
 	if ts.siege_lane != "" and ms.hull_dist(centre) > SIEGE_DROP_RADIUS:
 		return
-	# Step 3: meet them where they are, 1,500 units from the middle of the
-	# push towards our mothership. (Playtest: a point at the hull left the
-	# whole team idling there while frigates took an inner turret 8,000 to
-	# 12,000 away.) When the push is right at the hull (under 2,500), the
-	# point is between the mothership and them instead, at most
-	# half its length + 1,800 from its centre.
-	var near := centre.move_toward(ms.global_position, 1500.0)
-	if ms.hull_dist(centre) < 2500.0:
-		near = ms.global_position + (centre - ms.global_position).limit_length(ms.half_len + 1800.0)
+	# Step 3: where to meet them.
+	var near := meet_point(centre, ms)
 	# Step 4: sound the alarm (the message only when it is new) and keep
 	# the call on for 12 more seconds.
 	if not defending(world.time):

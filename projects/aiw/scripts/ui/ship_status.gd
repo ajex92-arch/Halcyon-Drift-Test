@@ -27,10 +27,6 @@ extends Control
 ##   text, and "Overloaded 4.2 s" or "Venting" on its right; the Vent button
 ##   sits at the bottom right, under the speed line, so that no line of text reaches it. The ability
 ##   line says "offline" (not "ready") during a lockout or a Vent.
-##   With energy pools (ship.pools) the energy bar and the four routing buttons give way to PoolPanel: the main bar and a
-##   cell each for guns, shields and engines. A left click on a cell raises that system's priority, a right click lowers
-##   it (both pick it), the speed line's top speed is the one a weakened engine reaches. The Vent button is filled while
-##   the pools' Vent runs (the main bar says how long it still takes), and the shield bar says how long a lockout lasts.
 ## The readout takes the mouse (T-114, mouse-only play): a left click on an
 ## energy button, on a shield zone or on the ship icon does what the key does,
 ## through HudInput.click() (the zone's arrow key again means balanced; the
@@ -189,12 +185,6 @@ var _was_fading := false
 var _meter_seen := {}
 var _meter_fell := {}
 var _meter_uid := -1
-## With energy pools: the presses on a pool's cell that are not yet let go, by mouse button: the cell, the ship and whether
-## the game was paused. A release counts only if all three are still the same.
-var _pool_press := {}
-## With energy pools: when (match time) each system was last empty, and the instance of the ship that was.
-var _empty_at: Array = [-99.0, -99.0, -99.0]
-var _empty_ship := 0
 
 
 ## Called once when the node joins the scene: fix our size, take the mouse (a press on the
@@ -215,8 +205,7 @@ func set_ship(s: Ship) -> void:
 
 ## Which clickable part is under point `p` (the readout's own pixels): "energy_0" to "energy_3" (the energy
 ## buttons), "vent" (the Vent button), "shield_0" to "shield_3" (the zones: front, rear, left, right), "balance"
-## (the ship icon) or "". With energy pools the energy buttons are gone and "pool_0" to "pool_2" (the cells), "pool_main"
-## (hover only) and "overcharge" (its button) stand in their place.
+## (the ship icon) or "".
 ## The diamond's rule: within CENTRE_R of the middle is balance; between ZONE_INNER and ZONE_OUTER and within
 ## ZONE_HALF_DEG of a zone's direction is that zone; anything else (the diagonal gaps, the ring between) is
 ## nothing. The zones end above the "Focus" line, so a click on those words picks nothing.
@@ -229,14 +218,9 @@ func part_at(p: Vector2) -> String:
 			return cell
 	var w := W - ROUTE_X - 10.0
 	var bw := (w - 9.0) / 4.0
-	if _pools():
-		var pool := PoolPanel.part_at(p)
-		if pool != "":
-			return pool
-	else:
-		for i in 4:
-			if Rect2(ROUTE_X + float(i) * (bw + 3.0), ROUTE_Y, bw, ROUTE_H).has_point(p):
-				return "energy_%d" % i
+	for i in 4:
+		if Rect2(ROUTE_X + float(i) * (bw + 3.0), ROUTE_Y, bw, ROUTE_H).has_point(p):
+			return "energy_%d" % i
 	if vent_rect().has_point(p):
 		return "vent"
 	var v := p - DIAMOND_C
@@ -252,18 +236,11 @@ func part_at(p: Vector2) -> String:
 
 ## Do what a click on `part` (see part_at()) does: the same as the key, through HudInput.click(). The ship icon
 ## presses the key of the zone that is focused (the same side again means balanced), and does nothing when the
-## shields are balanced already. A pool's cell raises its priority, or lowers it with `button` the right one (these have no
-## key action in 2A: PlayerController reads the click itself); the main bar does nothing.
-func click_part(part: String, button: int = MOUSE_BUTTON_LEFT) -> void:
+## shields are balanced already.
+func click_part(part: String) -> void:
 	if hud == null or ship == null or not is_instance_valid(ship):
 		return
-	if part.begins_with("pool_"):
-		if part != "pool_main":
-			hud.router.click("pool_%s_%s" % ["lower" if button == MOUSE_BUTTON_RIGHT else "raise", part.substr(5)])
-	elif part == "overcharge":
-		if button == MOUSE_BUTTON_LEFT:
-			hud.router.click("overcharge")
-	elif part.begins_with("energy_"):
+	if part.begins_with("energy_"):
 		hud.router.click(String(ROUTE_ACTIONS[int(part.substr(7))]))
 	elif part == "vent":
 		hud.router.click("vent")
@@ -280,8 +257,6 @@ func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton):
 		return
 	var mb := event as InputEventMouseButton
-	if _pools() and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT) and _pool_mouse(mb):
-		return
 	if mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if mb.pressed:
@@ -294,64 +269,11 @@ func _gui_input(event: InputEvent) -> void:
 	accept_event()
 
 
-## A left or right button on a pool's cell: the press remembers the cell, the ship and the pause; the release of the same
-## button counts only on that cell, for that ship, with the pause as it was (the right button counts nowhere else). True
-## when the event was one of these.
-func _pool_mouse(mb: InputEventMouseButton) -> bool:
-	var part := part_at(mb.position)
-	if mb.pressed:
-		_pool_press.erase(mb.button_index)
-		if not part.begins_with("pool_") or part == "pool_main":
-			return false
-		_pool_press[mb.button_index] = {"part": part, "ship": ship.get_instance_id(), "paused": get_tree().paused}
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			_press_part = ""
-		accept_event()
-		return true
-	if not _pool_press.has(mb.button_index):
-		return false
-	var press: Dictionary = _pool_press[mb.button_index]
-	_pool_press.erase(mb.button_index)
-	if part == String(press["part"]) and ship.alive and ship.get_instance_id() == int(press["ship"]) and get_tree().paused == bool(press["paused"]):
-		click_part(part, mb.button_index)
-	accept_event()
-	return true
-
-
-## Is the ship shown one with energy pools?
-func _pools() -> bool:
-	return ship != null and is_instance_valid(ship) and ship.pools != null
-
-
-## Note which systems are empty on this frame, forgetting what another ship's were.
-func _note_empty() -> void:
-	if not _pools() or not ship.alive or ship.world == null:
-		return
-	if ship.get_instance_id() != _empty_ship:
-		_empty_ship = ship.get_instance_id()
-		_empty_at = [-99.0, -99.0, -99.0]
-	for i in 3:
-		if PoolPanel.empty_now(ship, i):
-			_empty_at[i] = ship.world.time
-
-
-## Is the empty mark of system `i` up: empty now or within PoolPanel.HOLD_SECS of match time ago.
-func empty_shown(i: int) -> bool:
-	return _pools() and ship.world != null and ship.get_instance_id() == _empty_ship and ship.world.time - float(_empty_at[i]) <= PoolPanel.HOLD_SECS
-
-
 ## The words of the tooltip over a part (Godot asks with the pointer's place in our pixels).
 func _get_tooltip(at_position: Vector2) -> String:
 	var part := part_at(at_position)
 	if part.begins_with("life_"):
 		return LifePanel.hover(part, ship)
-	if part.begins_with("pool_") or part == "overcharge":
-		return PoolPanel.tooltip(ship, part)
-	if part == "vent" and _pools():
-		var key := KeyMapText.key_of("vent")
-		if ship.pools.main.mp >= ship.pools.main.cap_mp:
-			return "Vent (%s): the main pool is full." % key
-		return "Vent (%s): the main pool fills half again as fast, but feeds nothing until it is full. You can't stop it." % key
 	if part.begins_with("energy_"):
 		var i := int(part.substr(7))
 		return "Route energy: %s (%s)" % [String(ROUTE_SHORT[ROUTE_ORDER[i]]).substr(2).to_lower(), KeyMapText.key_of(String(ROUTE_ACTIONS[i]))]
@@ -370,11 +292,6 @@ func _get_tooltip(at_position: Vector2) -> String:
 ## for the rest.
 func _process(_dt: float) -> void:
 	_fire = under_fire() or torpedo_coming()
-	# A pause (or its end) between a press on a pool and its release drops the press.
-	for button: int in _pool_press.keys():
-		if bool((_pool_press[button] as Dictionary)["paused"]) != get_tree().paused:
-			_pool_press.erase(button)
-	_note_empty()
 	if not visible:
 		return
 	var seen := _watch()
@@ -391,8 +308,8 @@ func _process(_dt: float) -> void:
 ## run are left out. caps_stamp moves only while the zones' caps do (a focus change, every tick of a capital ship's 3 s
 ## swing, so the arcs stay smooth), and the special is watched as its states (charging, active, cooling down, ready: the
 ## battery holds enough for it), not its seconds. The main gun of the recharge row is watched as knocked out or not. With
-## damage_model on, the readings of the life row, the meter, the part marks and the open breaches are in it too. With
-## energy pools, so are their priorities, overcharge, picked system and Vent.
+## damage_model on, the readings of the life row, the meter, the part marks and the open breaches are in it too. The energy
+## pools' readout must add its priorities and the picked system here.
 func _watch() -> Array:
 	var s := ship
 	if s == null or not is_instance_valid(s):
@@ -416,9 +333,6 @@ func _watch() -> Array:
 			out.append(s.parts.state(i))
 	# The countdown of leaving a big ship starts or is called off.
 	out.append(s.abandon_at)
-	# With energy pools: the priorities, the overcharged system, the picked system and the pools' Vent.
-	if s.pools != null:
-		out.append_array([s.pools.priority_word(), s.pools.over, PoolPanel.frame_pick(s), s.pools.venting])
 	return out
 
 
@@ -651,13 +565,6 @@ static func shields_words(sh: ShieldZones) -> String:
 	return "Shields offline" if sh.dark else "Shields %d / %d" % [int(sh.total()), int(sh.max_total)]
 
 
-## The words on the shield bar of ship `s`: shields_words(), with the seconds left in a lockout of the energy pools.
-static func shield_line(s: Ship) -> String:
-	if s.pools != null and s.pools.dark_left > 0:
-		return "Shields offline %.1f s" % (s.pools.dark_left / 60.0)
-	return shields_words(s.shields)
-
-
 ## The three words before the readings: the full words when "100" beside each of them still fits METER_STRIP, else the short ones.
 static func meter_words(f: Font) -> PackedStringArray:
 	var full := PackedStringArray(["Mobility", "Firepower", "Survival"])
@@ -792,45 +699,8 @@ func _draw_bars() -> void:
 	y += 16.0
 	# Step 2: shield and energy bars.
 	_bar(Rect2(x, y, w, 13), ship.shields.fraction(), bar_colour(ship.shields.dark))
-	_text(Vector2(x + 4, y + 10), shield_line(ship), 10, Palette.ICE, true)
+	_text(Vector2(x + 4, y + 10), shields_words(ship.shields), 10, Palette.ICE, true)
 	y += 15.0
-	# Step 3: the energy, from y 37 down: the pools of a ship that has them, else the battery and its routing.
-	if ship.pools != null:
-		PoolPanel.draw(self, font, ship, [empty_shown(0), empty_shown(1), empty_shown(2)])
-	else:
-		_draw_battery(x, y, w)
-	_draw_vent_button()
-	y = ABILITY_Y
-	# Step 4: the ability: active (seconds left), cooling down, systems off,
-	# not enough energy, or ready (see ability_line()).
-	var line := ability_line(ship)
-	_text(Vector2(x, y + 10), String(line["text"]), ABILITY_SIZE, line["col"] as Color)
-	# A ship with no ability but a Lance bolt shows the gun's name and its recharge in that band instead.
-	var rr := recharge_row(ship)
-	if not rr.is_empty():
-		var name_col: Color = Palette.with_alpha(Palette.ICE, 0.45) if rr.has("out") else Palette.ICE
-		_text(Vector2(x, y + 10), String(rr["label"]), ABILITY_SIZE, name_col)
-		_bar(Rect2(RECHARGE_BAR_X0, y + 2.0, RECHARGE_BAR_X1 - RECHARGE_BAR_X0, 10.0), float(rr["frac"]), Palette.AMBER)
-	y = SPEED_Y
-	# Step 5: speed (world units per second, now / top speed), then boost,
-	# flight assist off, the ACE bonus timer and an EMP stall warning. With pools whose engines ran short the top speed is
-	# the one the ship reaches.
-	var top := ship.f_max if ship.pools == null else ship.f_max * ship.pools.speed_factor()
-	var spd := "Speed %d / %d" % [int(ship.velocity.length()), int(top)]
-	var boost := boost_hint(ship)
-	var extra := ""
-	if not ship.assist:
-		extra += "  ·  Assist OFF (V)"
-	if ship.ace_t > 0.0:
-		extra += "  ·  ACE %ds" % int(ship.ace_t)
-	extra += emp_words(ship)
-	if ship.slip:
-		extra += "  ·  LANE SPEED"
-	_text(Vector2(x, y + 10), spd + boost + extra, SPEED_SIZE, Palette.MIST)
-
-
-## The battery's bar (from row `y`, `x` to `x + w`) and under it the four routing buttons: a ship without energy pools.
-func _draw_battery(x: float, y: float, w: float) -> void:
 	# The energy bar is amber for both teams: amber means energy here, it is not
 	# the interface's highlight colour.
 	_bar(Rect2(x, y, w, 13), ship.energy.fraction(), Palette.AMBER)
@@ -847,7 +717,7 @@ func _draw_battery(x: float, y: float, w: float) -> void:
 		draw_string(font, Vector2(box.position.x, y + 10), state, HORIZONTAL_ALIGNMENT_RIGHT, box.size.x, 10, Palette.VOID)
 		draw_string(font, Vector2(box.position.x - 1.0, y + 9), state, HORIZONTAL_ALIGNMENT_RIGHT, box.size.x, 10, Palette.ICE)
 	y += 18.0
-	# The energy routing: four buttons with 3-pixel gaps; the active
+	# Step 3: energy routing: four buttons with 3-pixel gaps; the active
 	# one is filled with the highlight colour. They are clickable (part_at()).
 	var bw := (w - 9.0) / 4.0
 	for i in 4:
@@ -863,6 +733,32 @@ func _draw_battery(x: float, y: float, w: float) -> void:
 		var total := float(Rules.ENERGY_COOLDOWN[Rules.size_index(ship.size_class)])
 		var k := clampf(ship.energy_cd / total, 0.0, 1.0)
 		draw_rect(Rect2(x, y + ROUTE_H + 1.0, w * k, 2), Palette.MIST)
+	_draw_vent_button()
+	y = ABILITY_Y
+	# Step 4: the ability: active (seconds left), cooling down, systems off,
+	# not enough energy, or ready (see ability_line()).
+	var line := ability_line(ship)
+	_text(Vector2(x, y + 10), String(line["text"]), ABILITY_SIZE, line["col"] as Color)
+	# A ship with no ability but a Lance bolt shows the gun's name and its recharge in that band instead.
+	var rr := recharge_row(ship)
+	if not rr.is_empty():
+		var name_col: Color = Palette.with_alpha(Palette.ICE, 0.45) if rr.has("out") else Palette.ICE
+		_text(Vector2(x, y + 10), String(rr["label"]), ABILITY_SIZE, name_col)
+		_bar(Rect2(RECHARGE_BAR_X0, y + 2.0, RECHARGE_BAR_X1 - RECHARGE_BAR_X0, 10.0), float(rr["frac"]), Palette.AMBER)
+	y = SPEED_Y
+	# Step 5: speed (world units per second, now / top speed), then boost,
+	# flight assist off, the ACE bonus timer and an EMP stall warning.
+	var spd := "Speed %d / %d" % [int(ship.velocity.length()), int(ship.f_max)]
+	var boost := boost_hint(ship)
+	var extra := ""
+	if not ship.assist:
+		extra += "  ·  Assist OFF (V)"
+	if ship.ace_t > 0.0:
+		extra += "  ·  ACE %ds" % int(ship.ace_t)
+	extra += emp_words(ship)
+	if ship.slip:
+		extra += "  ·  LANE SPEED"
+	_text(Vector2(x, y + 10), spd + boost + extra, SPEED_SIZE, Palette.MIST)
 
 
 ## The energy bar's words: the energy left and its cap, and the part locked by blocked shield damage when there is one.
@@ -941,9 +837,6 @@ static func ability_line(s: Ship) -> Dictionary:
 	if String(s.def.get("special", "")) == "":
 		return {"text": "", "col": Palette.MIST}
 	var label: String = s.def.get("special_label", "Ability")
-	# With energy pools "Overcharge" names the pools' own switch, so the Destroyer's ability goes by what it does.
-	if s.pools != null and String(s.def["special"]) == "overcharge":
-		label = "Double fire"
 	if s.charge_t > 0.0:
 		return {"text": "%s: charging %.1fs" % [label, s.charge_t], "col": UiKit.accent()}
 	if s.special_t > 0.0:
@@ -952,7 +845,7 @@ static func ability_line(s: Ship) -> Dictionary:
 		return {"text": "%s: %.1fs" % [label, s.special_cd], "col": Palette.MIST}
 	if s.systems_off():
 		return {"text": "%s: offline" % label, "col": Palette.MIST}
-	if s.main_energy().value < float(s.def["special_energy"]):
+	if s.energy.value < float(s.def["special_energy"]):
 		return {"text": "%s: needs %d energy" % [label, int(s.def["special_energy"])], "col": Palette.MIST}
 	return {"text": "%s: ready (right-click / G)" % label, "col": Palette.ICE}
 
@@ -996,30 +889,21 @@ static func vent_rect() -> Rect2:
 	return Rect2(VENT_X, VENT_Y, VENT_W, VENT_H)
 
 
-## Can ship `s` start a Vent now: no lockout, no Vent running, something to clear and a battery that recharges? With the
-## energy pools: EnergyPools.can_vent(). The same test Ship makes when the key is pressed. A static function so a check can
-## call it.
+## Can ship `s` start a Vent now: no lockout, no Vent running, something to clear and a battery that recharges? The same test
+## Ship makes when the key is pressed. A static function so a check can call it.
 static func can_vent(s: Ship) -> bool:
-	if s.pools != null:
-		return s.pools.can_vent()
 	return s.overload_left <= 0.0 and not s.venting and s.energy.load_frac() > 0.0 and s.energy.regen > 0.0
-
-
-## Is a Vent of ship `s` running, the battery's or the energy pools'?
-static func vent_running(s: Ship) -> bool:
-	return s.venting or (s.pools != null and s.pools.venting)
 
 
 ## Draw the Vent button (a click part, see part_at()): filled in the highlight colour while
 ## the Vent runs, plain while a Vent can start, dim when it cannot (a lockout, nothing to
-## clear, or no recharge; with the energy pools a full main pool). The key shows in brackets.
+## clear, or no recharge). The key shows in brackets.
 func _draw_vent_button() -> void:
 	var r := vent_rect()
 	var can := can_vent(ship)
-	var running := vent_running(ship)
-	draw_rect(r, UiKit.accent() if running else Palette.INK)
+	draw_rect(r, UiKit.accent() if ship.venting else Palette.INK)
 	draw_rect(r, Palette.LINE, false, 1.0)
-	var col := Palette.VOID if running else (Palette.ICE if can else Palette.MIST)
+	var col := Palette.VOID if ship.venting else (Palette.ICE if can else Palette.MIST)
 	_text(r.position + Vector2(5, 12), "Vent (%s)" % KeyMapText.key_of("vent"), 10, col)
 
 

@@ -149,9 +149,7 @@ const SETTINGS := {
 	DRONE: {"node": ["str", [], true]},
 	MODULE: {}, RESEARCH: {},
 	TURRET: {"ttype": ["enum", ["pd", "torp"], true]},
-	POST: {}, BAY: {},
-	# "by": who placed the ward, named only for the automatic spending, so that a replay keeps it. No "by" = the Admiral.
-	WARD: {"by": ["enum", [Ward.BY_AUTO], false]},
+	POST: {}, BAY: {}, WARD: {},
 	WAYPOINT: {"siege": ["enum", [0, 1], true]},
 	MOTHERSHIP_MOVE: {},
 	SIEGE: {"phase": ["enum", ["gather", "assault", ""], true]},
