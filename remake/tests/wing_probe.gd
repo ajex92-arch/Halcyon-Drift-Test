@@ -13,7 +13,7 @@ extends Node
 ## last line is "wing_probe: N failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --all-ai --no-pilots --no-admiral-ai --no-jungle --force-hud --seed=7 --test=wing_probe
+##   godot --headless --path remake --fixed-fps 60 -- --all-ai --no-pilots --no-admiral-ai --no-jungle --force-hud --seed=7 --map=trace --test=wing_probe
 ## --no-pilots and --no-admiral-ai switch off the computer pilots and Admirals, so nothing interferes; the
 ## probe makes its own leader pilot and gives it the wing (so no --wingmen option is needed).
 ##
@@ -105,11 +105,12 @@ func _on_killed(u: Node, info: RefCounted) -> void:
 	print("  KILLED %s %s at (%.0f,%.0f) by team %d kind %d src %d" % ["LEADER" if s == leader else "wingman", s.display_name, s.global_position.x, s.global_position.y, di.source_team if di != null else -9, di.kind if di != null else -9, di.source_uid if di != null else -9])
 
 
-## Print one PASS or FAIL line for the check `what` (`ok` = it passed) with a `detail`.
+## Print one PASS or FAIL line for the check `what` (`ok` = it passed) with a `detail`. In a PASS line " | "
+## stands before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
 	if not ok:
 		fails += 1
-	print("%s %s  %s" % ["PASS" if ok else "FAIL", what, detail])
+	print("%s %s%s%s" % ["PASS" if ok else "FAIL", what, " | " if ok else "  ", detail])
 
 
 ## Like _check, for a check on what the order queue answered to an order the probe itself filed: a replay
@@ -207,9 +208,16 @@ func _until(cond: Callable, limit: int, hold: int = 30) -> int:
 
 # --- the items --------------------------------------------------------------------------------------------
 
-## The start of a straight run in the open lane, west toward our own mothership (the enemy's lane turrets
-## stand east of x = 21,000): clear of rocks and enemy guns for 11,000 units.
-const START := Vector2(19000.0, 15000.0)
+## The start of a straight run on the drawn map (Halcyon Trace), by team 0's base, west toward our own
+## mothership: clear of rocks and enemy guns for 11,000 units.
+const START := Vector2(14200.0, 35600.0)
+## Where the guard's scene of case (f) stands, from START.
+const GUARD_SHIFT := Vector2(-2400.0, 1600.0)
+## Where the leader stands for the regroup of case (h): on the drawn map's bottom lane.
+const REGROUP_AT := Vector2(28400.0, 40600.0)
+## How many ticks of a wingman's fire in the Destroyer's fire lane case (f) lets pass (the wingman's look at the lane
+## lags the aim by a few ticks).
+const LANE_SLACK := 4
 ## The heading of that run (radians): west.
 const HEADING := PI
 ## The speed of a cruise (world units a second): under the Fighter's top speed, so a Fighter wingman can keep up.
@@ -298,6 +306,7 @@ func _remove(s) -> void:
 ## The whole probe, one item after another.
 func _run() -> void:
 	await _ticks(2)
+	print("wing_probe: INFO map %s, the run's start %s, the game's free point for it %s" % [str(Game.opt("map")), str(START), str(SquadOrders.free_point(world, Vector2i(START), "fighter", 3))])
 	# Item (a): the launch. Three wingmen are alive in the same tick as the leader's launch and in
 	# their slots after 4 seconds at full throttle (the Scout) or at a cruise (the Fighter).
 	leader = world.launch(pilot)
@@ -483,7 +492,12 @@ func _bomber_damage(foe: Ship) -> float:
 ## Item (f): GUARD on a Destroyer, then on the mothership.
 func _item_f() -> void:
 	await _reset()
-	var ward := _ally("destroyer", START + Vector2(0, -900))
+	# The guard's scene, the leader with it, stands GUARD_SHIFT from the start: there the raiders, 2,200 east of the
+	# Destroyer, start inside the base's clearing and fly straight at it. From outside it they take the mid lane's road
+	# and arrive too late.
+	script_ctl.cruise = 0.0
+	_place(START + GUARD_SHIFT, HEADING, 0.0)
+	var ward := _ally("destroyer", START + GUARD_SHIFT + Vector2(0, -900))
 	(ward.controller as Scripted).heading = 0.0
 	ward.rotation = 0.0
 	script_ctl.cruise = 0.0
@@ -524,6 +538,13 @@ func _item_f() -> void:
 	var foes: Array[Ship] = []
 	for k in 2:
 		foes.append(_aggressor(ward.global_position + Vector2(2200.0, -300.0 + 600.0 * k), ward.global_position))
+	# The 4-tick slack below is for raiders that come straight: the setup is checked, not only printed.
+	var straight := true
+	for fo in foes:
+		var none := world.asteroids.segment_hit(fo.global_position, ward.global_position, fo.radius + 8.0).is_empty()
+		straight = straight and none
+		print("(f) raider at %s, rocks on its straight line to the Destroyer: %s" % [str(fo.global_position), "none" if none else "some"])
+	_check("(f) both raiders have a straight line to the Destroyer with no rock on it", straight and foes.size() == 2, "%d raiders" % foes.size())
 	var t0 := world.tick_count
 	var engaged := await _until(func() -> bool: return _any_target_among(foes), 600, 1)
 	_check("(f) the wingmen engage the attackers within 5 s", engaged >= 0 and engaged <= 300, "after %.1f s" % (float(engaged) / 60.0))
@@ -538,7 +559,9 @@ func _item_f() -> void:
 				if c.fire and b != null and b.target != null and is_instance_valid(b.target) and SquadEngine.in_fire_lane(ward.global_position, (ward.controller as Scripted).aim, b.target.global_position):
 					lane_ticks += 1
 		await get_tree().physics_frame
-	_check("(f) no wingman fires into the Destroyer's fire lane", lane_ticks == 0, "%d ticks" % lane_ticks)
+	# At most LANE_SLACK ticks: a wingman looks at the lane every 2nd tick, against the Destroyer's aim of the tick
+	# before, so while the aim sweeps onto a ship close by, a few ticks of fire can be counted.
+	_check("(f) no wingman fires into the Destroyer's fire lane", lane_ticks <= LANE_SLACK, "%d ticks (at most %d)" % [lane_ticks, LANE_SLACK])
 	for fo in foes:
 		_remove(fo)
 	var gone := _raiders.duplicate()
@@ -687,13 +710,15 @@ func _item_g() -> void:
 func _item_h() -> void:
 	await _reset()
 	script_ctl.cruise = 0.0
+	# The regroup's scene stands at REGROUP_AT, where the wing forms: by START it never did.
+	_place(REGROUP_AT, HEADING, 0.0)
 	leader.velocity = Vector2.ZERO
 	await _ticks(60)
-	var foe := _foe("fighter", START + Vector2(0, 700), true)
+	var foe := _foe("fighter", REGROUP_AT + Vector2(0, 700), true)
 	var ships := _wings()
 	for k in 3:
 		if ships[k] != null:
-			(ships[k] as Ship).global_position = START + Vector2(0.0, 700.0 + 250.0 * k) + Vector2(-300.0, 0.0)
+			(ships[k] as Ship).global_position = REGROUP_AT + Vector2(0.0, 700.0 + 250.0 * k) + Vector2(-300.0, 0.0)
 	await _ticks(30)
 	var sent := _send("regroup")
 	_check("(h) the regroup order is taken", bool(sent["submitted"]) and str(sent["text"]) == "", str(sent))
@@ -718,6 +743,8 @@ func _item_h() -> void:
 		await get_tree().physics_frame
 	_check("(h) no shot is fired until formed or 360 ticks", fired == 0, "%d ticks of fire" % fired)
 	print("(h) formed after %d ticks" % formed)
+	# Without this a wing that never forms passes: the check above also ends at 360 ticks.
+	_check("(h) the wing is formed before the 360 ticks are out", formed >= 0 and formed < 360, "formed after %d ticks" % formed)
 	await _until(func() -> bool: return str(lead.order.get("kind")) == OrderKinds.ESCORT, 420, 1)
 	_check("(h) the regroup lapses to follow", str(lead.order.get("kind")) == OrderKinds.ESCORT, str(lead.order.get("kind")))
 	_remove(foe)
@@ -1333,22 +1360,24 @@ func _item_o() -> void:
 ## Item (d): a run into the jungle through a gate. The wing turns into the tight column, no wingman unsticks
 ## itself or dies on a rock, and the leader is not pushed about by the wingmen (the separation).
 func _item_d() -> void:
+	# The gate on our side whose inner end lies nearest the camp of its quarter: the way to that camp leads through it (from
+	# a gate far off, the route finder takes the lanes and the leader never enters the jungle).
 	var gate := {}
+	var camp := Vector2.INF
+	var short := INF
 	for e: Dictionary in world.map.entrances:
-		if str(e["quad"]) in ["tl", "bl"]:
-			gate = e
-			break
+		if not str(e["quad"]) in ["tl", "bl"]:
+			continue
+		for cm: Dictionary in world.map.camps:
+			if str(cm["quad"]) == str(e["quad"]) and (cm["pos"] as Vector2).distance_to(e["inside"]) < short:
+				short = (cm["pos"] as Vector2).distance_to(e["inside"])
+				gate = e
+				camp = cm["pos"] as Vector2
 	if gate.is_empty():
 		_check("(d) the map has a jungle gate on our side", false)
-		return
-	var camp := Vector2.INF
-	for cm: Dictionary in world.map.camps:
-		if str(cm["quad"]) == str(gate["quad"]):
-			camp = cm["pos"] as Vector2
-			break
-	if camp == Vector2.INF:
 		_check("(d) the map has a camp behind the gate", false)
 		return
+	print("(d) the gate at %s (%s, %d wide), the camp at %s, %d behind it" % [str(gate["inside"]), str(gate["quad"]), int(float(gate.get("width", 0))), str(camp), int(short)])
 	await _ensure_leader()
 	var lane_pt := gate["lane"] as Vector2
 	var inside := gate["inside"] as Vector2

@@ -103,7 +103,7 @@ func _run() -> void:
 		var level: String = r["level"]
 		fails += 1 if level == "fail" else 0
 		warns += 1 if level == "warn" else 0
-		print("%s %s %s" % [level.to_upper(), r["name"], r["detail"]])
+		print("%s %s%s%s" % [level.to_upper(), r["name"], " | " if level == "pass" else " ", r["detail"]])
 	# The verdict, a line for run_batch (it looks for "RESULT"), and the numbers.
 	print("map_check: %d failures" % fails)
 	print("map_check: %d warnings (WARN lines above)" % warns)

@@ -415,10 +415,26 @@ func target_hidden(ship: Ship, to: Vector2, of: int = 0) -> bool:
 	return _hid
 
 
-## Do this computer pilot's own limits allow a boost on the way to its goal: a booster, more than half the battery,
+## Do this computer pilot's own limits allow a boost on the way to its goal: a booster, energy (boost_energy()),
 ## more than `need` to go and no jungle? The key needs 3,500; the boost that starts by itself 2,000.
 static func boost_room(ship: Ship, left: float, in_jungle: bool, need := 3500.0) -> bool:
-	return ship.can_boost and ship.energy.fraction() > 0.5 and left > need and not in_jungle
+	return ship.can_boost and boost_energy(ship) and left > need and not in_jungle
+
+
+## Is there energy for a computer's boost: more than `battery_share` of the battery, or with energy pools more than the
+## rules' share of the MAIN pool with the engines' pool above its escape reserve (ShipFlight.escape_kept()), and no Vent
+## running (vent_bars_boost()).
+static func boost_energy(ship: Ship, battery_share := 0.5) -> bool:
+	var keep := float(PilotEnergyRules.POOLS["boost_main"]) if ship.pools != null else battery_share
+	var reserve_kept := ship.pools == null or ShipFlight.escape_kept(ship, 1.0 / 60.0)
+	return not vent_bars_boost(ship) and ship.main_energy().fraction() > keep and reserve_kept
+
+
+## Does a Vent keep a computer craft from boosting? Only with energy pools: while their Vent runs the main pool feeds
+## nothing, so a boost would drain the engines' own pool in under a second. (A battery ship's Vent is left to Ship.)
+## A fight's break turn does not ask: its getaway is worth the engines' pool.
+static func vent_bars_boost(ship: Ship) -> bool:
+	return ship.pools != null and ship.pools.venting
 
 
 ## Fly to a point and arrive slow (as in version 1 of the game): brake when
@@ -555,7 +571,11 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	var err := absf(Util.ang_diff(ship.rotation, aim))
 	var closing := ship.velocity.dot(dvec) / dist
 	var rev := maxf(_least(ship, 40.0), ship.f_brake)
-	var stop := closing * closing / (2.0 * rev) + maxf(closing, 0.0) * ship.f_brake_lag
+	# Braking pushes against the motion (as avoid_rocks() does): a ship that slides tail first brakes with its main engine.
+	var way := -1.0 if ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0 else 1.0
+	# With energy pools that engine's push can be weakened, so a tail-first stop counts on no more than it gives now.
+	var stop_push := minf(rev, ship.f_accel * ship.push_factor()) if ship.pools != null and way < 0.0 else rev
+	var stop := closing * closing / (2.0 * stop_push) + maxf(closing, 0.0) * ship.f_brake_lag
 	var left := p.distance_to(to) - arrive
 	# Step 5: thrust: full when lined up (within 0.6 rad), a little when
 	# half turned (within 1.4 rad), none otherwise. On the last leg, brake
@@ -563,8 +583,6 @@ func travel(ship: Ship, to: Vector2, arrive: float, may_replan := true) -> void:
 	# closing, else coast.
 	var fwd := 1.0 if err < 0.6 else (0.25 if err < 1.4 else 0.0)
 	if waypoint == to:
-		# Braking pushes against the motion (as avoid_rocks() does): a ship that slides tail first brakes with its main engine.
-		var way := -1.0 if ship.velocity.dot(Vector2.from_angle(ship.rotation)) < 0.0 else 1.0
 		if left < stop * 1.15 and closing > 50.0:
 			fwd = -1.0 * way
 		elif left < 0.0:
@@ -952,7 +970,8 @@ func _hold_for_group(ship: Ship, p: Vector2) -> void:
 		var v := ship.velocity
 		var sp := v.length()
 		if not near_enemy and sp > LINE_GROUP_MOVING:
-			var slowest := ship.f_max
+			# With energy pools a ship whose engines ran short has a lower top speed, and the group is held to that.
+			var slowest := ship.f_max if ship.pools == null else ship.f_max * ship.pools.speed_factor()
 			var sum := Vector2.ZERO
 			var n := 0
 			for u: Unit in world.ship_hash.query(p, LINE_GROUP_R, _group_scratch):
@@ -963,7 +982,7 @@ func _hold_for_group(ship: Ship, p: Vector2) -> void:
 				var osp := ov.length()
 				if osp <= LINE_GROUP_MOVING or v.dot(ov) < 0.70710678 * sp * osp:
 					continue
-				slowest = minf(slowest, o.f_max)
+				slowest = minf(slowest, o.f_max if o.pools == null else o.f_max * o.pools.speed_factor())
 				sum += o.global_position
 				n += 1
 			if n > 0:

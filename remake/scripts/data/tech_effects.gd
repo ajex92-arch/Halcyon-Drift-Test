@@ -64,6 +64,7 @@ const ROWS := {
 	"ms_ion": {"label": "Mothership ion lances", "kind": K_BONUS, "field": "ms_ion", "unit": ""},
 	"minion_buff": {"label": "Minion hull and damage", "kind": K_PERCENT, "field": "minion_buff", "unit": ""},
 	"wave_corvette": {"label": "Patrol Leaders in each free wave", "kind": K_BONUS, "field": "wave_corvettes", "unit": ""},
+	"wing_place": {"label": "Extra wingman places", "kind": K_BONUS, "field": "wing_places", "unit": ""},
 }
 
 
@@ -126,9 +127,14 @@ static func max_level(key: String, tier: String) -> int:
 	return n
 
 
-## The levels of class `tier` in words: "Drive 2 of 2 · Armor 0 of 0" (the most each the tree gives).
+## The levels of class `tier` in words: "Drive 2 of 2 · Armor 1 of 2" (the most each the tree gives). A part the tree
+## gives none of is left out (strike craft have no armour research).
 static func level_text(ts: TeamState, tier: String) -> String:
-	return "Drive %d of %d · Armor %d of %d" % [ts.drive_level(tier), max_level("drive", tier), ts.armor_level(tier), max_level("armor", tier)]
+	var parts := PackedStringArray()
+	for p: Array in [["Drive", ts.drive_level(tier), max_level("drive", tier)], ["Armor", ts.armor_level(tier), max_level("armor", tier)]]:
+		if int(p[2]) > 0:
+			parts.append("%s %d of %d" % p)
+	return " · ".join(parts)
 
 
 ## The player's word for ship class `tier`: the names of the hulls of that size, in the order the hangar lists them.

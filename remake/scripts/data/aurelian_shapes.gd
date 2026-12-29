@@ -1,10 +1,10 @@
 class_name AurelianShapes
 extends RefCounted
-## WHAT THIS IS: the drawings of the Aurelian pilot ships, the amber team: ten
+## WHAT THIS IS: the drawings of the Aurelian pilot ships, the amber team: twelve
 ## hulls with a steel, angular look (clean armour plates, glass canopies, engine
 ## nozzles, round turret sockets). Each hull is a list of named PIECES (its hull
 ## core, its wings, its engines and nozzles, its weapon mounts, the Bomber's
-## rear turret), so a part can be swapped for another one later. The tables are
+## rear turret and the Heavy Bomber's two), so a part can be swapped for another one later. The tables are
 ## only pictures: they change nothing in the game (sizes, hit circles and every
 ## number stay as they are in ships.gd).
 ##
@@ -123,10 +123,20 @@ const ATTACH := {
 		"flak_stbd": Vector2(3.429, 5.571),
 		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-18.8, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
 	},
+	"bomber_light": {
+		"m1": Vector2(18, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-12, 2.4), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"bomber_heavy": {
+		"m1": Vector2(18, 0),
+		"m2": Vector2(-8.4, 0),
+		"m3": Vector2(4.8, 0),
+		"util1": Vector2(0, 0), "engine": Vector2(-14, 4.5), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
 }
 
 
-## The ten pilot hulls: hull id -> shape (see the top of this file).
+## The twelve pilot hulls (the ten of Ships.ORDER, then the two bomber hulls): hull id -> shape (see the top of this file).
 const HULLS := {
 
 	"scout": {
@@ -831,5 +841,79 @@ const HULLS := {
 			},
 		],
 		"jet": [Vector2(-18.8, 0), Vector2(-6, 5.5)],
+	},
+	# The Light Bomber, "Shade Delta": a low flying wing of the darkest steel, two engines at the wing roots and a small one between them.
+	"bomber_light": {
+		"pieces": [
+			{"id": "core", "kind": "core", "shade": 1, "attach": Vector2(0, 0), "mirror": false,
+				"pts": [Vector2(16.5, 0), Vector2(15, 1.6), Vector2(10, 2.6), Vector2(4, 3), Vector2(-8, 3), Vector2(-10.5, 2), Vector2(-10.5, -2), Vector2(-8, -3), Vector2(4, -3), Vector2(10, -2.6), Vector2(15, -1.6)],
+				"marks": [{"kind": "dark", "pts": [Vector2(15, -0.8), Vector2(15, 0.8), Vector2(9.4, 1.1), Vector2(9.4, -1.1)]}, {"kind": "glass", "pts": [Vector2(5.8, 0), Vector2(4.4, 0.8), Vector2(2.2, 0.9), Vector2(1.6, 0), Vector2(2.2, -0.9), Vector2(4.4, -0.8)]}, {"kind": "line", "pts": [Vector2(-5.2, -2.95), Vector2(-5.2, 2.95)]}],},
+			{"id": "wing", "kind": "wing", "shade": 0, "attach": Vector2(0, 3), "mirror": true,
+				"pts": [Vector2(6, -0.6), Vector2(6, 0), Vector2(-5, 4.2), Vector2(-9, 4.2), Vector2(-6.5, 1.6), Vector2(-10, 0), Vector2(-10, -0.6)],
+				"marks": [{"kind": "stripe", "pts": [Vector2(-4, 3.5), Vector2(-4.9, 3.95), Vector2(-5.9, 3.95), Vector2(-5, 3.5)]}, {"kind": "line", "pts": [Vector2(2, 0.4), Vector2(-7, 3.4)]}],},
+			{"id": "nacelle", "kind": "engine", "shade": 0, "attach": Vector2(0, 2.4), "mirror": true,
+				"pts": [Vector2(4, 0), Vector2(3, -0.8), Vector2(-11.5, -0.8), Vector2(-12, -0.3), Vector2(-12, 0.3), Vector2(-11.5, 0.8), Vector2(3, 0.8)],
+				"nozzles": [Vector3(-12, 0, 0.75)],
+				"marks": [{"kind": "line", "pts": [Vector2(2.5, -0.75), Vector2(2.5, 0.75)]}],},
+			{"id": "engine", "kind": "engine", "shade": 0, "attach": Vector2(-10.2, 0), "mirror": false,
+				"pts": [Vector2(1, -1), Vector2(-1.2, -0.8), Vector2(-1.2, 0.8), Vector2(1, 1)],
+				"nozzles": [Vector3(-1, 0, 0.6)],},
+			{"id": "armour", "kind": "module", "shade": 2, "attach": Vector2(7.6, 0), "mirror": false,
+				"pts": [Vector2(0.6, -2.4), Vector2(0.6, 2.4), Vector2(-0.6, 2.5), Vector2(-0.6, -2.5)],},
+			{"id": "act", "kind": "module", "shade": 0, "attach": Vector2(-0.6, 0), "mirror": false,
+				"pts": [Vector2(0.8, -0.8), Vector2(0.8, 0.8), Vector2(-0.8, 0.8), Vector2(-0.8, -0.8)],},
+			{"id": "reactor", "kind": "module", "shade": 2, "attach": Vector2(-3.3, 0), "mirror": false,
+				"pts": [Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)],
+				"marks": [{"kind": "glass", "pts": [Vector2(0.45, -0.45), Vector2(0.45, 0.45), Vector2(-0.45, 0.45), Vector2(-0.45, -0.45)]}],},
+			{"id": "shield", "kind": "module", "shade": 2, "attach": Vector2(-7.4, 0), "mirror": false,
+				"pts": [Vector2(1, 0), Vector2(0, 0.9), Vector2(-1, 0), Vector2(0, -0.9)],},
+			{"id": "u1", "kind": "module", "shade": 2, "attach": Vector2(-3.5, 5), "mirror": false,
+				"pts": [Vector2(1, -0.5), Vector2(1, 0.5), Vector2(-1, 0.5), Vector2(-1, -0.5)],},
+			{"id": "u2", "kind": "module", "shade": 2, "attach": Vector2(-3.5, -5), "mirror": false,
+				"pts": [Vector2(1, -0.5), Vector2(1, 0.5), Vector2(-1, 0.5), Vector2(-1, -0.5)],},
+			{"id": "bay", "kind": "mount", "shade": 2, "attach": Vector2(18, 0), "mirror": false, "weapon": "lancet",
+				"pts": [Vector2(1, 0), Vector2(0.2, 0.45), Vector2(-4.4, 0.6), Vector2(-4.4, -0.6), Vector2(0.2, -0.45)],},
+		],
+		"jet": [Vector2(-11.4, 0), Vector2(-12, 2.4)],
+	},
+	# The Heavy Bomber, "Long Keel": the Bomber on a longer keel, five warhead tips abreast on a flat-faced launcher. Its two turret
+	# sockets stand where the hull's two guns are (ships.gd), so the cockpit window sits behind the front one.
+	"bomber_heavy": {
+		"pieces": [
+			{"id": "wing", "kind": "wing", "shade": 2, "attach": Vector2(-1, 4.6), "mirror": true,
+				"pts": [Vector2(8, -1.4), Vector2(6, 2.1), Vector2(0.5, 2.1), Vector2(-7, 0), Vector2(-7, -1.4)],
+				"marks": [{"kind": "stripe", "pts": [Vector2(7.6, -0.9), Vector2(5.8, 1.7), Vector2(4.9, 1.7), Vector2(6.6, -0.9)]}, {"kind": "light", "pts": [Vector2(5.48, 1.66), Vector2(5.92, 1.66), Vector2(5.92, 2.1), Vector2(5.48, 2.1)]}]},
+			{"id": "engine", "kind": "engine", "shade": 0, "attach": Vector2(-1.5, 4.5), "mirror": true,
+				"pts": [Vector2(10.5, 0), Vector2(9.5, -0.9), Vector2(-12, -0.9), Vector2(-12.5, -0.35), Vector2(-12.5, 0.35), Vector2(-12, 0.9), Vector2(9.5, 0.9)],
+				"nozzles": [Vector3(-12.5, 0, 1.1)]},
+			{"id": "core", "kind": "core", "shade": 1, "attach": Vector2(0, 0), "mirror": false,
+				"pts": [Vector2(17, 0), Vector2(15, 1.7), Vector2(10.5, 3.1), Vector2(3, 3.6), Vector2(-8, 3.6), Vector2(-12, 3), Vector2(-13.5, 1.8), Vector2(-13.5, 0), Vector2(-13.5, -1.8), Vector2(-12, -3), Vector2(-8, -3.6), Vector2(3, -3.6), Vector2(10.5, -3.1), Vector2(15, -1.7)],
+				"marks": [{"kind": "dark", "pts": [Vector2(15.5, -1.3), Vector2(15.5, 1.3), Vector2(9, 1.8), Vector2(9, -1.8)]}, {"kind": "glass", "pts": [Vector2(3.2, 0), Vector2(1.7, 1.1), Vector2(-1.3, 1.4), Vector2(-2, 0), Vector2(-1.3, -1.4), Vector2(1.7, -1.1)]}, {"kind": "line", "pts": [Vector2(-7, -3.6), Vector2(-7, 3.6)]}, {"kind": "line", "pts": [Vector2(3.4, -3.6), Vector2(3.4, 3.6)]}]},
+			{"id": "armour", "kind": "module", "shade": 2, "attach": Vector2(9, 3), "mirror": true,
+				"pts": [Vector2(4, -0.9), Vector2(2.6, 0.75), Vector2(-4.5, 0.75), Vector2(-4.5, -0.9)],
+				"marks": [{"kind": "line", "pts": [Vector2(-2, -0.8), Vector2(-2, 0.7)]}]},
+			{"id": "reactor", "kind": "module", "shade": 2, "attach": Vector2(-5, 0), "mirror": false,
+				"pts": [Vector2(1.5, -1.6), Vector2(1.5, 1.6), Vector2(-1.5, 1.6), Vector2(-1.5, -1.6)],
+				"marks": [{"kind": "dark", "pts": [Vector2(0.9, 0.5), Vector2(0.9, 0.9), Vector2(-0.9, 0.9), Vector2(-0.9, 0.5)]}, {"kind": "dark", "pts": [Vector2(0.9, -0.9), Vector2(0.9, -0.5), Vector2(-0.9, -0.5), Vector2(-0.9, -0.9)]}]},
+			{"id": "shield", "kind": "module", "shade": 2, "attach": Vector2(-5, 2.7), "mirror": true,
+				"pts": [Vector2(0.6, 0), Vector2(0.3, 0.52), Vector2(-0.3, 0.52), Vector2(-0.6, 0), Vector2(-0.3, -0.52), Vector2(0.3, -0.52)],
+				"marks": [{"kind": "glass", "pts": [Vector2(0.35, 0), Vector2(0.175, 0.303), Vector2(-0.175, 0.303), Vector2(-0.35, 0), Vector2(-0.175, -0.303), Vector2(0.175, -0.303)]}]},
+			{"id": "u1", "kind": "module", "shade": 0, "attach": Vector2(-11.6, 0), "mirror": false,
+				"pts": [Vector2(0.7, -0.9), Vector2(0.7, 0.9), Vector2(-0.7, 0.9), Vector2(-0.7, -0.9)],
+				"marks": [{"kind": "light", "pts": [Vector2(0.2, -0.2), Vector2(0.2, 0.2), Vector2(-0.2, 0.2), Vector2(-0.2, -0.2)]}]},
+			{"id": "dorsal", "kind": "mount", "shade": 0, "attach": Vector2(4.8, 0), "mirror": false, "weapon": "tail_gun",
+				"pts": [Vector2(1.239, 0.513), Vector2(0.513, 1.239), Vector2(-0.513, 1.239), Vector2(-1.239, 0.513), Vector2(-1.239, -0.513), Vector2(-0.513, -1.239), Vector2(0.513, -1.239), Vector2(1.239, -0.513)],
+				"marks": [{"kind": "dark", "pts": [Vector2(0.955, 0.396), Vector2(0.396, 0.955), Vector2(-0.396, 0.955), Vector2(-0.955, 0.396), Vector2(-0.955, -0.396), Vector2(-0.396, -0.955), Vector2(0.396, -0.955), Vector2(0.955, -0.396)]}]},
+			{"id": "tail", "kind": "rear_turret", "shade": 0, "attach": Vector2(-8.4, 0), "mirror": false, "weapon": "tail_gun",
+				"pts": [Vector2(1.239, 0.513), Vector2(0.513, 1.239), Vector2(-0.513, 1.239), Vector2(-1.239, 0.513), Vector2(-1.239, -0.513), Vector2(-0.513, -1.239), Vector2(0.513, -1.239), Vector2(1.239, -0.513)],
+				"marks": [{"kind": "dark", "pts": [Vector2(0.955, 0.396), Vector2(0.396, 0.955), Vector2(-0.396, 0.955), Vector2(-0.955, 0.396), Vector2(-0.955, -0.396), Vector2(-0.396, -0.955), Vector2(0.396, -0.955), Vector2(0.955, -0.396)]}]},
+			{"id": "bay", "kind": "mount", "shade": 2, "attach": Vector2(17.4, 0), "mirror": false, "weapon": "heavy_salvo",
+				"pts": [Vector2(1.2, 1.9), Vector2(-3.2, 2.3), Vector2(-3.2, -2.3), Vector2(1.2, -1.9)],
+				"marks": [{"kind": "line", "pts": [Vector2(-2.6, -2.2), Vector2(-2.6, 2.2)]}, {"kind": "warhead", "pts": [Vector2(1.05, -1.44), Vector2(0.75, -1.14), Vector2(0.45, -1.44), Vector2(0.75, -1.74)]}, {"kind": "warhead", "pts": [Vector2(1.05, -0.72), Vector2(0.75, -0.42), Vector2(0.45, -0.72), Vector2(0.75, -1.02)]}, {"kind": "warhead", "pts": [Vector2(1.05, 0), Vector2(0.75, 0.3), Vector2(0.45, 0), Vector2(0.75, -0.3)]}, {"kind": "warhead", "pts": [Vector2(1.05, 0.72), Vector2(0.75, 1.02), Vector2(0.45, 0.72), Vector2(0.75, 0.42)]}, {"kind": "warhead", "pts": [Vector2(1.05, 1.44), Vector2(0.75, 1.74), Vector2(0.45, 1.44), Vector2(0.75, 1.14)]}]},
+			{"id": "act", "kind": "module", "shade": 0, "attach": Vector2(12.2, 0), "mirror": false,
+				"pts": [Vector2(0.9, 0), Vector2(0, 0.55), Vector2(-0.9, 0), Vector2(0, -0.55)],
+				"marks": [{"kind": "glass", "pts": [Vector2(0.7, 0), Vector2(0, 0.4), Vector2(-0.7, 0), Vector2(0, -0.4)]}]},
+		],
+		"jet": [Vector2(-14, 0), Vector2(-3.5, 4.5)],
 	},
 }

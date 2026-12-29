@@ -13,12 +13,25 @@ extends Node
 ## "squad_check: <n> checks, <k> failures" and, only when k is 0, "squad_check: 0 failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=squad_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --map=trace --test=squad_check
+## The cases stand at fixed places of the drawn map (Halcyon Trace).
 ##
 ## WHO USES IT: main.gd loads it for --test=squad_check; the lead's check list runs it.
 
 ## One tick, in seconds.
 const DT := 1.0 / 60.0
+## The most ticks the squad brain may take to settle on the 6,000-unit Move: 1.5 times the 655 the stand-in took.
+const SETTLE_MAX := 982
+## The place most cases start from: open ground in team 0's base on the drawn map, clear from 6,000 west of it to
+## 9,000 east, and far enough from either team's turrets for every ship and enemy the cases put there.
+const P_OPEN := Vector2(7400.0, 35200.0)
+## A point on the top lane of the drawn map (for the cases that click a lane band).
+const ON_TOP := Vector2(20000.0, 3770.0)
+## A point on its bottom lane.
+const ON_BOT := Vector2(31000.0, 40830.0)
+## The three fixed routes' ends: 8,500 east of P_OPEN, a place on the top lane and one on the bottom lane, each
+## about 11,000 away past the jungle's rocks.
+const ROUTE_ENDS: Array[Vector2] = [Vector2(15900.0, 35200.0), Vector2(3840.0, 24000.0), Vector2(18000.0, 40830.0)]
 
 ## The running match (set by setup()).
 var world: World
@@ -72,6 +85,9 @@ func _physics_process(_dt: float) -> void:
 
 ## Every group, then the result.
 func _run() -> void:
+	print("squad_check: INFO map %s, open spot %s, the game's free point for it %s" % [str(Game.opt("map")), str(P_OPEN), str(SquadOrders.free_point(world, Vector2i(P_OPEN), "fighter", 3))])
+	for at: Vector2 in ROUTE_ENDS + ([ON_TOP, ON_BOT] as Array[Vector2]):
+		print("squad_check: INFO place %s, the game's free point for it %s" % [str(at), str(SquadOrders.free_point(world, Vector2i(at), "fighter", 3))])
 	await _cases_item1()
 	await _cases_item2()
 	await _cases_tables()
@@ -221,9 +237,9 @@ func _ms0() -> Vector2:
 	return world.mothership(0).global_position
 
 
-## A clear starting place on the mid lane and a point 6,000 units east of it.
+## A clear starting place, with open ground 6,000 units east of it.
 func _lane_start() -> Vector2:
-	return Vector2(8000.0, 15600.0)
+	return P_OPEN
 
 
 ## Run a Move of a fresh squadron of three fighters over 6,000 units; returns the tick the ships were settled
@@ -319,7 +335,9 @@ func _cases_item1() -> void:
 	var t_old := await _move_settle(false, 3000)
 	var t_new := await _move_settle(true, 3000)
 	print("squad_check: INFO settle ticks stand-in %d, squad brain %d" % [t_old, t_new])
-	_check("item1 settle: the squadron settles on a 6,000-unit Move within 1.5 times the stand-in's time", _built() and t_old > 0 and t_new > 0 and float(t_new) <= 1.5 * float(t_old), "stand-in %d, new %d" % [t_old, t_new])
+	# (And at most SETTLE_MAX ticks: on the drawn map the stand-in takes about twice its old time, which would let a
+	# squad brain up to three times slower pass.)
+	_check("item1 settle: the squadron settles on a 6,000-unit Move within 1.5 times the stand-in's time", _built() and t_old > 0 and t_new > 0 and float(t_new) <= 1.5 * float(t_old) and t_new <= SETTLE_MAX, "stand-in %d, new %d" % [t_old, t_new])
 	if _built():
 		_reset()
 		sq = _spawn(0, "fighter", 3, start)
@@ -336,10 +354,10 @@ func _cases_item1() -> void:
 	await _cases_item1_fight()
 
 
-## A squadron over three fixed routes (the three lane corners, through the jungle between them) ends near its point: none stuck in
+## A squadron over three fixed routes (ROUTE_ENDS, past the jungle's rocks) ends near its point: none stuck in
 ## rocks. A route that fails is flown again by the stand-in, and both ends are printed.
 func _cases_item1_routes() -> void:
-	var points: Array[Vector2] = [Vector2(16500.0, 15600.0), Vector2(8200.0, 4200.0), Vector2(8200.0, 27000.0)]
+	var points: Array[Vector2] = ROUTE_ENDS
 	var ok_all := _built()
 	var detail := ""
 	for k in points.size():
@@ -855,7 +873,7 @@ func _cases_item2_failure() -> void:
 	var corner := Vector2(200.0, 200.0)
 	_check("item2 goal points: a click snaps to a named thing inside 1,500 and not outside",
 		GP.snap(world, nd + Vector2(1400.0, 0.0)) == Order.point(nd) and GP.snap(world, corner) == Order.point(corner))
-	_check("item2 goal points: lane_at names the lane band under a point", GP.lane_at(world, Vector2(20000.0, 4200.0)) == "top" and GP.lane_at(world, Vector2(31000.0, 27000.0)) == "bot" and GP.lane_at(world, corner) == "")
+	_check("item2 goal points: lane_at names the lane band under a point", GP.lane_at(world, ON_TOP) == "top" and GP.lane_at(world, ON_BOT) == "bot" and GP.lane_at(world, corner) == "")
 	# The positive control: a Move goes where it is told (item 1 holds the long version).
 	_reset()
 	sq = _spawn(0, "fighter", 3, P)
@@ -1048,7 +1066,7 @@ func _cases_item5() -> void:
 	RSO.escort_at(ov, friend.global_position)
 	await _ticks(3)
 	_check("item5 cells: Escort sends a goal on a friendly ship", str(sq.goal.get("kind", "")) == OrderKinds.ESCORT and int(sq.goal.get("target", 0)) == friend.uid, str(sq.goal))
-	RSO.push_at(ov, Vector2(20000.0, 4200.0))
+	RSO.push_at(ov, ON_TOP)
 	await _ticks(3)
 	_check("item5 cells: Push lane sends a goal on the lane band under the click", str(sq.goal.get("kind", "")) == OrderKinds.PUSH_LANE and str(sq.goal.get("target", "")) == "top", str(sq.goal))
 	RSO.merge_at(ov, host_ship.global_position)
@@ -1064,7 +1082,7 @@ func _cases_item5() -> void:
 	RSO.goal_at(ov, friend.global_position)
 	await _ticks(3)
 	var g_escort := str(sq.goal.get("kind", "")) == OrderKinds.ESCORT
-	RSO.goal_at(ov, Vector2(31000.0, 27000.0))
+	RSO.goal_at(ov, ON_BOT)
 	await _ticks(3)
 	var g_push := str(sq.goal.get("kind", "")) == OrderKinds.PUSH_LANE and str(sq.goal.get("target", "")) == "bot"
 	RSO.goal_at(ov, Vector2(200.0, 200.0))
@@ -1095,7 +1113,7 @@ func _cases_item5() -> void:
 	var w1 := FieldOrders.give(world, "defend", [sq.id], click)
 	await _ticks(3)
 	var d_ok: bool = w1 == "" and str(sq.goal.get("kind", "")) == OrderKinds.DEFEND and sq.goal.get("target") == GP.snap(world, click)
-	var w2 := FieldOrders.give(world, "push", [sq.id], Vector2(20000.0, 4200.0))
+	var w2 := FieldOrders.give(world, "push", [sq.id], ON_TOP)
 	await _ticks(3)
 	var p_ok := w2 == "" and str(sq.goal.get("kind", "")) == OrderKinds.PUSH_LANE and str(sq.goal.get("target", "")) == "top"
 	var w3 := FieldOrders.give(world, "push", [sq.id], Vector2(200.0, 200.0))

@@ -357,28 +357,73 @@ func deploy_bay(team: int, point: Vector2) -> String:
 	return _done(o, "")
 
 
-## Why a ward can't be placed at `point` right now, or "" if it can. (A
-## ward is a small drone that flies to the spot, anchors and keeps watch so
-## the team can see there.) The price is not checked here.
-func ward_blocker(team: int, point: Vector2) -> String:
+## Why a ward can't be placed at `point` right now by `placed_by`
+## (Ward.BY_*), or "" if it can. (A ward is a small drone that flies to the
+## spot, anchors and keeps watch so the team can see there.) The price is not
+## checked here.
+func ward_blocker(team: int, point: Vector2, placed_by := Ward.BY_ADMIRAL) -> String:
 	# Rule 1: only where our team can see right now.
 	if not world.vision.is_visible(team, point):
 		return "Wards can only go where your team can see right now"
 	# Rule 2: not inside an asteroid (checked with a 20-unit radius).
 	if world.asteroids.blocked(point, 20.0):
 		return "That spot is inside an asteroid"
+	# Rule 3: at the team limit, one of our wards must make room.
+	if not bool(ward_room(team, placed_by)["ok"]):
+		return "Team limit reached for wards"  # refusal text (DRAFT words)
 	return ""
 
 
-## Place a ward at `point`. Costs 75 credits (Structures.WARD "cost"). A
-## team may have 6 at once (Structures.WARD "max_per_team"): placing one
-## more quietly removes our oldest ward.
-func place_ward(team: int, point: Vector2) -> String:
-	var o := _order(team, OrderKinds.WARD, {}, "point", point)
+## Is there room for one more ward of `team` placed by `placed_by`
+## (Ward.BY_*), and which ward makes it? The one place of the share rule.
+## Returns {"ok": bool, "retire": Ward or null}. Under the limit
+## (Structures.WARD "max_per_team") nothing retires. At the limit the oldest
+## (by placed_at) of these makes room: for a pilot, the pilots' wards; for the
+## Admiral, the wards that are not a pilot's, or the pilots' when all are
+## theirs; for the automatic spending, the wards that are not a pilot's. With
+## none of them there is no room.
+func ward_room(team: int, placed_by: int) -> Dictionary:
+	var mine: Array = []
+	for w in world.wards:
+		if w.team == team and w.alive:
+			mine.append(w)
+	if mine.size() < int(Structures.WARD["max_per_team"]):
+		return {"ok": true, "retire": null}
+	var pilots := placed_by == Ward.BY_PILOT
+	var from := mine.filter(func(w): return (w.placed_by == Ward.BY_PILOT) == pilots)
+	if from.is_empty() and placed_by == Ward.BY_ADMIRAL:
+		from = mine
+	if from.is_empty():
+		return {"ok": false, "retire": null}
+	from.sort_custom(func(a, b): return a.placed_at < b.placed_at)
+	return {"ok": true, "retire": from[0]}
+
+
+## Retire the ward `room` names and launch one to `point` for `placed_by`.
+## `room` is ward_room()'s answer from this same tick; with "ok" false nothing
+## happens. No check and no price here.
+func launch_ward(team: int, point: Vector2, placed_by: int, room: Dictionary) -> void:
+	if not bool(room["ok"]):
+		return
+	# The one that makes room is simply removed, with no bounty (reward) for
+	# anyone.
+	if room["retire"] != null:
+		world.combat.kill_silently(room["retire"])
+	world.spawn_ward(team, point, placed_by)
+
+
+## Place a ward at `point` for `placed_by` (Ward.BY_*). Costs 75 credits
+## (Structures.WARD "cost"). A team may have 6 at once (Structures.WARD
+## "max_per_team"): one more quietly removes one of ours, picked by
+## ward_room(), or is refused when it picks none.
+func place_ward(team: int, point: Vector2, placed_by := Ward.BY_ADMIRAL) -> String:
+	# The automatic spending's order names it: a replay carries the computer's orders out from their log lines.
+	var named := {"by": placed_by} if placed_by == Ward.BY_AUTO else {}
+	var o := _order(team, OrderKinds.WARD, named, "point", point)
 	if o.is_empty():
 		return _early
 	# Rule 1: allowed?
-	var b := ward_blocker(team, point)
+	var b := ward_blocker(team, point, placed_by)
 	if b != "":
 		return _done(o, b)
 	# Rule 2: pay for it.
@@ -386,17 +431,8 @@ func place_ward(team: int, point: Vector2) -> String:
 	var ts := world.teams[team]
 	if not ts.spend(cost):
 		return _done(o, "Not enough team funds (%d short)" % int(ceil(cost - ts.treasury)))
-	# Over the cap: the oldest ward (earliest placed_at) shuts down. It is
-	# simply removed, with no bounty (reward) for anyone.
-	var mine: Array = []
-	for w in world.wards:
-		if w.team == team and w.alive:
-			mine.append(w)
-	if mine.size() >= int(Structures.WARD["max_per_team"]):
-		mine.sort_custom(func(a, b): return a.placed_at < b.placed_at)
-		world.combat.kill_silently(mine[0])
-	# Launch the new one.
-	world.spawn_ward(team, point)
+	# Launch it, making room if the team is at the limit.
+	launch_ward(team, point, placed_by, ward_room(team, placed_by))
 	return _done(o, "")
 
 

@@ -165,7 +165,7 @@ func tick(_dt: float) -> void:
 		_sent_remembered = true
 		# The toggles the player left on come back as orders (so the order log holds them), unless
 		# a recording is being replayed: its log already has them.
-		if not world.orders.replaying:
+		if not world.orders.playing_back():
 			if Game.practice_frozen:
 				PracticeOrders.send(world, PracticeSwitches.FREEZE, 1)
 			if Game.practice_no_cd:

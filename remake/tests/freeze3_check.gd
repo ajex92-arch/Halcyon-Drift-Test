@@ -79,7 +79,11 @@ func _run() -> void:
 	_first_order_case()
 	_untouched_case()
 	_taken_back_case()
+	# a6 needs a Deputy that holds the person's squadron: the rule before "deputy_own".
+	var own: Variant = Game.variants.get("deputy_own", "")
+	Game.variants["deputy_own"] = "off"
 	_stuck_case()
+	Game.variants["deputy_own"] = own
 	_resumed_case()
 	_refusal_case()
 	_tip_cases()

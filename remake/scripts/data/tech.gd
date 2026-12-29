@@ -33,13 +33,17 @@ extends RefCounted
 ##             a whole chain can be queued in one go (a list of ids)
 ##   req_fac   (only a few items) extra facilities it needs
 ##   effect    what it gives once finished (see below)
+##   switch    (only the wing research) the rule variant that must be "on" for the team: while it is off the row is
+##             not part of the match (TeamTech.hidden(): no card, no order, not in the computer's list)
+##   open_at   (only a few items) the match time [seconds] before which it may not be queued, an unlocked
+##             Admiral's neither (TeamTech.gate_blocker())
 ##
 ## A tech's `effect` dictionary is applied by TeamState.apply_effect():
 ##   unlock_ship:id  drive:tier  armor:tier  fan_gain  torp_hp  scout_emp  repair_bays
 ##   bay_drones  bay_defenses  drone_armor  mining_capacity  stipend
 ##   turret_torp  turret_armor  team_range  ward_upgrade
 ##   ms_hull  ms_shield  ms_pd  ms_flak  ms_heavy  ms_ion
-##   minion_buff  wave_corvette
+##   minion_buff  wave_corvette  wing_place
 ## Tiers: "small", "medium", "large", "capital".
 ## (The real code is TeamTech.apply_effect(). Bonuses add up when two
 ## research items give the same key.) What each key means:
@@ -75,6 +79,8 @@ extends RefCounted
 ##                    --variant=escort_wing:upgrade the first Patrol Leader
 ##                    of each lane's wave is upgraded instead; see
 ##                    EscortWingFeature)
+##   wing_place       one more place for a wingman in every pilot's wing (+1 each; Squads.wing_slots(), only while
+##                    the wing_shop switch is on)
 ##
 ## A research item's description for players is read through blurb(), so
 ## a feature module may replace it for one match (as escort_wing does).
@@ -134,6 +140,9 @@ const TECHS := {
 	"torpedoArmor": {"label": "Armoured Torpedoes", "column": "fighter", "req": ["improvedBombs"], "cost": 450.0, "time": 25.0, "effect": {"torp_hp": 0.5}, "blurb": "Bomber torpedoes take 50% more to shoot down."},
 	"fighterDrive1": {"label": "Fighter Drive 1", "column": "fighter", "req": [], "cost": 350.0, "time": 20.0, "effect": {"drive": "small"}, "blurb": "Strike craft: +8% top speed, +6% acceleration."},
 	"fighterDrive2": {"label": "Fighter Drive 2", "column": "fighter", "req": ["fighterDrive1"], "cost": 600.0, "time": 30.0, "effect": {"drive": "small"}, "blurb": "Strike craft: another +8% top speed, +6% acceleration."},
+	# The wing shop's research (stage 4 part 2): prices, times and clock gates are first proposals until the designer's word.
+	"wingCommand1": {"label": "Wing Command I", "column": "fighter", "req": [], "cost": 300.0, "time": 60.0, "effect": {"wing_place": 1}, "blurb": "A pilot may have 2 wingmen.", "switch": "wing_shop", "open_at": 420.0},
+	"wingCommand2": {"label": "Wing Command II", "column": "fighter", "req": ["wingCommand1"], "cost": 600.0, "time": 90.0, "effect": {"wing_place": 1}, "blurb": "A pilot may have 3 wingmen.", "switch": "wing_shop", "open_at": 990.0},
 	# General column (Research Module).
 	"corvetteChassis": {"label": "Corvette Chassis", "column": "research", "req": [], "cost": 600.0, "time": 45.0, "effect": {}, "blurb": "Lets the mothership build the Corvette Facility."},
 	"frigateChassis": {"label": "Frigate Chassis", "column": "research", "req": ["corvetteChassis"], "cost": 900.0, "time": 60.0, "effect": {}, "blurb": "Lets the mothership build the Frigate Facility."},
@@ -197,7 +206,7 @@ const TECHS := {
 ## Every research id, in the order the board lists them (the board then
 ## sorts them into their columns), so an item sits below what it needs.
 const ORDER := [
-	"lancetTorps", "fusionBombs", "improvedBombs", "torpedoArmor", "lanceBeams", "scoutEmp", "fighterDrive1", "fighterDrive2",
+	"lancetTorps", "fusionBombs", "improvedBombs", "torpedoArmor", "lanceBeams", "scoutEmp", "fighterDrive1", "fighterDrive2", "wingCommand1", "wingCommand2",
 	"corvetteChassis", "frigateChassis", "repairBays", "repairDrones2", "repairDrones3", "repairDrones4", "bayDefenses",
 	"droneArmor1", "droneArmor2", "improvedMining", "pilotStipend",
 	"commandSystems", "corvetteDrive1", "corvetteDrive2", "corvetteArmor1", "corvetteArmor2",

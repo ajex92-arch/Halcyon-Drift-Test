@@ -99,6 +99,16 @@ static func pick_target(m: WeaponMount, r: float) -> void:
 			m.target_torp = far
 
 
+## For a point defense mount `m` held by Hold fire whose look found a ship: mark the nearest enemy torpedo within `r`,
+## if there is one (no random number is drawn).
+static func pick_torpedo(m: WeaponMount, r: float) -> void:
+	var w := m.owner.world
+	if w == null:
+		return
+	var swing: WeaponMount = m if m.arc < PI - 0.01 else null
+	m.target_torp = w.projectiles.nearest_enemy_torp(m.world_pos(), r, m.owner.team, swing)
+
+
 ## Where mount `m` should aim this tick, or Vector2(INF, INF) for "nothing
 ## to shoot". INF ("infinity") is a special number bigger than any other,
 ## used here as a "no answer" marker. Rounds take time to fly, so we aim at

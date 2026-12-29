@@ -124,11 +124,13 @@ static func minion_places(w: World, team: int, lane: String) -> Array:
 ## (AdmiralPosture.clear_of_reach, the fleet's own rule). With no wave out it is our foremost turret or post on
 ## the lane (the squadron waits for a wave); with no enemy structure left on the lane it is the lane's far
 ## end, kept SquadronRules.MOTHERSHIP_KEEP clear of where the team knows the enemy mothership (TeamState.known_ems).
-static func push_point(w: World, team: int, lane: String) -> Vector2:
+## `seen_foes`, when given, is taken for the places of the enemy's turrets and post instead of the live ones: only the order
+## previews give it (StructureMemory.lane_foes), so that they show what the screen remembers; the squadrons use the live ones.
+static func push_point(w: World, team: int, lane: String, seen_foes: Variant = null) -> Vector2:
 	var enemy := Rules.enemy_of(team)
 	var pts := lane_line(team, lane)
 	var total := Util.polyline_length(pts)
-	var foes := lane_structures(w, enemy, lane)
+	var foes: Array = lane_structures(w, enemy, lane) if seen_foes == null else seen_foes
 	var fs := front_s(w, team, lane)
 	if fs < 0.0:
 		return lane_anchor(w, team, lane)

@@ -13,7 +13,7 @@ extends Node
 ## the gains, and the last lines are "speed5a_check: <n> checks, <k> failures" and, only when k is 0, "speed5a_check: 0 failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --map=standard --test=speed5a_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --map=trace --test=speed5a_check
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --force-hud --seed=7 --test=speed5a_check
 ##
 ## WHO USES IT: main.gd loads it for --test=speed5a_check.

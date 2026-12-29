@@ -20,6 +20,9 @@ extends Node
 ##      (quietly, at 200 s), stands friendly minions at two of the lost sites,
 ##      compares the order with the count, and then looks at whether the
 ##      admiral buys the sites back.
+##   5. A shared node is left out of that order: at the time of check 3 one own ore
+##      field of each team is made shared for one call (tests/lib/shared_site.gd)
+##      and put back.
 ## Prints PASS / FAIL lines.
 ##
 ## HOW IT WORKS: _physics_process() runs numbered steps (`step`) by the match
@@ -98,6 +101,8 @@ const REBUY_WINDOW := 20.0
 ## A unit this close (world units) to the edge of that disc is "on the edge":
 ## the spatial hash can be a few units behind, so such a sample is skipped.
 const EDGE_BAND := 60.0
+## Check 5 makes a shared node with this.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 
 ## The running match (set by setup()).
 var world: World
@@ -180,6 +185,7 @@ func _physics_process(_dt: float) -> void:
 		2:
 			if world.time >= T_SECOND_OPENING:
 				_check_second_opening_blocked()
+				_check_shared_left_out()
 				step = 3
 		3:
 			if world.time >= T_END:
@@ -207,7 +213,10 @@ func _rebuy_step() -> void:
 func _check(what: String, ok: bool, detail: String) -> void:
 	if not ok:
 		fails += 1
-	print("%s %s %s" % ["PASS" if ok else "FAIL", what, detail])
+	if ok:
+		print("PASS %s | %s" % [what, detail])
+	else:
+		print("FAIL %s %s" % [what, detail])
 
 
 ## One rally sample: note which rally seats are not plainly doing the opening
@@ -288,6 +297,26 @@ func _check_second_opening_blocked() -> void:
 		var active := victim.goals.opening_active()
 		_check("no second opening (team %d)" % team, noted and front < 0.0 and not active and victim.opening_done,
 				"first mid wave noted: %s, front after the kills: %.0f, opening active again: %s" % [ts.first_wave_at.get("mid", "no"), front, active])
+
+
+## Check 5: one own ore field of each team, made shared for one call of the builder's
+## order and put back, is not in that order. It must be in the order before, or the
+## check would prove nothing.
+func _check_shared_left_out() -> void:
+	for team in 2:
+		var label := "a shared node is left out of the rebuy order (team %d)" % team
+		var ai: AdmiralAI = world.admiral_ai[team]
+		var fields: Array[ResourceNode] = SharedSite.own_fields(world, team)
+		if ai == null or fields.is_empty():
+			_check(label, false, "no computer Admiral or no own ore field")
+			continue
+		var field := fields[0]
+		var before: bool = field in ai.builder.rebuy_order()
+		var was := SharedSite.make(field)
+		var order: Array = ai.builder.rebuy_order()
+		SharedSite.put_back(field, was)
+		var inside: bool = field in order
+		_check(label, before and not inside and not order.is_empty(), "in the order before: %s, while shared: %s (%d nodes, field %s)" % [before, inside, order.size(), field.node_id])
 
 
 ## Check 4, the periodic sample: while a team has bought no lane turret back and

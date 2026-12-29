@@ -37,13 +37,28 @@ extends RefCounted
 ## Usage counters in Game.usage: "hyperspace_launches" (all), and
 ## "hyperspace_launches_team0" / "_team1"; "redeploy_turret_landings" (landings
 ## at a turret), "redeploy_site_lost" (the site died during the spool, so the
-## ship launched at the mothership, or a repair bay in its place). REQ-CHANGE: none. Watch dead_late: a
+## ship launched at the mothership, or a repair bay in its place; with the
+## switch "hangar_mends" on, or a person's jump was called off). REQ-CHANGE: none. Watch dead_late: a
 ## spooling pilot counts as dead in the fun probe.
+##
+## THE SWITCH "hangar_mends" (mends(); off by default): a person whose site is
+## gone when the spool ends is not launched. They are docked again at once,
+## with no wait for the mothership's systems, so what they bought stays theirs
+## to undo and their wing stays docked (calls_off()).
+## A jump also goes only where the ship fits (misfit()): a hull larger than a
+## strike craft only to a site in an open lane, and only with a free landing
+## spot (landing_spot()). start() refuses such a site before the drive charges,
+## pick_site() passes it over and the hangar greys its button. finish() asks for
+## the room again before anything launches: with none a person stays docked, a
+## computer launches at the mothership, or while that is offline waits in the
+## spool and asks again once a second. A wingman of the jump whose slot touches
+## a rock is put on the leader's spot. Counted in "jump_no_room:team%d".
 ##
 ## WHO USES IT: FeatureRegistry installs it. WorldHangar.hyperspace_launch()
 ## calls start(); MatchRules.tick() calls finish(); PilotAI._hyperspace_bay()
 ## calls pick_site(); AdmiralBuilder.place_bay() calls bay_spots(). The hangar's row (HangarLaunch) uses site_ok(),
-## needs_open_lane() and site_reachable(). HangarLaunch and HudBanner use jump_wait() and stand_in_bay() for their words.
+## needs_open_lane() and site_reachable(). HangarLaunch and HudBanner use calls_off(), jump_wait() and stand_in_bay()
+## for their words.
 
 ## The variant key this module belongs to.
 const KEY := "redeploy"
@@ -65,9 +80,20 @@ const BAY_FRAC := 0.5
 const TEXT_SITE_LOST := "Your jump site was destroyed: you launched at the mothership."
 ## What a human reads instead when a repair bay launched the ship in the mothership's place; %s is the bay's place.
 const TEXT_SITE_LOST_BAY := "Your jump site was destroyed: you launched from the repair bay at %s."
+## With "hangar_mends" on, what a person reads instead of either: the jump was called off.
+const TEXT_CALLED_OFF := "Your jump site was destroyed: you are still docked. Pick another."
+## With "hangar_mends" on: why a site does not fit a hull (shown on its greyed button and for a refused jump), and what a
+## person reads when there is no room left as the spool ends.
+const TEXT_NOT_LANE := "Not in an open lane: your ship cannot go there."
+## The site has no free landing spot.
+const TEXT_NO_ROOM := "No room there to land your ship."
+## The room went while the drive spooled.
+const TEXT_NO_ROOM_NOW := "No room to land there now: you are still docked. Pick another."
 
 ## The running match.
 var world: World
+## The pilots whose running jump has been counted in "jump_no_room" (once a jump; start() takes the pilot out again).
+var _no_room := {}
 
 
 ## Plug the feature into match `w` (see HOW IT WORKS, steps 1).
@@ -114,6 +140,12 @@ func start(p: PilotProfile, site: Unit) -> String:
 		return "That repair bay or turret is gone"
 	if p.hull_id == "":
 		return "Pick a ship first"
+	# With hangar_mends on, a jump goes only where the ship fits: refused before the drive charges.
+	if mends(p.team):
+		var why := misfit(world, site, p.team, p.hull_id)
+		if why != "":
+			return why
+	_no_room.erase(p)
 	# The spool: respawn_t doubles as the countdown (see MatchRules.tick).
 	p.state = "spooling"
 	p.respawn_t = SPOOL
@@ -126,6 +158,8 @@ func start(p: PilotProfile, site: Unit) -> String:
 ## this). Launch the ship and put it next to the site, or at the mothership
 ## (a repair bay in its place) if the site died meanwhile. The pilot's wing arrives with them.
 ## A begun jump is finished: when nothing can launch the ship the pilot goes on spooling.
+## With "hangar_mends" on, a person whose site died is docked instead, and the ship is put only where it fits (see the top
+## of the file).
 func finish(p: PilotProfile) -> void:
 	# A match that has ended finishes no jump (the one exception to "a begun jump is finished").
 	if world.phase != "play":
@@ -139,22 +173,65 @@ func finish(p: PilotProfile) -> void:
 	if is_instance_valid(p.spool_site):
 		site = p.spool_site
 	p.spool_site = null
+	# The person's jump whose site is gone is called off before anything launches.
+	if calls_off(world, p) and (site == null or not site_ok(site, p.team)):
+		Game.count_usage("redeploy_site_lost")
+		_call_off(p, TEXT_CALLED_OFF)
+		return
+	# With hangar_mends on the room is asked again, before anything launches: the mothership may have moved, and the
+	# search starts on its side. `spot` is where the ship will stand, at the site or, for a dead one during an outage,
+	# beside a repair bay that stands in (the nearest to the mothership that has room).
+	var mended := mends(p.team)
+	var live := site != null and site_ok(site, p.team)
+	var ms := world.mothership(p.team)
+	var offline := ms == null or not ms.available()
+	var spot := Vector2.INF
+	if mended and (live or offline):
+		var places: Array = [site] if live else _bays_from(p.team, ms.global_position if ms != null else Vector2.ZERO)
+		for by: Unit in places:
+			spot = landing_spot(world, by, p.team, hull_radius(p.hull_id))
+			if spot != Vector2.INF:
+				break
+		if spot == Vector2.INF and not places.is_empty():
+			_count_no_room(p)
+			if p.is_human:
+				_call_off(p, TEXT_NO_ROOM_NOW)
+				return
+		# A computer with no spot while the mothership is offline waits in the spool and asks again in a second.
+		if spot == Vector2.INF and offline:
+			p.state = "spooling"
+			p.respawn_t = 1.0
+			p.spool_site = site if live else null
+			return
 	# The wingmen docked now are the ones this launch puts into their slots; one already out stays where it is.
 	var came: Array[Squad] = []
+	var out: Array[Squad] = []
 	for rec: Squad in Squads.wingmen_of(world, p):
 		# A place whose wingman was lost has no crew (crew_of gives null).
 		var waiting := Squads.crew_of(world, rec)
 		if waiting != null and waiting.state == "docked":
 			came.append(rec)
-	var ship := world.launch(p)
+		elif waiting != null:
+			out.append(rec)
+	var ship: Ship = world.hangar.launch(p, null, spot) if offline and spot != Vector2.INF else world.launch(p)
 	# The mothership's systems failed during the spool and no repair bay stands in: a site that lives is still reached.
-	if ship == null and site != null and site_ok(site, p.team):
+	if not mended and ship == null and live:
 		ship = world.hangar.launch(p, null, site.global_position)
 	if ship == null:
 		# Nothing can launch the ship now: the pilot goes on waiting in the spool, and MatchRules asks again on the next tick.
 		# The site is dead here (a living one would have launched the ship) and stays forgotten: spool_site is null from now on.
 		p.state = "spooling"
 		return
+	# With hangar_mends on the wing of this jump is whoever was not out before and flies now: a lost wingman's free Scout,
+	# made during the launch, comes along too.
+	if mended:
+		came.clear()
+		for rec: Squad in Squads.wingmen_of(world, p):
+			if not out.has(rec):
+				came.append(rec)
+		if not live and spot != Vector2.INF:
+			for rec: Squad in came:
+				_off_rock(rec, ship)
 	# Step 2: the site may have been destroyed during the spool.
 	if site == null or not site_ok(site, p.team):
 		Game.count_usage("redeploy_site_lost")
@@ -168,11 +245,13 @@ func finish(p: PilotProfile) -> void:
 		return
 	# Step 3: move the ship to a free spot LANDING_DIST from the site, on the
 	# side facing our mothership, nose toward where the enemy mothership
-	# started (like any other hyperspace launch).
-	var ms := world.mothership(p.team)
+	# started (like any other hyperspace launch). With hangar_mends on and no
+	# such spot, the computer's ship stays at the mothership where it launched.
+	if mended and spot == Vector2.INF:
+		return
 	var toward: Vector2 = ms.global_position if ms != null else world.map.mothership_pos[p.team]
 	# A big ship lands farther out: at least the site's radius, its own and 60 from the site.
-	var pos := LandingSpot.find(world, site.global_position, toward, maxf(LANDING_DIST, site.radius + ship.radius + 60.0), ship.radius + 30.0)
+	var pos := spot if mended else LandingSpot.find(world, site.global_position, toward, landing_dist(site, ship.radius), ship.radius + 30.0)
 	ship.global_position = pos
 	ship.rotation = (world.map.mothership_pos[1 - p.team] - pos).angle()
 	ship.velocity = Vector2.from_angle(ship.rotation) * 120.0
@@ -189,6 +268,8 @@ func finish(p: PilotProfile) -> void:
 			var crew := Squads.crew_of(world, rec)
 			if crew != null and crew.state == "flying" and crew.ship != null and is_instance_valid(crew.ship):
 				Squads.place_in_slot(rec, crew.ship, ship, shape)
+				if mended:
+					_off_rock(rec, ship)
 	# Step 4: count it.
 	Game.count_usage("hyperspace_launches")
 	Game.count_usage("hyperspace_launches_team%d" % p.team)
@@ -196,11 +277,89 @@ func finish(p: PilotProfile) -> void:
 		Game.count_usage("redeploy_turret_landings")
 
 
+## Call off the jump of person `p`: docked, with nothing launched (so the ledger and the wing stay as they are), the
+## pop-up `words` and the news for the HUD.
+func _call_off(p: PilotProfile, words: String) -> void:
+	p.state = "docked"
+	p.respawn_t = 0.0
+	p.spool_site = null
+	p.spool_bay = null
+	Events.toast.emit(words)
+	Events.jump_called_off.emit(p)
+
+
+## The working repair bays of team `team`, the nearest to `from` first (the first is World.best_bay()'s).
+func _bays_from(team: int, from: Vector2) -> Array:
+	var out: Array = []
+	for b: RepairBay in world.bays:
+		if b.team == team and b.alive and b.is_anchored():
+			out.append(b)
+	out.sort_custom(func(a: RepairBay, b: RepairBay) -> bool:
+		var da := from.distance_squared_to(a.global_position)
+		var db := from.distance_squared_to(b.global_position)
+		return a.uid < b.uid if da == db else da < db)
+	return out
+
+
+## Count a jump of `p` that found no room, once a jump.
+func _count_no_room(p: PilotProfile) -> void:
+	if not _no_room.has(p):
+		_no_room[p] = true
+		Game.count_usage("jump_no_room:team%d" % p.team)
+
+
+## The wingman of record `rec`, if its ship touches a rock, is put on the leader's own spot (free for a larger circle).
+func _off_rock(rec: Squad, leader: Ship) -> void:
+	var crew := Squads.crew_of(world, rec)
+	if crew == null or crew.ship == null or not is_instance_valid(crew.ship):
+		return
+	if world.asteroids.blocked(crew.ship.global_position, crew.ship.radius):
+		crew.ship.global_position = leader.global_position
+
+
+## The radius of the ship of a pilot with hull `hull_id` ("" = none chosen yet: the free Scout).
+static func hull_radius(hull_id: String) -> float:
+	return float(Ships.get_def(hull_id if hull_id != "" else Ships.FREE_HULL)["radius"])
+
+
+## How far from `site` a ship of radius `radius` lands.
+static func landing_dist(site: Unit, radius: float) -> float:
+	return maxf(LANDING_DIST, site.radius + radius + 60.0)
+
+
+## The free spot by `site` where a jump of team `team` puts a ship of radius `radius` (the side facing the mothership
+## first), or Vector2.INF when there is none.
+static func landing_spot(w: World, site: Unit, team: int, radius: float) -> Vector2:
+	var ms := w.mothership(team)
+	var toward: Vector2 = ms.global_position if ms != null else w.map.mothership_pos[team]
+	return LandingSpot.free_spot(w, site.global_position, toward, landing_dist(site, radius), radius + 30.0)
+
+
+## Why a ship of hull `hull_id` of team `team` does not fit `site` (the words shown), or "" when it does.
+static func misfit(w: World, site: Unit, team: int, hull_id: String) -> String:
+	if not site_reachable(w, site, needs_open_lane(hull_id)):
+		return TEXT_NOT_LANE
+	if landing_spot(w, site, team, hull_radius(hull_id)) == Vector2.INF:
+		return TEXT_NO_ROOM
+	return ""
+
+
+## Are the hangar and jump mends on for team `team` (the switch "hangar_mends")?
+static func mends(team: int) -> bool:
+	return Game.variant_for(team, "hangar_mends") == "on"
+
+
+## Is `p`'s jump called off, not sent elsewhere, when its site is gone: a person's, with the mends on?
+static func calls_off(w: World, p: PilotProfile) -> bool:
+	return p.is_human and w.features.has(KEY) and mends(p.team)
+
+
 ## The seconds a begun jump has to wait for the mothership's systems, or 0.0 when it does not wait: the pilot is spooling, the
 ## site is gone, the systems fail past the end of the spool and no anchored repair bay can launch the ship. While the spool
 ## still runs this is the forecast; once it has run out, finish() keeps the pilot spooling until something can launch.
+## A jump that is called off instead (calls_off()) never waits.
 static func jump_wait(w: World, p: PilotProfile) -> float:
-	if p.state != "spooling":
+	if p.state != "spooling" or calls_off(w, p):
 		return 0.0
 	if is_instance_valid(p.spool_site) and p.spool_site.alive:
 		return 0.0
@@ -270,16 +429,21 @@ func pick_site(brain: PilotAI, known_dest: Vector2 = Vector2.INF) -> Unit:
 	for b in world.bays:
 		if b.team == p.team and site_ok(b, p.team):
 			var d := _candidate_distance(b, dest, from_ms, lanes_only)
-			if d < best_d:
+			if d < best_d and _fits(p, b):
 				best_d = d
 				best = b
 	for t in world.turrets:
 		if t.team == p.team and site_ok(t, p.team):
 			var d2 := _candidate_distance(t, dest, from_ms, lanes_only)
-			if d2 < best_d:
+			if d2 < best_d and _fits(p, t):
 				best_d = d2
 				best = t
 	return best
+
+
+## With "hangar_mends" on, does the computer's ship fit `site` (misfit())? Without it every site does.
+func _fits(p: PilotProfile, site: Unit) -> bool:
+	return not mends(p.team) or misfit(world, site, p.team, p.hull_id) == ""
 
 
 ## How far candidate `site` is from `dest`, or INF when it is not a good

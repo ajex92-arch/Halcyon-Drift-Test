@@ -12,8 +12,9 @@ extends Node
 ## wing_shop switch itself (Game.variants), first off and then on, opens the hangar and the Wing tab, clicks a card by
 ## sending its `pressed` signal, and reads the cards' footers, the pilot's credits and the pilot's wing. It reads no picture
 ## and uses no timing. Two controls pass on any game (the real Ships tab keeps its cards; Squads.WING_HULLS holds the four
-## hulls). EXPECTED_CHECKS is the number of checks the run must make: 2 controls + 1 api + 2 switch + 9 tab = 14. A
-## different count is itself a failure, so a check that quietly stops running cannot pass.
+## hulls). Last, it reads the key line under the screen with a wingman and after the last one is sold. EXPECTED_CHECKS is
+## the number of checks the run must make: 2 controls + 1 api + 2 switch + 9 tab + 2 key line = 16. A different count is
+## itself a failure, so a check that quietly stops running cannot pass.
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake -- --auto --role=pilot --bot=input --force-hud --test=wing_tab_check
@@ -24,8 +25,8 @@ extends Node
 ## WHO USES IT: main.gd loads it for --test=wing_tab_check; a check list may run it. It buys and sells a wingman for the
 ## human pilot and puts the pilot's credits at 1,000, so it is only for this check.
 
-## How many checks one run must make (2 controls + 1 api + 2 switch + 9 tab).
-const EXPECTED_CHECKS := 14
+## How many checks one run must make (2 controls + 1 api + 2 switch + 9 tab + 2 key line).
+const EXPECTED_CHECKS := 16
 ## The pilot's credits at the start of the run (enough for any wingman).
 const START := 1000.0
 ## The functions of HangarWing this check needs.
@@ -93,6 +94,7 @@ func _run() -> void:
 	_group_api()
 	_group_switch(hg)
 	_group_tab(hg)
+	_group_key_line(hud)
 	Game.variants["wing_shop"] = was
 	hg._set_tab("Ships")
 	hud._close_others(null)
@@ -196,6 +198,22 @@ func _group_tab(hg: Hangar) -> void:
 	ms.failure_t = was_t
 	hg._refresh()
 	_expect(bad.is_empty(), "mothership out of action: footers %s, want [%s] on every hull card" % [str(bad), Squads.TEXT_MS_DOWN])
+
+
+## Group (d), 2 checks: the key line under the screen names the wing orders while the pilot has a wingman, and no longer
+## after the last one is sold (the sale keeps the wing's record).
+func _group_key_line(hud: Hud) -> void:
+	var h := world.human
+	h.credits = START
+	var bought := HumanCmd.run(world, "buy_wing", ["fighter"])
+	hud._refresh()
+	var line: String = hud.slots._keys.text
+	_expect(bought == "" and line.contains("wing orders"), "key line with a wingman: buy '%s', the line [%s]" % [bought, line])
+	var lead := Squads.lead_record(world, h.team, h.slot)
+	var sold := "no wing" if lead == null else HumanCmd.run(world, "sell_wing", [lead.slot_index])
+	hud._refresh()
+	line = hud.slots._keys.text
+	_expect(sold == "" and not line.contains("wing orders"), "key line after the last wingman is sold: sell '%s', the line [%s]" % [sold, line])
 
 
 # --- helpers ----------------------------------------------------------------------------

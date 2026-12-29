@@ -12,8 +12,9 @@ extends Node
 ## the tick number the World had when it was sent, the numbers must grow, and no
 ## message may repeat the state before it. The 18 lane turret sites are checked
 ## too: where they lie, and that a finished PD turret stands on each from the
-## start. It prints one line per failed check, one line with the numbers, and
-## "site_check: N failures" (0 = all good).
+## start. It prints one line per failed check, one PASS line per check that never
+## failed ("site_check: PASS <check> | reached N", N = how often it was made), one
+## line with the numbers, and "site_check: N failures" (0 = all good).
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
@@ -21,6 +22,9 @@ extends Node
 ##
 ## WHO USES IT: main.gd loads it for --test=site_check. It builds and destroys one
 ## turret of its own; it changes nothing else.
+
+## The drawn map's file, read here and not through the game's loader.
+const MAP_FILE := "res://data/maps/trace.json"
 
 ## The running match (set by setup()).
 var world: World
@@ -46,6 +50,8 @@ var killed_at := 0.0
 var all_messages := 0
 ## True once the lane turret sites were checked (on the third tick).
 var lane_checked := false
+## The checks made so far, in the order first made: label -> [times made, times failed].
+var seen := {}
 
 
 ## main.gd calls this once, right after the World is built.
@@ -63,35 +69,41 @@ func setup(w: World) -> void:
 	Events.site_state_changed.connect(_on_message)
 
 
-## Print a PASS-free line for a failed check, and count it.
-func _check(what: String, ok: bool, detail: String = "") -> void:
+## Count one check under `label` (`what` when empty; the same label for every node or site
+## the check is made on); print a line at once when it does not hold.
+func _check(what: String, ok: bool, detail: String = "", label: String = "") -> void:
+	var key := label if label != "" else what
+	var tally: Array = seen.get(key, [0, 0])
+	tally[0] += 1
 	if not ok:
+		tally[1] += 1
 		fails += 1
 		print("site_check: FAIL %s %s" % [what, detail])
+	seen[key] = tally
 
 
 ## Every node has a record that agrees with the node.
 func _check_records() -> void:
 	for n: ResourceNode in world.nodes:
 		var s := n.site
-		_check("node %s has a site record" % n.node_id, s != null)
+		_check("node %s has a site record" % n.node_id, s != null, "", "every node has a site record")
 		if s == null:
 			continue
-		_check("%s: the record's id is the node's id" % n.node_id, s.site_id == n.node_id)
-		_check("%s: the record's name is the node's name" % n.node_id, s.display_name == n.node_name)
-		_check("%s: the record's kind is the node's kind" % n.node_id, s.kind == n.node_kind)
+		_check("%s: the record's id is the node's id" % n.node_id, s.site_id == n.node_id, "", "every record's id is its node's id")
+		_check("%s: the record's name is the node's name" % n.node_id, s.display_name == n.node_name, "", "every record's name is its node's name")
+		_check("%s: the record's kind is the node's kind" % n.node_id, s.kind == n.node_kind, "", "every record's kind is its node's kind")
 		var jungle: bool = n.node_kind in ["jungle_team", "jungle_shared"]
 		var want_r := 900.0 if jungle else 1500.0
-		_check("%s: the build circle is %d" % [n.node_id, int(want_r)], s.build_radius == want_r, "(is %s)" % s.build_radius)
+		_check("%s: the build circle is %d" % [n.node_id, int(want_r)], s.build_radius == want_r, "(is %s)" % s.build_radius, "the build circle is %d" % int(want_r))
 		var want := TurretSite.JUNGLE_WINDOW_TICKS if jungle else TurretSite.LANE_WINDOW_TICKS
-		_check("%s: the clear window is %d ticks" % [n.node_id, want], s.window_ticks == want, "(is %d)" % s.window_ticks)
-		_check("%s: a clear window is a whole number of ticks" % n.node_id, s.window_ticks % 1 == 0 and s.window_ticks > 0)
+		_check("%s: the clear window is %d ticks" % [n.node_id, want], s.window_ticks == want, "(is %d)" % s.window_ticks, "the clear window is %d ticks" % want)
+		_check("%s: a clear window is a whole number of ticks" % n.node_id, s.window_ticks % 1 == 0 and s.window_ticks > 0, "", "a clear window is a whole number of ticks")
 
 
-## The 18 lane turret sites (T-51): a team has one of each kind on each lane, the
-## turret stands off the lane line and clear of every camp, the kinds come in
-## order from the lane's middle to the team's mothership, and (checked from the
-## third tick on, `after_start`) a finished PD turret stands on every one.
+## The 18 lane turret sites (T-51): a team has one of each kind on each lane, each
+## stands where the map file puts it (_check_authored()) and clear of every camp, the
+## kinds come in order from the lane's middle to the team's mothership, and (checked
+## from the third tick on, `after_start`) a finished PD turret stands on every one.
 func _check_lane_sites(after_start: bool) -> void:
 	var count := 0
 	for team in 2:
@@ -103,19 +115,37 @@ func _check_lane_sites(after_start: bool) -> void:
 					continue
 				count += 1
 				along[n.node_kind] = float(Util.project_on_polyline(n.slot_pos[0], pts)["s"])
-				var off := float(Util.project_on_polyline(n.slot_pos[0], pts)["dist"])
-				_check("%s: the turret stands off the lane line (300 to 600)" % n.node_id, off > 300.0 and off < 600.0, "(%d)" % int(off))
-				_check("%s: one turret slot" % n.node_id, n.slot_pos.size() == 1)
+				_check("%s: one turret slot" % n.node_id, n.slot_pos.size() == 1, "", "every lane site has one turret slot")
 				for c: Dictionary in world.map.camps:
-					_check("%s: the turret is more than 700 from camp %s" % [n.node_id, c["id"]], n.slot_pos[0].distance_to(c["pos"]) > 700.0)
+					_check("%s: the turret is more than 700 from camp %s" % [n.node_id, c["id"]], n.slot_pos[0].distance_to(c["pos"]) > 700.0, "", "every lane turret is more than 700 from every camp")
 				if after_start:
 					var t := n.slots[0] as Turret
-					_check("%s: a finished PD turret of team %d stands there from the start" % [n.node_id, team], t != null and is_instance_valid(t) and t.alive and t.is_built() and t.ttype == "pd" and t.team == team)
-					_check("%s: the site is held by its team" % n.node_id, n.site.state == TurretSite.HELD and n.site.state_team == team)
+					_check("%s: a finished PD turret of team %d stands there from the start" % [n.node_id, team], t != null and is_instance_valid(t) and t.alive and t.is_built() and t.ttype == "pd" and t.team == team, "", "a finished PD turret of its team stands on every lane site from the start")
+					_check("%s: the site is held by its team" % n.node_id, n.site.state == TurretSite.HELD and n.site.state_team == team, "", "every lane site is held by its team")
 			_check("team %d, %s lane: an outer, an inner and an inhibitor site" % [team, lane], along.size() == 3)
 			if along.size() == 3:
 				_check("team %d, %s lane: from the team's mothership the order is inhibitor, inner, outer" % [team, lane], float(along["inhibitor"]) < float(along["inner"]) and float(along["inner"]) < float(along["outer"]))
 	_check("18 lane turret sites in all", count == 18, "(%d)" % count)
+	_check_authored()
+
+
+## Each lane site stands exactly (to half a unit, the float error of the node's build)
+## on its authored position in the map file, and Vhorr's on the half-turn partner of
+## it, at the site copy_id() names (the partner lane).
+func _check_authored() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(MAP_FILE))
+	var by_id := {}
+	for n: ResourceNode in world.nodes:
+		by_id[n.node_id] = n
+	for site: Dictionary in data["sites"]:
+		var authored := Vector2(float(site["pos"][0]), float(site["pos"][1]))
+		for team in 2:
+			var id := MapLayout.copy_id(str(site["id"]), team)
+			var want := authored if team == 0 else MapLayout.partner(authored)
+			var n: ResourceNode = by_id.get(id)
+			var at := n.slot_pos[0] if n != null and n.slot_pos.size() == 1 else Vector2.INF
+			var label := "every lane site of team 0 stands on its authored position" if team == 0 else "every lane site of team 1 stands on the partner of its authored position"
+			_check("%s: the turret stands on %s" % [id, want], at.distance_to(want) < 0.5, "(is at %s)" % at, label)
 
 
 ## A site changed state: keep the message if it is about the scenario's node.
@@ -184,6 +214,9 @@ func _finish() -> void:
 		last_tick = int(g[2])
 	if node != null:
 		_check("the record's state ends as open", node.site.state == TurretSite.OPEN)
+	for label: String in seen:
+		if int(seen[label][1]) == 0:
+			print("site_check: PASS %s | reached %d" % [label, int(seen[label][0])])
 	print("site_check: %d nodes, %d messages in all, scenario %s" % [world.nodes.size(), all_messages, str(got)])
 	print("site_check: %d failures" % fails)
 	get_tree().quit()

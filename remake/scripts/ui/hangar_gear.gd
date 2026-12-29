@@ -15,7 +15,8 @@ extends RefCounted
 ## (see-through, ignores clicks). Clicking a card buys the item (buy()).
 ## refresh_slots() shows what is in each of the 6 slots and what it sells
 ## for; clicking a slot sells it (sell_slot()) for Rules.SELL_BACK (half)
-## of its price. Gear can only be bought and sold at the mothership.
+## of its price, one kit at a click from a stack of repair kits. Gear can
+## only be bought and sold at the mothership.
 ## This is a "static library": plain functions with no state of their
 ## own. As a part of Hangar it reads the panel's fields directly.
 ##
@@ -36,7 +37,7 @@ static func build(h: Hangar) -> void:
 		for id: String in Items.by_category(cat):
 			var d: Dictionary = Items.ITEMS[id]
 			var iid := id
-			h._make_card(g, "gear:" + id, String(d["label"]), String(d["blurb"]), w, func() -> void: buy(h, iid))
+			h._make_card(g, "gear:" + id, String(d["label"]), blurb(id), w, func() -> void: buy(h, iid))
 
 
 ## Write the footer of card `c` for gear item `id` on hangar `h`. `shop` =
@@ -95,11 +96,17 @@ static func effect_line(id: String, mk: int, hull: String) -> String:
 		var points := ArmourSections.gear_a(int(Ships.HULLS[hull]["armour"]), float(stats["hull_resist"]) * m)
 		return head + first + (" · +%d armour" % points if points > 0 else "")
 	if mk == 1:
-		return String(d["blurb"])
+		return blurb(id)
 	var phrases := PackedStringArray()
 	for k: String in stats:
 		phrases.append(_stat_words(k, float(stats[k]) * m))
 	return head + " · ".join(phrases) + "."
+
+
+## The short text of gear item `id`; in a world with energy pools an item that speaks of routing has its own (pool_blurb).
+static func blurb(id: String) -> String:
+	var d: Dictionary = Items.ITEMS[id]
+	return String(d.get("pool_blurb", d["blurb"])) if KeyMap.pools else String(d["blurb"])
 
 
 ## `n` with at most two decimals and no trailing zeros.
@@ -129,7 +136,7 @@ static func _stat_words(k: String, v: float) -> String:
 		"damage_pct":
 			return "+%s%% damage" % p
 		"redirect_cd_pct":
-			return "%s%% less wait to switch power or focus shields" % less
+			return "%s%% less wait to %sfocus shields" % [less, "" if KeyMap.pools else "switch power or "]
 		"special_cd_pct":
 			return "%s%% shorter ability cooldown" % less
 		"bounty_pct":
@@ -197,13 +204,15 @@ static func refresh_slots(h: Hangar, shop: bool) -> void:
 			c.set_lines("Empty", "", "")
 			c.set_state(true, false, 0.6)
 			continue
-		# Step 1: the name and the sell value: half the price, times the
-		# stack size for kits.
+		# Step 1: the name and the sell value: half the price (of one kit,
+		# as a click sells one of a stack).
 		var title := ""
 		var value := 0.0
+		var words := "Sell: +%d"
 		if s["id"] == Items.KIT["id"]:
 			title = "Repair Kit x%d (R)" % int(s["count"])
-			value = float(Items.KIT["price"]) * Rules.SELL_BACK * float(s["count"])
+			value = float(Items.KIT["price"]) * Rules.SELL_BACK
+			words = "Sell one: +%d"
 		elif s.has("mk"):
 			# A Mk II item (GearMk2Feature) sells for half of all it cost.
 			title = String(Items.ITEMS[s["id"]]["label"]) + " Mk II"
@@ -212,15 +221,15 @@ static func refresh_slots(h: Hangar, shop: bool) -> void:
 			title = String(Items.ITEMS[s["id"]]["label"])
 			value = float(Items.ITEMS[s["id"]]["price"]) * Rules.SELL_BACK
 		# Step 2: the footer only where we may sell; elsewhere the slot is dim.
-		c.set_lines(title, "", ("Sell: +%d" % int(value)) if shop else "")
+		c.set_lines(title, "", (words % int(value)) if shop else "")
 		c.set_state(not shop, false, 0.9)
 
 
-## Gear slot `i` was clicked on hangar `h`: sell what is in it (only at
-## the mothership; elsewhere a toast says so), then refresh.
+## Gear slot `i` was clicked on hangar `h`: sell what is in it, or one kit of
+## a stack (only at the mothership; elsewhere a toast says so), then refresh.
 static func sell_slot(h: Hangar, i: int) -> void:
 	if not h.can_shop():
 		Events.toast.emit("Gear is sold at the mothership.")
 		return
-	HumanCmd.run(h.world, "sell_slot", [i])
+	HumanCmd.run(h.world, "sell_slot", [i, 1])
 	h._refresh()

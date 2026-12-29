@@ -75,6 +75,10 @@ extends Node2D
 ##     bar under it, for everyone to see; after a launch the bar drains over the
 ##     reload; the Bomber the human flies also shows a hint and a sight (RunPaint,
 ##     FanPaint).
+##   - With energy pools, a ship whose overcharged pool is at 150% or more shows
+##     two steady amber chevrons outside the shield arcs, for everyone who sees
+##     the ship: at the nose for guns, one on each side for shields, at the stern
+##     for engines (over_mark(), over_lines()).
 ##   - When a gun fires, its barrel kicks back and slides home (GunKick): each frame
 ##     _update_hull() lets the ship's GunKick look at the guns' cooldowns (it reads
 ##     them, it never changes them) and _draw() hands it to TurretPaint, and the hull
@@ -143,7 +147,18 @@ const YIELD_BIT_SHIFT := 62
 const OVERLOAD_RING_ALPHA := 0.85
 ## The brightness (alpha) of the wider faint band under the overload ring.
 const OVERLOAD_RING_WIDE_ALPHA := 0.18
+## The overcharge's two amber chevrons show from this fill of the overcharged pool on [% of its size].
+const OVER_MARK_PCT := 150
+## One chevron: how wide and how deep it is, how far the first stands outside the shield ring and the second outside the first,
+## and how thick its line is [screen pixels].
+const OVER_CHEVRON_PX := 6.0
+const OVER_CHEVRON_DEEP_PX := 4.0
+const OVER_CHEVRON_OUT_PX := 5.0
+const OVER_CHEVRON_STEP_PX := 4.0
+const OVER_CHEVRON_LINE_PX := 1.6
 
+## How many times this ship's chevrons have been drawn (a counter tests/pools5_check.gd reads).
+var chevron_draws := 0
 ## The ship we draw (our parent node).
 var ship: Ship
 ## Flames of the main engine.
@@ -435,6 +450,8 @@ func _draw_return_glow(px: float, drawn_len: float) -> void:
 func _wants_live(z: float) -> bool:
 	if is_human or ship.run_mount != null or ship.charge_t > 0.0:
 		return true
+	if over_mark(ship) >= 0:
+		return true
 	# A big ship whose part rings this player may see: they change with the parts' states.
 	if ship.parts != null and PartRings.visible_to(Game.human_team, ship):
 		return true
@@ -663,6 +680,39 @@ func _draw() -> void:
 	# Abandon ship: your own ship's countdown.
 	if ship.abandon_at > 0 and is_human:
 		WreckPaint.draw_countdown(self, ship, px)
+	# Overcharge from 150% on: two steady chevrons, for every viewer (a ship the fog hides draws nothing at all).
+	var mark := over_mark(ship)
+	if mark >= 0:
+		chevron_draws += 1
+		for line: PackedVector2Array in over_lines(mark, _ring_radius(z), px, rot):
+			draw_polyline(line, Palette.AMBER, OVER_CHEVRON_LINE_PX * px, true)
+
+
+## The system whose chevrons ship `s` shows (in the order of EnergyPoolRules.GUNS, SHIELDS, ENGINES): the overcharged one
+## once what its pool holds and has locked reaches OVER_MARK_PCT of its size (the sum the gain is taken from); -1 for none.
+static func over_mark(s: Ship) -> int:
+	if s == null or s.pools == null or s.pools.over < 0:
+		return -1
+	var c: PoolCell = s.pools.cells[s.pools.over]
+	return s.pools.over if (c.mp + c.lock_mp) * 100 >= c.cap_mp * OVER_MARK_PCT else -1
+
+
+## The two chevrons of system `which` outside a shield ring of radius `sr`, each three points with its tip outwards, round
+## the ship's centre (`px` is world units per screen pixel, `rot` the ship's heading): guns both at the nose, one behind the
+## other; shields one on each side; engines both at the stern.
+static func over_lines(which: int, sr: float, px: float, rot: float) -> Array:
+	var sides: Array = [[0.0, 0], [0.0, 1]]
+	if which == EnergyPoolRules.SHIELDS:
+		sides = [[-PI / 2.0, 0], [PI / 2.0, 0]]
+	elif which == EnergyPoolRules.ENGINES:
+		sides = [[PI, 0], [PI, 1]]
+	var out: Array = []
+	for at: Array in sides:
+		var dir := Vector2.from_angle(rot + float(at[0]))
+		var base := dir * (sr + (OVER_CHEVRON_OUT_PX + OVER_CHEVRON_STEP_PX * int(at[1])) * px)
+		var wing := dir.orthogonal() * OVER_CHEVRON_PX * 0.5 * px
+		out.append(PackedVector2Array([base + wing, base + dir * OVER_CHEVRON_DEEP_PX * px, base - wing]))
+	return out
 
 
 ## How wide (screen pixels) the Lance's aim line is.
@@ -690,7 +740,7 @@ static func bolt_mount(s: Ship) -> WeaponMount:
 static func aim_shown(world: World, ship: Ship, m: WeaponMount, targets: Array) -> bool:
 	if world == null or ship == null or m == null or ship.gun_is_out(m) or not m.ready():
 		return false
-	if ship.energy.value < float(m.def.get("energy", 0.0)):
+	if ship.gun_energy().value < float(m.def.get("energy", 0.0)):
 		return false
 	var reach := m.reach * ship.range_mult
 	var from := m.world_pos()
@@ -892,10 +942,11 @@ func arcs_yield_to_ring() -> bool:
 	return TargetKeys.my_ship(ship.world) == ship
 
 
-## True while ship `s` is in an overload lockout (it is shown with a red ring); false for no
-## ship. A Vent is not an overload: it darkens the zones but draws no ring.
+## True while ship `s` is in an overload lockout, or in the shields' lockout of the energy pools (it is shown with a red
+## ring); false for no ship. A Vent is not an overload: it draws no ring (the battery's Vent darkens the zones, the pools'
+## shows nothing on the ship).
 static func overload_on(s: Ship) -> bool:
-	return s != null and s.overload_left > 0.0
+	return s != null and (s.overload_left > 0.0 or (s.pools != null and s.pools.dark_left > 0))
 
 
 ## Which zones are gated right now, as four bits (bit 0 front, 1 rear, 2 left, 3 right;

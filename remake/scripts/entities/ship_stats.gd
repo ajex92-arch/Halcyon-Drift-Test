@@ -246,6 +246,9 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	if absf(new_energy - energy.max_value) > 0.01:
 		energy.set_max(new_energy)
 	energy.regen = float(def["energy_regen"]) * stats.mul("energy_regen_pct")
+	# The energy pools take their sizes from the same two numbers (a size that changes keeps its share full).
+	if ship.pools != null:
+		ship.pools.set_base(new_energy, energy.regen)
 
 	# Step 8: vision (a fitted part's flat "vision_add", the Sensor mast, comes before the percents; +20% with the team's Advanced Sensors facility, more
 	# inside the waypoint).
@@ -261,6 +264,8 @@ static func recompute(ship: Ship, full_heal: bool) -> void:
 	if full_heal:
 		shields.fill()
 		energy.value = energy.max_value
+		if ship.pools != null:
+			ship.pools.fill()
 		ship.toe = 0.0
 		ship.engine_help = false
 		ship.swivel_hold_t = 0.0

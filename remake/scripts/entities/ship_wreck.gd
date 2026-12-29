@@ -121,6 +121,8 @@ static func abandon(s: Ship) -> void:
 	# Step 4: the pilot launches on the spot in the free Scout.
 	p.hull_id = Ships.FREE_HULL
 	p.modules.clear()
+	# With kept_parts on, the escape Scout carries the pilot's small parts.
+	KeptParts.refit(p)
 	p.state = "docked"
 	var craft := w.hangar.launch(p, null, s.global_position, s)
 	var hands := craft.controller as PlayerController

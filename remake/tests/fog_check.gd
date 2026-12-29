@@ -43,7 +43,7 @@ const ALLOWED := [
 	"scripts/world/fog_view.gd", "scripts/world/world_visibility.gd", "scripts/world/world_registry.gd", "scripts/world/world_setup.gd",
 	"scripts/ui/minimap.gd", "scripts/audio/sfx.gd", "scripts/ui/site_marks.gd", "scripts/ui/scoreboard.gd",
 	"scripts/entities/fan_paint.gd", "scripts/ui/note_writer.gd", "scripts/entities/unit_visual.gd", "scripts/ui/rts/order_lines.gd",
-	"scripts/features/comeback_bounties.gd", "scripts/ui/hud_alarm.gd", "scripts/ui/rts/order_feedback.gd"
+	"scripts/features/comeback_bounties.gd", "scripts/ui/hud_alarm.gd", "scripts/ui/rts/order_feedback.gd", "scripts/ui/structure_memory.gd"
 ]
 
 ## The running match (set by setup()).

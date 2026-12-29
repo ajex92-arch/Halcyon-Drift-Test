@@ -24,6 +24,7 @@ extends Node
 ##   fun_probe_wings.gd       wingmen, crews and Fighters (only with --fun-wings, line WINGS_JSON)
 ##   fun_probe_drift.gd       the computer Fighters' drifts (only with --fun-drift, line DRIFT_JSON)
 ##   fun_probe_aiw.gd         the AI week's numbers, for each team apart ("aiw"; its own time: line AIW_COST)
+##   fun_probe_pools.gd       the energy pools (only with --fun-pools, line POOLS_JSON)
 ##   fun_stats.gd             small maths helpers (median, correlation)
 ## This file starts them, feeds them the game's events and runs their
 ## timers: every tick (TTK hits, treasury changes), every second, every
@@ -136,6 +137,8 @@ const WingsPart := preload("res://tests/lib/fun_probe_wings.gd")
 const DriftPart := preload("res://tests/lib/fun_probe_drift.gd")
 ## The AI week's numbers, for each team apart.
 const AiwPart := preload("res://tests/lib/fun_probe_aiw.gd")
+## The energy pools' meter (only with --fun-pools; prints POOLS_JSON).
+const PoolsPart := preload("res://tests/lib/fun_probe_pools.gd")
 ## The FUN_JSON format version (v1 had no such field).
 const VERSION := 2
 ## The default match time (seconds) of the FUN_JSON30 snapshot: 30:00.
@@ -185,6 +188,8 @@ var drift: DriftPart
 var aiw: AiwPart
 ## The wall clock (milliseconds) when watching began, for the AIW_COST line.
 var _wall_ms := 0
+## The energy pools' meter.
+var pools_meter: PoolsPart
 ## Seconds since its last watch.
 var _t_cap := 0.0
 ## Seconds since the last post reading.
@@ -251,6 +256,8 @@ func setup(w: World) -> void:
 	drift.start(world)
 	aiw = AiwPart.new()
 	_wall_ms = Time.get_ticks_msec()
+	pools_meter = PoolsPart.new()
+	pools_meter.start(world)
 	# Step 3: the game's events. (A "signal" is a message the game sends;
 	# Godot calls each connected function with its values.)
 	Events.unit_killed.connect(_on_unit_killed)
@@ -280,6 +287,8 @@ func _on_unit_killed(u: Node, info: RefCounted) -> void:
 	wings.on_unit_killed(unit, d)
 	drift.on_unit_killed(unit)
 	aiw.on_unit_killed(world, unit, d)
+	if pools_meter.on:
+		pools_meter.on_unit_killed(unit)
 	if unit.kind == Unit.K_SHIP:
 		var s := unit as Ship
 		ttk.on_death(world, s)
@@ -374,6 +383,7 @@ func _physics_process(dt: float) -> void:
 	post.tick(world)
 	wings.tick(dt)
 	drift.tick(dt)
+	pools_meter.tick()
 	access.tick(world)
 	_t_cap += dt
 	if _t_cap >= 1.0:
@@ -421,6 +431,7 @@ func _end_lines() -> void:
 	wings.finish()
 	drift.finish()
 	print("AIW_COST ms=%d of=%d" % [aiw.spent_us / 1000, Time.get_ticks_msec() - _wall_ms])
+	pools_meter.finish()
 
 
 ## Minutes watched between match times `from_t` and `to_t` (seconds),

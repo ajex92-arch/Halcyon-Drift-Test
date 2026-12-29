@@ -14,7 +14,8 @@ extends Node
 ##   godot --headless --path remake --fixed-fps 60 -- --all-ai --seed=1 --no-pilots --no-jungle --no-admiral-ai --variant=slipstream:on --test=slipstream_check
 ## and the same with --variant=slipstream:off, and with --variant=slipstream:on --map=standard.
 ##
-## HOW TO READ THE OUTPUT: a "slipstream_check: FAIL <what>" line for each failed check, then
+## HOW TO READ THE OUTPUT: a "slipstream_check: PASS <case> | <what>" or "slipstream_check: FAIL <what>"
+## line for each check, then
 ## "slipstream_check: N checks, K failures" (and, only when K is 0, "slipstream_check: 0 failures").
 ##
 ## WHO USES IT: main.gd loads it for --test=slipstream_check.
@@ -80,10 +81,13 @@ func _run() -> void:
 	get_tree().quit()
 
 
-## Count one check and say what went wrong when `ok` is false.
+## Count one check and print its PASS line, or say what went wrong when `ok` is false. The PASS line's
+## label is `what` up to its first ": " (the case's name); the whole text follows " | ".
 func _expect(ok: bool, what: String) -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		print("slipstream_check: PASS %s | %s" % [what.get_slice(": ", 0), what])
+	else:
 		failures += 1
 		print("slipstream_check: FAIL %s" % what)
 

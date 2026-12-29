@@ -17,7 +17,7 @@ extends Node
 const DT := 1.0 / 60.0
 const SWITCH := "damage_model"
 ## How many cases run with the switch on, and off.
-const CASES_ON := 26
+const CASES_ON := 29
 const CASES_OFF := 4
 const PANEL_PATH := "res://scripts/ui/life_panel.gd"
 
@@ -90,6 +90,7 @@ func _run() -> void:
 		_q4_marks()
 		await _q5_warnings()
 		await _q6_silent()
+		await _q6_stopped()
 		await _q7_ring()
 		await _q8_kit()
 		_q9_kits()
@@ -594,6 +595,31 @@ func _q6_silent() -> void:
 	what += _moment("with the board open", W_LOW_DRAIN % [20, 20], true, 1)
 	world.view_open = false
 	_case("q6_replay_spectator_board", what)
+
+
+## q6 after a stop: a playback that has stopped (OrderQueue.stop_replay_if_due() leaves `replaying` set and sets
+## `_replay_stopped`) is a live match again: a kit that is kept says why, the warnings speak and the streaks are drawn.
+func _q6_stopped() -> void:
+	var s := _fly("destroyer", "on")
+	await _frames(2)
+	_watch()
+	world.orders.replaying = true
+	world.orders.set("_replay_stopped", true)
+	world.human.inventory[0] = {"id": Items.KIT["id"], "count": 1}
+	_quiet()
+	s.use_repair_kit()
+	_case("q6_stopped_kit", _eq("R after the stop", _toast(), W_KIT_NOTHING))
+	world.human.inventory[0] = {}
+	_hole(s, 0)
+	_quiet()
+	_watch()
+	_case("q6_stopped_warns", _eq("a breach after the stop", _toast(), W_BREACH % 50))
+	var shown: Variant = false
+	if ResourceLoader.exists(PANEL_PATH):
+		shown = (load(PANEL_PATH) as Script).call("streaks_shown", s)
+	_case("q6_stopped_streaks", _eq("the venting streaks after the stop", shown, true))
+	world.orders.replaying = false
+	world.orders.set("_replay_stopped", false)
 
 
 ## q7: the ring's sign in the three presets, outside the arrows.

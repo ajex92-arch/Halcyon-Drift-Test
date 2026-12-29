@@ -32,8 +32,10 @@ extends PanelContainer
 ## The same fog rule runs the rest: with fog (a seat with a viewer team, No fog off) our own team is
 ## shown whole, an enemy mothership's hull bar holds what it read the last time the mothership was in
 ## view (full while it was never seen) with a note under the turret line ("mothership in view", "not
-## seen" or "1:30 ago"), and the enemy's value counts only the pilot ships in view and reads "Seen
-## 4.2k" instead of "Value 4.2k". Without fog (a spectator, or No fog on) everything is the truth.
+## seen" or "1:30 ago"), and the enemy's value counts only the pilot ships in view, at the ship's price
+## alone, and reads "Seen 4.2k" instead of "Value 4.2k"; the marker then compares ships with ships, our
+## own side too (our "Value" text stays the whole sum). Without fog (a spectator, or No fog on)
+## everything is the truth.
 ## sighting() holds that one record of the enemy mothership (place, facing, hull, time); the minimap and the scoreboard read it too.
 ## The marker's score is the weighted share (WEIGHTS) of four parts: the mothership readings, the
 ## turret counts, the post counts and the team values. A part joins the score once the viewer has data
@@ -109,6 +111,9 @@ var _has := {"ms": false, "turrets": false, "posts": false, "value": false}
 var _nums: Array[Dictionary] = [{}, {}]
 ## The parts the last refresh gave the marker: per part [team 0's number, team 1's number, has data].
 var _parts := {}
+## The lead bar's unfilled box (team 1's side), and whether the bar stands blank: one grey while there is no data.
+var _lead_rest := StyleBoxFlat.new()
+var _lead_blank := false
 ## Seconds of the flash left (0 = no flash).
 var _flash_left := 0.0
 ## The match time of the last flash (far in the past until the first).
@@ -125,9 +130,8 @@ func _ready() -> void:
 		_ms_labels[t].add_theme_color_override("font_color", Palette.team(t))
 		UiKit.tint_bar(_ms_bars[t], Palette.team(t))
 	UiKit.tint_bar(_lead, Palette.team(0))
-	var rest := StyleBoxFlat.new()
-	rest.bg_color = Palette.team(1)
-	_lead.add_theme_stylebox_override("background", rest)
+	_lead_rest.bg_color = Palette.team(1)
+	_lead.add_theme_stylebox_override("background", _lead_rest)
 	Events.turret_destroyed.connect(_on_turret_destroyed)
 	set_process(false)
 
@@ -348,7 +352,9 @@ func _refresh_team(world: World, t: int, vt: int) -> void:
 		if not in_view:
 			when = "not seen" if _ms_seen_t[t] < 0.0 else Util.clock(world.time - float(_ms_seen_t[t])) + " ago"
 		UiKit.set_text(_notes[t], "mothership " + when)
-	_nums[t] = {"ms": shown, "turrets": int(lanes["top"]) + int(lanes["mid"]) + int(lanes["bot"]), "posts": posts, "value": v}
+	# With fog the enemy's value is ships alone, so the marker takes ships alone on both sides.
+	var weighed: float = row[0] if vt >= 0 and not FogOff.is_on() else v
+	_nums[t] = {"ms": shown, "turrets": int(lanes["top"]) + int(lanes["mid"]) + int(lanes["bot"]), "posts": posts, "value": weighed}
 
 
 ## Work out the marker, put it on the lead bar and write the words under it. `fog` is true while
@@ -370,6 +376,11 @@ func _refresh_lead(vt: int, fog: bool) -> void:
 		_parts[key] = [float((_nums[0] as Dictionary).get(key, 0.0)), float((_nums[1] as Dictionary).get(key, 0.0)), _has[key]]
 	var share := lead_share(_parts)
 	_lead.value = share if share >= 0.0 else 0.5
+	# With no data the bar is one neutral grey, not half of each team's colour.
+	if (share < 0.0) != _lead_blank:
+		_lead_blank = share < 0.0
+		UiKit.tint_bar(_lead, Palette.LINE if _lead_blank else Palette.team(0))
+		_lead_rest.bg_color = Palette.LINE if _lead_blank else Palette.team(1)
 	UiKit.set_text(_lead_text, lead_words(share, vt))
 
 
@@ -415,7 +426,8 @@ static func value_text(v: float) -> String:
 
 ## Count team `t`'s live defense posts (finished or being rebuilt, 0 to 3). Like
 ## the turrets, the other team's only count once our team (vt) has seen them (with No fog on,
-## FogOff, every one counts at once).
+## FogOff, every one counts at once), and one that fell with no line in the news counts
+## until its place is seen again (StructureMemory.gone()).
 func _count_posts(world: World, t: int, vt: int) -> int:
 	var n := 0
 	for p: DefensePost in world.posts:
@@ -424,12 +436,12 @@ func _count_posts(world: World, t: int, vt: int) -> int:
 		if vt >= 0 and not FogOff.is_on() and t != vt and (p.seen_mask & (1 << vt)) == 0:
 			continue
 		n += 1
-	return n
+	return n + StructureMemory.gone(world, vt, t, Unit.K_POST).size()
 
 
 ## Count team `t`'s live turrets in each lane ("top", "mid", "bot").
 ## Turrets of the other team only count once our team (vt) has seen them (with No fog on,
-## FogOff, they all count):
+## FogOff, they all count; one that fell with no line in the news counts until its place is seen again):
 ## seen_mask is a row of on/off switches ("bits"), one per team, and bit
 ## number vt (the value 1 << vt) is switched on once team vt has seen it.
 func _count_turrets(world: World, t: int, vt: int) -> Dictionary:
@@ -440,4 +452,7 @@ func _count_turrets(world: World, t: int, vt: int) -> Dictionary:
 		if vt >= 0 and not FogOff.is_on() and t != vt and (tu.seen_mask & (1 << vt)) == 0:
 			continue
 		lanes[tu.node.lane] = int(lanes[tu.node.lane]) + 1
+	for r: Dictionary in StructureMemory.gone(world, vt, t, Unit.K_TURRET):
+		if r["lane"] != "":
+			lanes[r["lane"]] = int(lanes[r["lane"]]) + 1
 	return lanes

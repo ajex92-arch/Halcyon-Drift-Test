@@ -8,8 +8,9 @@ extends RefCounted
 ##   - Ward refresh: while the treasury is over 3,000 the AI places a new
 ##     ward at one of its jungle entrances every 45 s, even when it already
 ##     has the 6 wards the limit allows (placing one more quietly retires
-##     the oldest). Turrets cannot be re-queued: every slot at the nodes is
-##     already full by then.
+##     the oldest that is not a pilot's; with only pilots' wards standing it
+##     places nothing). Turrets cannot be re-queued: every slot at the nodes
+##     is already full by then.
 ## The value of the variant is "fleet" (both presets name it). It used to
 ## build the Fleet Command Module and buy minions with it; nothing buys
 ## minions now, so the value stays loadable and only the ward refresh runs.
@@ -68,8 +69,8 @@ func _think(team: int) -> void:
 			mine.append(e["lane"])
 	for k in mine.size():
 		var p: Vector2 = mine[(int(_ward_i[team]) + k) % mine.size()]
-		if world.command.ward_blocker(team, p) == "":
+		if world.command.ward_blocker(team, p, Ward.BY_AUTO) == "":
 			_ward_i[team] = int(_ward_i[team]) + k + 1
-			world.command.place_ward(team, p)
+			world.command.place_ward(team, p, Ward.BY_AUTO)
 			Game.count_usage("sink_wards")
 			return

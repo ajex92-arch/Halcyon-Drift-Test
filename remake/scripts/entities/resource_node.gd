@@ -29,6 +29,8 @@ extends Node2D
 ##     shows has changed (_look_key(): the holder, the site's state, each rock's ore, the
 ##     turrets standing, the zoom) and only while the node is near the camera's view
 ##     (ViewCull), not on every tick.
+##   - Out of sight: while the viewing team does not see the node (seen_by()), its rocks' arcs and dots show the ore as
+##     that team last saw it (StructureMemory.ore_seen(); full for a node it never saw), and no figure is shown.
 ##   - The figure: every ore node shows one figure "X/Y" under its ring, close up only. X is how
 ##     many of the viewer's team's drones are going to or mining at the node. Y is the most
 ##     drones the node supports without running dry (its breakeven): the ore it grows back each
@@ -121,7 +123,8 @@ var rebuild_lock_until := 0.0
 var site: TurretSite = null
 ## What the picture last drawn showed (see _look_key()); empty before the first drawing.
 var _look := PackedInt32Array()
-## What the last drawing showed of the node's numbers: the tint, the figure's words ("" for none) and the danger triangle.
+## What the last drawing showed of the node's numbers: the tint, the figure's words ("" for none) and the danger triangle;
+## after a first drawing also "ore" (each rock's share) and "dots" (each rock's colour).
 var drawn := {"tint": false, "figure": "", "danger": false}
 ## The last haul worked out for each team (team -> {"at": the drop-off point it was worked out for, "len": the route length}).
 var _hauls := {}
@@ -425,20 +428,19 @@ func _process(_dt: float) -> void:
 
 ## What _draw() shows, as a list of whole numbers that changes when the picture must: who
 ## holds the node and who is looking, the site's state (its build or lock progress in 64ths),
-## each rock's ore in 128ths (and whether it is dry), whether each slot has a live turret, and
+## each rock's ore in 128ths (and whether it is dry), whether each slot is shown taken (StructureMemory), and
 ## the camera zoom in steps of 2%. The last five entries are what the figure shows: the fullness
 ## band, X, Y, how strongly the figure shows in 20ths, and 1 when the danger triangle shows
 ## (-1, -1, -1, 0, 0 when the viewer has no figure: a spectator, or a node with no rocks).
 func _look_key() -> PackedInt32Array:
 	var v := SiteMarks.view(world, self, world.viewer_team)
 	var z := _px()
-	var key := PackedInt32Array([owner_team(), world.viewer_team, String(v["state"]).hash(), int(v["team"]), int(v["left"]), int(float(v["progress"]) * 64.0), int(v["p0"]) * 16 + int(v["p1"]), int(floor(log(z) / 0.0198))])
-	for i in ore.size():
-		var left := ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0
-		key.append(int(left * 128.0) + (1024 if left > 0.05 else 0))
-	for t in slots:
-		key.append(1 if (t != null and is_instance_valid(t) and t.alive) else 0)
+	var key := PackedInt32Array([StructureMemory.holder_of(world, self), world.viewer_team, String(v["state"]).hash(), int(v["team"]), int(v["left"]), int(float(v["progress"]) * 64.0), int(v["p0"]) * 16 + int(v["p1"]), int(floor(log(z) / 0.0198))])
 	var nums := screen_numbers()
+	for left: float in _shown_shares(nums):
+		key.append(int(left * 128.0) + (1024 if left > 0.05 else 0))
+	for i in slots.size():
+		key.append(1 if StructureMemory.slot_taken(world, self, i) else 0)
 	if nums.is_empty():
 		key.append_array(PackedInt32Array([-1, -1, -1, 0, 0]))
 	else:
@@ -458,9 +460,31 @@ func _look_key() -> PackedInt32Array:
 func screen_numbers() -> Dictionary:
 	var team := world.viewer_team
 	var nums := numbers(team, true)
-	if team >= 0 and not FogOff.is_on() and not _worked_by(team) and not world.vision.is_visible(team, global_position):
+	if not seen_by(team):
 		return {}
 	return nums
+
+
+## Does `team` see this node now, for its screen: with no team watching (`team` below 0), with No fog, while a drone of
+## its own works it (_worked_by) or while the node is in its sight. Reads only.
+func seen_by(team: int) -> bool:
+	return team < 0 or FogOff.is_on() or _worked_by(team) or world.vision.is_visible(team, global_position)
+
+
+## Each rock's share of its ore left right now, 0 to 1. Reads only.
+func ore_shares() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for i in ore.size():
+		out.append(ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0)
+	return out
+
+
+## The shares the screen draws: the live ones with no team watching or while it has the node's numbers (`nums`, from
+## screen_numbers()), else as its team last saw them (StructureMemory.ore_seen()).
+func _shown_shares(nums: Dictionary) -> PackedFloat32Array:
+	if world.viewer_team < 0 or not nums.is_empty():
+		return ore_shares()
+	return StructureMemory.ore_seen(world, world.viewer_team, self)
 
 
 ## Does a drone of `team` work this node: it is mining here, or flying home with what it cut here (so the node's picture
@@ -518,7 +542,7 @@ func _draw() -> void:
 	# word under the node, 120 outside the node's radius; a plain site draws neither.
 	# `r` is that distance (it also places the tint and the figure), and `col` the
 	# holder's colour (or neutral grey) of the empty-slot circles below.
-	var holder := owner_team()
+	var holder := StructureMemory.holder_of(world, self)
 	var col := Palette.team(holder) if holder >= 0 else Palette.NEUTRAL
 	var r := MapLayout.NODE_RADIUS + 120.0
 	var v := SiteMarks.view(world, self, world.viewer_team)
@@ -532,7 +556,7 @@ func _draw() -> void:
 	var px := _px()
 	var nums := screen_numbers()
 	var band := -1
-	drawn = {"tint": false, "figure": "", "danger": false}
+	drawn = {"tint": false, "figure": "", "danger": false, "open": []}
 	if not nums.is_empty():
 		band = fullness_band(float(nums["fullness"]))
 		draw_circle(Vector2.ZERO, r, Palette.with_alpha(band_color(band), tint_alpha(_view_w())))
@@ -543,17 +567,22 @@ func _draw() -> void:
 	# Step 2: each rock: a dot (dry-coloured at 5% ore or less) and an arc
 	# around it showing how much ore is left, starting at the top and going
 	# clockwise.
+	var shares := _shown_shares(nums)
+	var dots: Array = []
 	for i in ore_pos.size():
 		var local := ore_pos[i] - global_position
-		var left := ore[i] / ore_max[i] if ore_max[i] > 0.0 else 0.0
-		draw_circle(local, ore_r[i] * 0.55, Palette.ORE_ROCK if left > 0.05 else Palette.ORE_DRY)
+		var left := shares[i]
+		dots.append(Palette.ORE_ROCK if left > 0.05 else Palette.ORE_DRY)
+		draw_circle(local, ore_r[i] * 0.55, dots[i])
 		draw_arc(local, ore_r[i] + 14.0, -PI / 2.0, -PI / 2.0 + TAU * left, 24, Palette.with_alpha(Palette.ORE, 0.8), 4.0, true)
-	# Step 3: a faint circle on every slot without a live turret.
+	drawn["ore"] = shares
+	drawn["dots"] = dots
+	# Step 3: a faint circle on every slot the screen takes to have no turret (an enemy node's: as last seen).
 	for i in slot_pos.size():
 		var sp := slot_pos[i] - global_position
-		var t = slots[i]
-		if t == null or not is_instance_valid(t) or not t.alive:
+		if not StructureMemory.slot_taken(world, self, i):
 			draw_arc(sp, 70.0, 0.0, TAU, 24, Palette.with_alpha(col, 0.35), 3.0, true)
+			drawn["open"].append(i)
 	# Step 4: the figure "X/Y" under the ring (below the node's word when it has one), in the fullness
 	# colour, fading out as the camera pulls out; and, at every zoom, the danger triangle just above
 	# the ring while the node is in the low band (never colour alone). Nothing for a viewer with no figure,

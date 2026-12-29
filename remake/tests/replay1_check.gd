@@ -60,10 +60,14 @@ func _run() -> void:
 	_after_stop_case(dir.path_join("replay1_n1.log"))
 	_refused_case(dir.path_join("replay1_n2.log"), dir.path_join("replay1_n3.log"), dir.path_join("replay1_n3_with.log"))
 	_flight_case(dir.path_join("replay1_n5.log"))
+	# n4 needs a Deputy that holds the person's first item: the rule before "deputy_own".
+	var own: Variant = Game.variants.get("deputy_own", "")
+	Game.variants["deputy_own"] = "off"
 	_hold_case("off", "order")
 	Game.variants["order_hold"] = "on"
 	for way: String in ["order", "flight", "cell", "cancel", "off", "preset"]:
 		_hold_case("on", way)
+	Game.variants["deputy_own"] = own
 	Game.variants["order_hold"] = hold
 	Game.world = world
 	print("replay1_check: %d checks, %d failures" % [_checks, _fails])

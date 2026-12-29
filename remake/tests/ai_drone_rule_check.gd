@@ -176,10 +176,13 @@ func setup(w: World) -> void:
 	_run()
 
 
-## Count one check; print a FAIL line (starting with the case letter in `what`) when it does not hold.
+## Count one check; print a PASS line, or a FAIL line (starting with the case letter in `what`) when it does
+## not hold. In a PASS line " | " stands before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		print("PASS ", what, (" | " + detail) if detail != "" else "")
+	else:
 		fails += 1
 		print("FAIL ", what, ("  (" + detail + ")") if detail != "" else "")
 

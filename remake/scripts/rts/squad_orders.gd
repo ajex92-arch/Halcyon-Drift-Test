@@ -50,6 +50,10 @@ const PICK_BIG_RADIUS := 600.0
 ## The shown name of each ESCORT role (the data word "defend" shows as "Cover me").
 const ROLE_LABELS := {"follow": "Form on me", "defend": "Cover me"}
 
+## How many route searches the picks of the shortest way have made (way_pick(); checks set it to 0 and read it, the
+## rule does not).
+static var way_searches := 0
+
 
 # --- registering ------------------------------------------------------------------------------
 
@@ -409,23 +413,37 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 	var settings: Dictionary = o["settings"]
 	var mode := str(o.get("mode", "replace"))
 	var mass := int(settings.get("mass", 0)) == 1
-	# The free place of this order's point, searched once for each hull, size and shape.
+	# A person's one Move to two or more squadrons gives each its own place (MovePlaces; {} when that rule does not act).
+	# Chosen before any entry is written: the same click again reads the orders that stand.
+	var group := {}
+	var by_seat := bool(o.get("human", false)) and int(o.get("seat", OrderKinds.DEPUTY_SEAT)) == Rules.ADMIRAL_SEAT
+	if kind == OrderKinds.MOVE and str(o["target_kind"]) == "point" and by_seat:
+		group = MovePlaces.preview(w, int(o["team"]), o["subjects"], o["target"], mass, mode == "append")
+	# Where each squadron goes for a point in a rock (order_places()), worked out for the whole order before any entry is
+	# written; where the group rule places the squadrons, it wins and nothing is asked.
 	var places := {}
+	if group.is_empty() and by_seat and [OrderKinds.MOVE, OrderKinds.HOLD, OrderKinds.DEFEND].has(kind) and str(o["target_kind"]) == "point":
+		places = order_places(w, kind, o["subjects"], o["target"], mass, mode == "append")
 	for sid in o["subjects"]:
 		var rec: Squad = w.squads.get(int(sid))
 		if mass and mass_skips(rec, kind):
 			continue
 		if rec == null:
 			return OrderKinds.TEXT_GONE_SQUAD
-		# A person's Move, Hold or Defend of a point in a rock goes to the nearest free place, and its mark stands there.
-		var target: Variant = o["target"]
-		if [OrderKinds.MOVE, OrderKinds.HOLD, OrderKinds.DEFEND].has(kind) and str(o["target_kind"]) == "point" \
-				and _by_person(w, rec, o) and SquadronThink.move_rules(w, rec.team):
-			var key := [rec.hull_id, rec.max_members, rec.formation]
-			if not places.has(key):
-				places[key] = free_point(w, target, rec.hull_id, rec.max_members, rec.formation)
-			target = places[key]
+		# A person's Move, Hold or Defend of a point in a rock goes to a free place, and its mark stands there.
+		var target: Variant = places.get(rec.id, o["target"])
+		var own: Dictionary = group.get(rec.id, {})
+		if not own.is_empty():
+			target = own["target"]
 		var entry := {"kind": kind, "target_kind": str(o["target_kind"]), "target": target, "tick": apply_tick, "settings": settings.duplicate()}
+		if not own.is_empty():
+			# The clicked point and the spacing, and the offset of a squadron that got a place: the same click again keeps it,
+			# and a dot taken off the list is matched by the click.
+			entry["click"] = own["click"]
+			entry["space"] = own["space"]
+			entry["face"] = own["face"]
+			if own.has("off"):
+				entry["off"] = own["off"]
 		# An order taken off before the squadron's first think still leaves it where it stands (SquadronThink._stand_here()).
 		if SquadronThink.person_rules(w, rec.team) and not (rec.order.is_empty() and rec.order_list.is_empty() and rec.goal.is_empty()):
 			rec.engine["stand_busy"] = true
@@ -452,6 +470,9 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 			OrderKinds.STOP:
 				if settings.has("entry"):
 					_remove_entry(rec, int(settings["entry"]), apply_tick)
+					# Entry 0 gone starts the first waiting order: a Retreat then starts as a plain one does.
+					if int(settings["entry"]) == 0:
+						SquadronThink.start_listed_retreat(w, rec)
 					continue
 				rec.goal = {}
 				_forget_goal_notes(rec)
@@ -478,32 +499,87 @@ static func _handle_bought(w: World, o: Dictionary) -> String:
 	return ""
 
 
+## The rocks round one point, fetched once, for the ring walks round it (free_point() and way_spots()): the same answer
+## as AsteroidField.blocked() for a place on a ring, from the short list of the place's spoke instead of a search of the
+## map's grid for every place.
+class RockFan:
+	## The point the rocks were fetched round, how far out the places it answers for lie, and the widest room (a ship's
+	## radius and more) it answers for.
+	var at := Vector2.INF
+	var out_to := 0.0
+	var room := 0.0
+	## Every rock's place and radius (the field's own lists).
+	var pos := PackedVector2Array()
+	var rad := PackedFloat32Array()
+	## For each spoke of the walk, the numbers of the rocks a place on it can touch.
+	var spokes: Array[Array] = []
+
+	## Make sure the rocks are here that a place up to `far` from `p` needs, asked with up to `clear` of room.
+	func cover(w: World, p: Vector2, far: float, clear: float) -> void:
+		if at == p and far <= out_to and clear <= room:
+			return
+		at = p
+		out_to = far
+		room = clear
+		pos = w.asteroids.pos
+		rad = w.asteroids.rad
+		spokes.clear()
+		for s in SquadronRules.FREE_SPOKES:
+			spokes.append([])
+		var near := PackedInt32Array()
+		w.asteroids.nearby(p, far + clear + 1.0, near)
+		var step := TAU / SquadronRules.FREE_SPOKES
+		for i in near:
+			var off := pos[i] - p
+			var d := off.length()
+			var touch := rad[i] + clear + 1.0  # (the 1: a ring place is rounded to whole units)
+			if d > far + touch:
+				continue
+			if d <= touch:
+				for list: Array in spokes:
+					list.append(i)
+				continue
+			var half := asin(touch / d)
+			var mid := off.angle()
+			for s in range(ceili((mid - half) / step - 0.001), floori((mid + half) / step + 0.001) + 1):
+				spokes[posmod(s, SquadronRules.FREE_SPOKES)].append(i)
+
+	## Does a circle of radius `r` (no more than the room fetched for) at `q`, a place on spoke `spoke`, overlap a rock?
+	func blocked(spoke: int, q: Vector2, r: float) -> bool:
+		for i: int in spokes[spoke]:
+			if q.distance_to(pos[i]) < rad[i] + r:
+				return true
+		return false
+
+
 ## Where a person's order to the point `t` goes for `count` ships of hull `hull` in shape `formation`: `t` itself when such a
 ## ship stands there clear of every rock, else a place near it, looked for on rings round it (`t` when none is near). The
 ## nearest place with room for the whole shape is taken, if it lies not much more than the shape's reach past the nearest
 ## place for one ship; else that one. On the standard map a ship above the small size takes a place on an open lane when the
-## search finds one; on the new map such ships have jungle roads of their own, so the nearest place is theirs too.
-static func free_point(w: World, t: Variant, hull: String, count: int, formation: int = Formations.WEDGE) -> Variant:
+## search finds one; on the new map such ships have jungle roads of their own, so the nearest place is theirs too. `fan`,
+## when given, gets the rocks fetched round the point, for way_spots() to ask the same list.
+static func free_point(w: World, t: Variant, hull: String, count: int, formation: int = Formations.WEDGE, fan: RockFan = null) -> Variant:
 	var p := SquadronThink.point_of(t)
 	var def := Ships.get_def(hull)
 	var need := float(def["radius"]) + SquadronRules.ROCK_PAD
 	if not w.asteroids.blocked(p, need):
 		return t
-	var shape := SquadEngine.effective_formation(formation, SquadEngine.in_jungle(w, p))
-	var reach := 0.0
-	for k in count:
-		reach = maxf(reach, SquadEngine.slot_offset(shape, k, SquadEngine.spacing(float(def["radius"]))).length())
+	var reach := _shape_reach(w, p, float(def["radius"]), count, formation)
 	var lanes := int(def["size"]) > Rules.SIZE_SMALL and not JungleBigFeature.new_map_levels()
 	var inside := Rect2(Vector2.ZERO, Vector2(MapLayout.W, MapLayout.H)).grow(-need)
 	var found: Variant = null
 	var anywhere: Variant = null
 	var last := SquadronRules.FREE_RINGS
+	var rocks := fan if fan != null else RockFan.new()
+	rocks.cover(w, p, SquadronRules.FAN_NEAR, need + reach)
 	for ring in range(1, SquadronRules.FREE_RINGS + 1):
 		if ring > last:
 			break
+		if ring * SquadronRules.FREE_STEP > rocks.out_to:
+			rocks.cover(w, p, SquadronRules.FREE_RINGS * SquadronRules.FREE_STEP, need + reach)
 		for spoke in SquadronRules.FREE_SPOKES:
 			var q := Order.point(p + Vector2.from_angle(TAU * spoke / SquadronRules.FREE_SPOKES) * (ring * SquadronRules.FREE_STEP))
-			if not inside.has_point(Vector2(q)) or w.asteroids.blocked(Vector2(q), need):
+			if not inside.has_point(Vector2(q)) or rocks.blocked(spoke, Vector2(q), need):
 				continue
 			if anywhere == null:
 				anywhere = q
@@ -512,11 +588,212 @@ static func free_point(w: World, t: Variant, hull: String, count: int, formation
 			if found == null:
 				found = q
 				last = ring + ceili(reach / SquadronRules.FREE_STEP) + 1
-			if not w.asteroids.blocked(Vector2(q), need + reach):
+			if not rocks.blocked(spoke, Vector2(q), need + reach):
 				return q
 	if found != null:
 		return found
 	return anywhere if anywhere != null else t
+
+
+## How far from its point the farthest place lies in the shape `formation` of `count` ships of radius `radius` at `p`.
+static func _shape_reach(w: World, p: Vector2, radius: float, count: int, formation: int) -> float:
+	var shape := SquadEngine.effective_formation(formation, SquadEngine.in_jungle(w, p))
+	var reach := 0.0
+	for k in count:
+		reach = maxf(reach, SquadEngine.slot_offset(shape, k, SquadEngine.spacing(radius)).length())
+	return reach
+
+
+# --- the free place with the shortest way ("move_free" "way") ----------------------------------
+
+## Do a person's orders take the free place with the shortest way for `team`: SquadronThink.move_rules() and "move_free"
+## "way". ("on" is the rule before it: the nearest free place.)
+static func way_rules(w: World, team: int) -> bool:
+	return SquadronThink.move_rules(w, team) and Game.variant("move_free") == "way"
+
+
+## Where each squadron of one person's order to a point goes, by squadron id: the squadrons `ids` in the order of the
+## order's subjects, an order of kind `kind` to the point `click`. With "move_free" "on" the nearest free place
+## (free_point()); with "way" the place with the shortest way for each squadron (way_pick()), with one allowance of
+## SquadronRules.WAY_SEARCHES route searches for the whole order. A squadron the order skips (a mass order, `mass`) or
+## whose team does not keep its orders out of rocks gets no entry: it goes to the click. `queued` is true for an order
+## that waits behind others; `prior` is as MovePlaces.preview()'s. The order's taking and every preview ask here, so
+## that they give the same places. It changes nothing but the counter of searches.
+static func order_places(w: World, kind: String, ids: Array, click: Variant, mass: bool, queued: bool = false, prior: Dictionary = {}) -> Dictionary:
+	var out := {}
+	var spots := {}  # the places to pick from, once for each hull, size and shape
+	var left: Array[int] = [SquadronRules.WAY_SEARCHES]
+	var ends := {}  # each place's end dot on the road map, for this order
+	for sid in ids:
+		var rec: Squad = w.squads.get(int(sid))
+		if rec == null or out.has(rec.id) or (mass and mass_skips(rec, kind)) or not SquadronThink.move_rules(w, rec.team):
+			continue
+		var key := [rec.hull_id, rec.max_members, rec.formation]
+		if not spots.has(key):
+			var fan := RockFan.new()
+			var nearest: Variant = free_point(w, click, rec.hull_id, rec.max_members, rec.formation, fan)
+			spots[key] = way_spots(w, click, nearest, rec.hull_id, rec.max_members, rec.formation, fan) if way_rules(w, rec.team) else [nearest]
+		out[rec.id] = way_pick(w, rec, spots[key], queued, prior, left, ends)
+	return out
+
+
+## The places a squadron picks from: `nearest`, free_point()'s answer for the click `t`, first, then the first free place
+## in each other quarter of the circle round the click (the quarters are counted from the nearest place's direction), none
+## farther out than the nearest place's ring and SquadronRules.WAY_BAND. As free_point() does, a quarter takes its first
+## place with room for the whole shape if that lies not much more than the shape's reach past its first place for one
+## ship. The lane rule is free_point()'s, and a place is in the jungle exactly when the nearest one is. A click that is
+## free itself (or one with no free place) has no other place. `fan` is free_point()'s list of the rocks round the click.
+static func way_spots(w: World, t: Variant, nearest: Variant, hull: String, count: int, formation: int, fan: RockFan = null) -> Array:
+	var out: Array = [nearest]
+	var p := SquadronThink.point_of(t)
+	var near := SquadronThink.point_of(nearest)
+	if near == p:
+		return out
+	var def := Ships.get_def(hull)
+	var need := float(def["radius"]) + SquadronRules.ROCK_PAD
+	var reach := _shape_reach(w, p, float(def["radius"]), count, formation)
+	var lanes := int(def["size"]) > Rules.SIZE_SMALL and not JungleBigFeature.new_map_levels() and w.map.in_open_lane(near)
+	var jungle := SquadEngine.in_jungle(w, near)
+	var inside := Rect2(Vector2.ZERO, Vector2(MapLayout.W, MapLayout.H)).grow(-need)
+	var parts := SquadronRules.WAY_SPOTS
+	@warning_ignore("integer_division")
+	var wide := SquadronRules.FREE_SPOKES / parts
+	var first_spoke := roundi((near - p).angle() / TAU * SquadronRules.FREE_SPOKES)
+	var last := roundi(p.distance_to(near) / SquadronRules.FREE_STEP) + int(SquadronRules.WAY_BAND / SquadronRules.FREE_STEP)
+	var found: Array = []
+	found.resize(parts)
+	var until: Array[int] = []  # the last ring each quarter is looked at on; 0 once it is settled
+	until.resize(parts)
+	until.fill(last)
+	var rocks := fan if fan != null else RockFan.new()
+	rocks.cover(w, p, last * SquadronRules.FREE_STEP, need + reach)
+	for ring in range(1, last + 1):
+		for spoke in SquadronRules.FREE_SPOKES:
+			@warning_ignore("integer_division")
+			var k := posmod(spoke - first_spoke + wide / 2, SquadronRules.FREE_SPOKES) / wide
+			if k == 0 or ring > until[k]:
+				continue
+			var q := Order.point(p + Vector2.from_angle(TAU * spoke / SquadronRules.FREE_SPOKES) * (ring * SquadronRules.FREE_STEP))
+			var at := Vector2(q)
+			if not inside.has_point(at) or rocks.blocked(spoke, at, need) or (lanes and not w.map.in_open_lane(at)) or SquadEngine.in_jungle(w, at) != jungle:
+				continue
+			if found[k] == null:
+				found[k] = q
+				until[k] = mini(last, ring + ceili(reach / SquadronRules.FREE_STEP) + 1)
+			if not rocks.blocked(spoke, at, need + reach):
+				found[k] = q
+				until[k] = 0
+		var looking := false
+		for k in range(1, parts):
+			looking = looking or ring < until[k]
+		if not looking:
+			break
+	for k in range(1, parts):
+		if found[k] != null:
+			out.append(found[k])
+	return out
+
+
+## Which of `spots` (way_spots()) squadron `rec` goes to: the one with the shortest way for its first live ship, from where
+## the ship is, or, for an order that waits behind others (`queued`), from the point of the Move it comes after (with
+## `prior` as MovePlaces.preview()'s). The way is the straight line where no rock is on it, else the road by the map's
+## route dots; no road counts as endless. A road is never shorter than the straight line, so none is asked for a place
+## whose straight line is already no shorter than the best way known. Each road asked is one search out of the allowance
+## `left` (a list of one number); a place already known to have no end dot costs none. A squadron that needs one when none
+## is left takes the best way it already knows (a clear line). One that knows no way, because the allowance is used up or
+## no place has one, takes the shortest straight line of all: it keeps to its own side, as its neighbours past the cap do.
+## With no live ship or a tie: the nearest place, spots[0].
+static func way_pick(w: World, rec: Squad, spots: Array, queued: bool, prior: Dictionary, left: Array[int], ends: Variant = null) -> Variant:
+	if spots.size() < 2:
+		return spots[0]
+	var ships := SquadronThink.live_ships(w, rec)
+	if ships.is_empty():
+		return spots[0]
+	var ship := ships[0]
+	var from := ship.global_position
+	if queued:
+		var leg := MovePlaces._leg(MovePlaces._before(rec, prior, true))
+		if not leg.is_empty():
+			from = leg[0]
+	var lines: Array[float] = []
+	var shortest := 0  # the place with the shortest straight line, hidden or not
+	for i in spots.size():
+		lines.append(from.distance_to(SquadronThink.point_of(spots[i])))
+		if lines[i] < lines[shortest]:
+			shortest = i
+	# The straight lines first: a clear one is its place's way; the places a rock hides wait, shortest line first.
+	var hidden: Array[int] = []
+	var best := 0
+	var least := INF
+	for i in spots.size():
+		var to := SquadronThink.point_of(spots[i])
+		if not w.asteroids.segment_hit(from, to, ship.radius).is_empty():
+			hidden.append(i)
+		elif lines[i] < least:
+			least = lines[i]
+			best = i
+	hidden.sort_custom(func(a: int, b: int) -> bool: return lines[a] < lines[b] or (lines[a] == lines[b] and a < b))
+	for i in hidden:
+		# (On a tie the nearer place in the list wins, so a later one needs a way shorter than the best.)
+		if lines[i] > least or (lines[i] == least and i > best):
+			continue
+		var to := SquadronThink.point_of(spots[i])
+		if ends != null and (ends as Dictionary).get(_end_key(ship, to), 0) == -1:
+			continue  # already known to have no way
+		if left[0] <= 0:
+			break  # the allowance is used up: the answer is of what is known
+		left[0] -= 1
+		var way := _road_way(w, ship, from, to, ends)
+		if way < least or (way == least and i < best):
+			least = way
+			best = i
+	return spots[best] if least < INF else spots[shortest]
+
+
+## What the `ends` of one order keeps the end dot of the place `to` under, for a ship like `ship`.
+static func _end_key(ship: Ship, to: Vector2) -> Vector4:
+	return Vector4(to.x, to.y, PilotAI.level_of(ship), ship.radius)
+
+
+## The dot that sees `to` for a ship of radius `radius` that asks at level `level`, when the nearest one, `near`, does not
+## (-1 with none): RouteGraph.seeing_dot(), with the route graph's memory of such searches, which pilots' roads read, and
+## its count of them left as they were.
+static func _seeing_end(route: RouteGraph, to: Vector2, level: int, near: int, radius: float) -> int:
+	var seen: Dictionary = route._seen.duplicate()
+	var tick := route._seen_tick
+	var looked := route.looked_on
+	var found := route.seeing_dot(to, level, near, radius + RouteGraph.ENTRY_MARGIN)
+	route._seen = seen
+	route._seen_tick = tick
+	route.looked_on = looked
+	return found
+
+
+## The length of the road a ship of `ship`'s level and size takes from `from` to `to` (INF with none): the road
+## RouteGraph.path_level() would give, measured without building it. The road ends at the dot nearest_level() takes for
+## `to`, or, when its last leg to the place is blocked for the ship, at a dot that does see the place (_seeing_end()), and
+## is endless when there is none. It begins at the dot entry_level() takes, and the cost table between the two is the
+## length of the dots' part. `ends`, when given, keeps each place's end dot (-1 for none) for the rest of one order.
+## Nothing of the graph that pilots read is written.
+static func _road_way(w: World, ship: Ship, from: Vector2, to: Vector2, ends: Variant = null) -> float:
+	var route := w.map.route
+	var level := PilotAI.level_of(ship)
+	way_searches += 1
+	var known: Dictionary = ends if ends != null else {}
+	var key := _end_key(ship, to)
+	if not known.has(key):
+		var end := route.nearest_level(to, level)
+		if end >= 0 and not w.asteroids.segment_hit(route.pos[end], to, ship.radius).is_empty():
+			end = _seeing_end(route, to, level, end, ship.radius)
+		known[key] = end
+	var b: int = known[key]
+	if b < 0:
+		return INF
+	var a := route.entry_level(from, b, level, ship.radius)
+	if a < 0:
+		return INF
+	var rest: float = route.costs_to_level(b, level)[a]
+	return INF if rest == INF else from.distance_to(route.pos[a]) + rest + route.pos[b].distance_to(to)
 
 
 ## Is order `o` to squadron `rec` one a person gave under the person's rules: not the deputy's and not a computer's?

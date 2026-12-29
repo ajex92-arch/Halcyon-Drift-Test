@@ -11,12 +11,13 @@ extends Node
 ## "orderhold1a_check: <n> checks, <k> failures" and, only when k is 0, "orderhold1a_check: 0 failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=standard --test=orderhold1a_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=trace --test=orderhold1a_check
 ##
 ## WHO USES IT: main.gd loads it for --test=orderhold1a_check; the lead's check list runs it.
 
-## The place most cases start from (on the mid lane).
-const P := Vector2(8000.0, 15600.0)
+## The place most cases start from: open ground in team 0's base on the drawn map (Halcyon Trace), clear from 6,000
+## west of it to 9,000 east, and far enough from either team's turrets for every ship and enemy the cases put there.
+const P := Vector2(7400.0, 35200.0)
 
 ## The running match (set by setup()).
 var world: World
@@ -46,6 +47,7 @@ func _physics_process(_dt: float) -> void:
 
 ## Every group, then the result (r3 first: its printed lines must come from a fresh match).
 func _run() -> void:
+	print("orderhold1a_check: INFO map %s, open spot %s, the game's free point for it %s" % [str(Game.opt("map")), str(P), str(SquadOrders.free_point(world, Vector2i(P), "fighter", 3))])
 	await _case_r3()
 	await _cases_goal()
 	await _cases_stand()

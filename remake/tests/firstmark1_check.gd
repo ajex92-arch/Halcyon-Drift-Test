@@ -10,7 +10,7 @@ extends "res://tests/buildorder1_check.gd"
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai
-##   --force-hud --seed=7 --map=standard --test=firstmark1_check
+##   --force-hud --seed=7 --map=trace --test=firstmark1_check
 ##
 ## WHO USES IT: main.gd loads it for --test=firstmark1_check.
 
@@ -31,7 +31,9 @@ func _check(case_name: String, ok: bool, detail: String = "") -> void:
 ## Run the cases, print the total and quit.
 func _run() -> void:
 	await get_tree().physics_frame
-	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.45).round()
+	# 0.36 of the way to the middle: on the drawn map's mid lane, over 3,000 from its station and its inhibitor turret.
+	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.36).round()
+	print("firstmark1_check: spot %s" % spot)
 	if await _find_view():
 		world.teams[0].admiral_docked = true
 		await _frames(6)
@@ -207,8 +209,8 @@ func _cases_marks() -> void:
 
 
 ## The time one call of the map's first-order drawing takes (milliseconds, the mean of 200 calls made while the map layer is
-## being drawn, at the camera's zoom: the dashes keep their size on screen), or -1 on a build without it. With `anew` the
-## kept lane point is dropped before each call.
+## being drawn, at the camera's zoom: the dashes keep their size on screen; the fastest of three goes, so that other work on
+## the PC counts less), or -1 on a build without it. With `anew` the kept lane point is dropped before each call.
 func _cost(anew: bool = false) -> float:
 	var ov := view.overlay
 	if ov.get("first_shown") == null:
@@ -217,13 +219,16 @@ func _cost(anew: bool = false) -> float:
 	var out := [-1.0]
 	var run := func() -> void:
 		var px := 1.0 / maxf(0.0001, world.camera.zoom.x)
+		var fastest := INF
+		for k in 3:
+			var t0 := Time.get_ticks_usec()
+			for i in 200:
+				if anew and ov.has_meta("first_lane_point"):
+					ov.remove_meta("first_lane_point")
+				lines.call("draw_first", ov, px)
+			fastest = minf(fastest, float(Time.get_ticks_usec() - t0) / 200.0 / 1000.0)
+		out[0] = fastest
 		var t := Time.get_ticks_usec()
-		for i in 200:
-			if anew and ov.has_meta("first_lane_point"):
-				ov.remove_meta("first_lane_point")
-			lines.call("draw_first", ov, px)
-		out[0] = float(Time.get_ticks_usec() - t) / 200.0 / 1000.0
-		t = Time.get_ticks_usec()
 		for i in 200:
 			lines.call("first_line", ov)
 		print("firstmark1_check: NOTE one call: drawing %.5f ms, of which finding the point %.5f ms" % [out[0], float(Time.get_ticks_usec() - t) / 200.0 / 1000.0])

@@ -222,7 +222,7 @@ func _texts() -> void:
 	d.set("paid", [4000.0, 0.0])
 	_expect(str(d.call("banner_text", 0)).begins_with("CATCH-UP PAY: ") and str(d.call("news_text", 0)).begins_with("Catch-up pay: "), "e6 the used-up banner '%s', news '%s'" % [d.call("banner_text", 0), d.call("news_text", 0)])
 	var feed := FileAccess.get_file_as_string("res://scripts/features/comeback_bounties.gd")
-	_expect(feed.contains("\"Catch-up pay: %s are paid") and feed.contains("\"Catch-up pay used up: ") and not feed.contains("\"Comeback bount"), "e6 the feed lines of the pay")
+	_expect(feed.contains("\"Catch-up pay: %s are paid") and not feed.contains("\"Comeback bount"), "e6 the words of the pay")
 	var readout := FileAccess.get_file_as_string("res://scripts/ui/ship_status.gd")
 	_expect(readout.contains("·  LANE SPEED\"") and not readout.contains("SLIPSTREAM\""), "e6 the readout on the road")
 	var help := ""

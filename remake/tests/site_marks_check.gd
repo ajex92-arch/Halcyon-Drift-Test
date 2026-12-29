@@ -4,8 +4,8 @@ extends Node
 ## the state of the sites, so it needs no window; the drawing itself (ring styles
 ## and words on the map and the minimap) is looked at in pictures.
 ##
-## HOW IT WORKS: it runs a scenario on the shared jungle node "Top Jungle North"
-## by the match clock: open (word OPEN), a lone Aurelian pilot ship inside its build
+## HOW IT WORKS: it runs a scenario on a shared jungle node (the drawn map has
+## none, so one of Aurelian's own fields is made shared) by the match clock: open (word OPEN), a lone Aurelian pilot ship inside its build
 ## circle (AURELIAN CLEAR to Aurelian and to a spectator, OPEN to Vhorr, who
 ## has no unit inside and no sight there), two Vhorr pilot ships as well
 ## (CONTESTED 1v2, now to everyone who has a unit inside), the refusal text the
@@ -17,11 +17,14 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder
 ## that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=site_marks_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --map=trace --test=site_marks_check
 ##
 ## WHO USES IT: main.gd loads it for --test=site_marks_check. It makes two pilot
-## ships, a turret and a destroyed turret of its own; it changes nothing else.
+## ships, a turret and a destroyed turret of its own, and the shared field; it
+## changes nothing else.
 
+## A shared ore field for a map that has none.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 ## The running match (set by setup()).
 var world: World
 ## How many checks failed so far.
@@ -41,12 +44,17 @@ var turret: Turret = null
 ## main.gd calls this once, right after the World is built.
 func setup(w: World) -> void:
 	world = w
-	node = world.node_by_id("j_top_n")
+	# The drawn map has no shared ore field: one of Aurelian's own jungle fields is made one for the scenario.
+	node = SharedSite.own_fields(world, Rules.HALCYON)[0]
+	SharedSite.make(node)
+	print("site_marks_check: INFO map %s, made shared: %s" % [str(Game.opt("map")), node.node_id])
 
 
-## Count a failed check and print it.
+## Print one PASS or FAIL line for a check and count a failed one. In a PASS line " | " stands before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	if not ok:
+	if ok:
+		print("site_marks_check: PASS %s%s" % [what, (" | " + detail) if detail != "" else ""])
+	else:
 		fails += 1
 		print("site_marks_check: FAIL %s %s" % [what, detail])
 

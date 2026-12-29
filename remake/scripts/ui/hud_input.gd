@@ -33,7 +33,8 @@ extends RefCounted
 ## Every key that opens or switches something has a click twin: click(action) (the HUD's buttons, the
 ## readout, the Kit slot) runs the same function as the key's branch above (_hangar_key(), _camera_key(),
 ## _dock_key()), or the same forwarding call, or marks the action for the next tick (WorldSpeed.tap()), so a
-## click and a key give the same result, with the same gates.
+## click and a key give the same result, with the same gates. With a hold key on (HoldKey), handle() reads every key
+## through HoldKey.read() first and taps the polled actions whose "Shift+..." key was pressed with it.
 ##
 ## WHO USES IT: Hud makes one (hud.router) and calls handle() for each key; the SeatBar, ShipStatus and
 ## HudSlots call click().
@@ -98,6 +99,8 @@ func handle(event: InputEvent) -> void:
 	var world := hud.world
 	if world == null:
 		return
+	# With a hold key on, a key reads as if Shift were down while the hold key is (HoldKey.read()).
+	event = HoldKey.read(event)
 	# Step 0: the order key (X, or the mouse's fifth button): the pilot's wing wheel, or the flying Admiral's fleet wheel. It comes before the key-only
 	# test below because its second binding is a mouse button, and before the "only when pressed" test, which
 	# would drop the release: a tap or a hold is told apart by the release.
@@ -109,7 +112,7 @@ func handle(event: InputEvent) -> void:
 		return
 	# Step 0b: the target's mouse button (the middle click). It never marks the event used, so the camera still gets the press and the
 	# release and a drag still pans; a release near the press (a click, not a drag) marks a target.
-	if event is InputEventMouseButton and event.is_action("target", true):
+	if event is InputEventMouseButton and event.is_action("target", HoldKey.exact(event.is_pressed())):
 		_target_mouse(event as InputEventMouseButton)
 		return
 	# Step 0c: while the fleet wheel is open, the build strip's digits (the "wheel" rows of the key map) queue a hull
@@ -212,6 +215,15 @@ func handle(event: InputEvent) -> void:
 	if hud.command_view != null and not hud.command_view.is_showing() and hud.command_view.select_key(event):
 		_handled()
 		return
+	# Step 3e: with a hold key on, the pilot's polled keys cannot see it, so a "Shift+..." key of theirs is tapped here,
+	# after the command card has had the press (docked, Stop wins over Vent on the same key).
+	var tapped := HoldKey.polled_action(k)
+	if tapped != "":
+		# Nothing is kept for later while the world is paused (it would fire on resume); a docked launch is no tap and goes on.
+		if not hud.get_tree().paused or (tapped == "dock" and world.human != null and world.human.state == "docked"):
+			click(tapped)
+		_handled()
+		return
 	# Step 4: B opens the hangar, or closes it if it is showing.
 	if event.is_action("hangar"):
 		_hangar_key()
@@ -229,6 +241,9 @@ func handle(event: InputEvent) -> void:
 			hud.wing_wheel.close()
 			hud.order_wheel.close()
 			hud.team_wheel.cancel()
+		elif hud.wing_call != null and hud.wing_call.is_open():
+			# The wing shop's call buttons close before anything else does.
+			hud.wing_call.close()
 		elif hud.overlay.tool != "":
 			hud.overlay.disarm()
 		elif hud._any_panel_open():
@@ -261,6 +276,17 @@ func handle(event: InputEvent) -> void:
 
 
 # --- clicks that do what a key does -----------------------------------------------------------------
+
+## Is a click on a HUD button kept from the match now? click()'s own gates, asked by a button that is no key's twin (the
+## wing shop's call buttons): the match is not being played, the note box is open, or the player holds the match still
+## (their own pause, or the pause menu's Look around).
+func held() -> bool:
+	var world := hud.world
+	if world == null or world.phase != "play" or hud._note_is_open():
+		return true
+	if hud.panels.command_paused and world.human_role == "pilot" and not world.orders.playing_back():
+		return true
+	return hud.get_tree().paused and not hud.panels.command_paused
 
 ## B: open the hangar, or close it if it is showing.
 func _hangar_key() -> void:
@@ -433,7 +459,8 @@ func _target_mouse(mb: InputEventMouseButton) -> void:
 ## or end, because the camera never sees either event. Returns true when `mb` is the target button (press or release), so the
 ## wheel uses it up; false for any other button, which the wheel treats as before.
 func wheel_target(mb: InputEventMouseButton) -> bool:
-	if not mb.is_action("target", true):
+	mb = HoldKey.read(mb) as InputEventMouseButton
+	if not mb.is_action("target", HoldKey.exact(mb.pressed)):
 		return false
 	if mb.pressed:
 		_target_down = false

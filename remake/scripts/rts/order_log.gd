@@ -19,7 +19,7 @@ extends RefCounted
 ##   A match played on a map other than the standard one also has map=<id> (the --map launch option) after screen=
 ##   and before practice= and fp0=; a standard match's header has no such word, so it is the text it always was.
 ##   o <apply_tick> <team> <seat> <h|a|t> <id> <KIND> <json> <ok or reason code>   (see Order)
-##   c <tick> <seat> <aim> <face> <forward> <strafe> <flags> <focus> <energy>   a human pilot's flight controls
+##   c <tick> <seat> <aim> <face> <forward> <strafe> <flags> <focus> <energy> [p<n> [v]]   a human pilot's flight controls
 ##   b <tick> <seat> <command> <json arguments> <ok or refused>   a command the human gave on a screen
 ##   f <tick> <team> <op> <word> <word>   a decision of the computer Admiral about its own ship (AdmiralField)
 ##   i <tick> <team> <seat> <KIND> <reason code>   a person's order that was refused as it was given
@@ -99,12 +99,12 @@ static func make_header(w: World) -> String:
 		"wings=%s" % Squads.wings_text(), "cwings=%d" % Squads.cwings_flag(),
 		"play=%s" % play_word(), "opts=%s" % opts_word(), "screen=%s" % screen_word(),
 	]))
-	# The map: named only for a match played on a map other than the standard one (the launch option --map), so a
-	# standard match's header is the text it always was. An option that asks for the standard map, or names a map
-	# that cannot be loaded, plays the standard map and adds no word.
-	var map_id: Variant = Game.opt("map")
-	if WorldSetup.read_map_option(map_id)["plan"] != null:
-		parts.append("map=%s" % str(map_id))
+	# The map: named only for a match played on a map other than the standard one, so a standard match's header is the
+	# text it always was. The word is the id of the map that is played (WorldSetup.read_map_option()), never the text of
+	# the option: an id that cannot be used plays the drawn map, and the header names that one.
+	var choice := WorldSetup.read_map_option(Game.opt("map"))
+	if choice["plan"] != null:
+		parts.append("map=%s" % str(choice["id"]))
 	# A practice range is marked from its first tick: who else is on the map (the switches' presses are
 	# the log's own PRACTICE order lines). A normal match's header has no such word.
 	if w.practice:
@@ -272,6 +272,8 @@ static func fingerprint(w: World) -> String:
 	# Every pilot: "callsign:credits:state".
 	for p: PilotProfile in w.profiles:
 		parts.append("%s:%d:%s" % [p.callsign, roundi(p.credits), p.state])
+	# Kept parts (the switch kept_parts): the pilots' stores, only while one owns a part.
+	parts.append_array(KeptParts.marks(w))
 	# Both treasuries, and how many shots are in flight.
 	for t in 2:
 		parts.append("tr%d:%d" % [t, roundi(w.teams[t].treasury)])

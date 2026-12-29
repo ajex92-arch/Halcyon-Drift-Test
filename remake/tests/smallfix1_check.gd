@@ -11,7 +11,7 @@ extends Node
 ## loads it.
 
 ## The case groups of each seat, run in this order when the function exists.
-const PARTS := {"pilot": ["_a_cases", "_h_cases"], "admiral": ["_i_cases", "_p_cases", "_f_cases"]}
+const PARTS := {"pilot": ["_a_cases", "_t_cases", "_h_cases"], "admiral": ["_i_cases", "_p_cases", "_f_cases"]}
 
 ## The running match (set by setup()).
 var world: World
@@ -110,6 +110,40 @@ func _a_cases() -> void:
 	_expect(said[0] == "You already have an Implant; sell it first", "a1", "a second implant: '%s'" % said[0])
 	_expect(said[1] == "You already have a Helmet; sell it first", "a1", "a second helmet: '%s'" % said[1])
 	_reached("a", "%s | %s" % [said[0], said[1]])
+
+
+# --- t: a card's name in sight when the Parts tab opens --------------------------------------------
+
+## t1: with the wave and the guns on, docked in a Scout and in a Fighter at 1280x720, the first card's name stands whole
+## above the list's "more below" fade (20 px) before any scrolling.
+func _t_cases() -> void:
+	var p := world.human
+	var was: Dictionary = Game.variants.duplicate()
+	var hull := p.hull_id
+	var mods: Array = p.modules.duplicate()
+	Game.variants["parts_wave"] = "on"
+	Game.variants["gun_parts"] = "on"
+	get_tree().root.size = Vector2i(1280, 720)
+	await _frames(10)
+	for hid: String in ["scout", "fighter"]:
+		p.hull_id = hid
+		p.modules.clear()
+		await _hangar_at("Parts")
+		await _frames(30)
+		var card := hud.hangar._cards.get("part:" + Parts.shop_order(true, true)[0]) as CardButton
+		if card == null:
+			_expect(false, "t1", "%s: the first part has no card" % hid)
+			continue
+		var view := hud.hangar._card_scroll.get_global_rect()
+		var title := card.title.get_global_rect()
+		var at := hud.hangar._card_scroll.scroll_vertical
+		_expect(at == 0 and title.position.y >= view.position.y and title.end.y <= view.end.y - 20.0, "t1", "%s: the first card's name %s, the list %s less its 20 px fade, scrolled %d" % [hid, title, view, at])
+		_reached("t1", "%s: the name ends %.0f, the fade begins %.0f" % [hid, title.end.y, view.end.y - 20.0])
+	Game.variants = was
+	p.hull_id = hull
+	p.modules.assign(mods)
+	hud._close_others(null)
+	await _frames(5)
 
 
 # --- h: the open Hangar over the hull bar ----------------------------------------------------------

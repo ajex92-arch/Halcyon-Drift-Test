@@ -143,7 +143,8 @@ func _fill(field: ResourceNode) -> void:
 func _warnings(field: ResourceNode, seen: bool) -> PackedStringArray:
 	var team := overlay.team
 	var out := PackedStringArray()
-	if field.owner_team() == Rules.enemy_of(team) and (FogOff.is_on() or world.vision.is_explored(team, field.global_position)):
+	# (Of the enemy's own field, what the team last saw of its turrets; see StructureMemory.)
+	if StructureMemory.holder_of(world, field) == Rules.enemy_of(team) and (FogOff.is_on() or world.vision.is_explored(team, field.global_position)):
 		out.append("Enemy turrets here")
 	if MapLayout.is_team_kind(field.node_kind) and field.side != team:
 		out.append("The enemy's own field")
@@ -247,7 +248,7 @@ func _share_out(field: ResourceNode) -> Dictionary:
 ## say how many orders were accepted (a refusal shows on its own line) and close the box. Nothing is done in a playback.
 func _press(count: int) -> void:
 	var field := world.node_by_id(overlay.drone_node)
-	if field == null or world.orders.replaying or world.orders.replaying_ai:
+	if field == null or world.orders.playing_back() or world.orders.replaying_ai:
 		return
 	var share := _share_out(field)
 	var who: Array = share["here"] + share["stay"] if count == 0 else share["pool"]

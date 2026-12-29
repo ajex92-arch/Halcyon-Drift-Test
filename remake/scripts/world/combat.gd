@@ -70,6 +70,8 @@ var beam_area: CombatBeamArea
 ## tests/pilot_audit.gd set world.combat.emit_damage_events = true). They
 ## are the only listeners, so the match plays the same either way.
 var emit_damage_events := false
+## The part of a point of unbooked ion damage not counted yet, by team (_note_wasted()).
+var _ion_wasted := {}
 ## Feature hook: a different strength for a minion's hit against one
 ## target. Empty (the default) = no change. A feature module sets it to a
 ## function  f(minion: Minion, target: Unit, scale: float) -> float.  It
@@ -116,8 +118,13 @@ func apply_damage(target: Unit, info: DamageInfo) -> float:
 	# Step 5: shields first, then the hull.
 	var hull_dmg := target.take_hit(info, amount)
 	# Step 6: remember who hurt the target (for assists), and add to the
-	# shooting pilot's damage total.
-	target.log_damage(info, amount)
+	# shooting pilot's damage total. With "ion_share" on for the shooter's team, the log
+	# books of an ion hit only what a shield took (Unit.shield_took); the total stays whole.
+	var booked := amount
+	if info.kind == Rules.W_ION and Game.variant_for(info.source_team, "ion_share") == "on":
+		booked = amount * target.shield_took
+		_note_wasted(info.source_team, amount - booked)
+	target.log_damage(info, booked)
 	if info.source_profile != null:
 		(info.source_profile as PilotProfile).damage_done += amount
 		(info.source_profile as PilotProfile).dealt_at = world.time
@@ -150,6 +157,16 @@ func apply_damage(target: Unit, info: DamageInfo) -> float:
 	if target.hull <= 0.0:
 		kill(target, info)
 	return hull_dmg
+
+
+## Count the ion damage of team `team` that no shield took and the damage log did not book ("ion_wasted:team<n>" in
+## Game.usage, whole points; the part of a point left over waits for the next hit: a beam hits in small pieces).
+func _note_wasted(team: int, points: float) -> void:
+	var sum := float(_ion_wasted.get(team, 0.0)) + points
+	var whole := floori(sum)
+	_ion_wasted[team] = sum - float(whole)
+	if whole > 0:
+		Game.count_usage("ion_wasted:team%d" % team, whole)
 
 
 ## Feature hook helper: the damage `amount` of a minion's hit (`info`) on

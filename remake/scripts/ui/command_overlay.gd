@@ -179,7 +179,7 @@ func disarm() -> void:
 func hint() -> String:
 	if tool == "":
 		return ""
-	return "%s.  Right-click or Esc to cancel." % tool_text()
+	return "%s.\nRight-click or Esc to cancel." % tool_text()
 
 
 ## The instruction for the armed tool: its line in TOOL_TEXT, or (for the
@@ -521,7 +521,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## The right click with squadrons selected: Shift+right-click on the numbered dot of a waiting order takes that order off the list
 ## of every selected squadron that has it; otherwise the smart order, plain (replace), with Shift added to the end of the list (append) and with Ctrl put first (front).
 func _right_click_order(mb: InputEventMouseButton, p: Vector2) -> void:
-	if mb.shift_pressed:
+	if HoldKey.shift_of(mb):
 		var dot := OrderLines.dot_at(self, p, RtsSquadOrders.view_px(world))
 		if not dot.is_empty():
 			RtsSquadOrders.remove_at_dot(self, int(dot[0]), int(dot[1]))
@@ -530,9 +530,9 @@ func _right_click_order(mb: InputEventMouseButton, p: Vector2) -> void:
 
 
 ## The list mode a right click's keys ask for, on the map and on the minimap: Shift adds to the end ("append"), Ctrl puts
-## first ("front"), neither replaces.
+## first ("front"), neither replaces. With a hold key (HoldKey) that key stands for Shift here.
 static func click_mode(mb: InputEventMouseButton) -> String:
-	return "append" if mb.shift_pressed else ("front" if mb.ctrl_pressed else "replace")
+	return "append" if HoldKey.shift_of(mb) else ("front" if mb.ctrl_pressed else "replace")
 
 
 ## The left button went down on the map: note where (the click acts on release); a double-click acts now.
@@ -607,7 +607,7 @@ func _release(mb: InputEventMouseButton, p: Vector2) -> void:
 		_:
 			if not adding:
 				clear_selection()
-				if not world.board_open and not world.orders.replaying and not world.orders.replaying_ai:
+				if not world.board_open and not world.orders.playing_back() and not world.orders.replaying_ai:
 					drone_node = drone_field_at(p)
 
 

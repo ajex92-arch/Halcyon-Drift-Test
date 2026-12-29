@@ -4,8 +4,8 @@ extends RefCounted
 ## ship modules of today written again as eight part rows, with the same ids,
 ## the same numbers, the same words and the same price and fit rules. Fit (fit.gd)
 ## reads this table for a ship's guns, stats, boost and price (Parts.price_for), and
-## the tests read it; it stands beside the module list, which the shop and hangar
-## screens still use, and a check proves the two agree.
+## the shop, the hangar screens and the tests read it; it stands beside the module list
+## (Modules), and a check proves the two agree on the eight.
 ##
 ## HOW IT WORKS: ROWS is a dictionary (a lookup table): part id -> its facts.
 ## Stats use the same keys as pilot gear (items.gd). The real price scales with
@@ -33,13 +33,15 @@ extends RefCounted
 ##                 a booster
 ##   adds_mount    the weapon id of an extra automatic gun it bolts on
 ##   min_size      the smallest size class it fits (1 = corvettes and up)
-##   weapon        the weapon id (weapons.gd) of a gun part (CS4a slice 2b); no code reads it yet
+##   weapon        the weapon id (weapons.gd) of a gun part (CS4a slice 2b); Fit.apply reads it for the paid guns (GUNS) only
 ##   mount_types   the mount types a gun part needs (fixed, turret or auto); Fit.validate reads it against the slot's types
+##   hulls         the only hulls a part may go on (the two paid guns); fit_blocker and Fit.validate refuse any other.
+##                 A paid gun (GUNS) also has "weapon", which Fit.apply puts in the place of the hull's own gun
 ##
 ## WHO USES IT: tests/parts_table_check.gd, which compares every row, price and fit
 ## answer of the eight module rows with the module list; data/fit.gd, which
 ## checks and adds up a build, and through it Ship, ShipStats and PilotProfile (guns,
-## stats, boost, value); and tests/fit_check.gd. The shop still uses the module list.
+## stats, boost, value); the shop (PilotProfileShop), the Parts tab and tests/fit_check.gd.
 ## The row "standard" is the stock drive of every hull; it is not in ORDER.
 ## The rows "standard_reactor", "standard_shield" and "standard_armour" are the stock
 ## parts of the three core slots of every hull (ships.gd); like "standard" they add nothing, are not
@@ -81,6 +83,8 @@ const ROWS := {
 	"gun_ion_cannon": {"label": "Ion cannon", "price": 0.0, "blurb": "", "stats": {}, "kind": "gun", "size": 3, "tonnage": 0, "max": 0, "weapon": "ion_cannon", "mount_types": ["fixed"]},
 	"gun_heavy_cannon": {"label": "Heavy cannon", "price": 0.0, "blurb": "", "stats": {}, "kind": "gun", "size": 3, "tonnage": 0, "max": 0, "weapon": "heavy_cannon", "mount_types": ["turret"]},
 	"gun_ion_turret": {"label": "Ion turret", "price": 0.0, "blurb": "", "stats": {}, "kind": "gun", "size": 4, "tonnage": 0, "max": 0, "weapon": "ion_turret", "mount_types": ["turret"]},
+	"gun_needle": {"label": "Needle", "price": 70.0, "blurb": "One shot a second, 15 damage, reach 900. Weak if you miss. Replaces your gun.", "stats": {}, "kind": "gun", "size": 1, "tonnage": 0, "max": 0, "weapon": "needle_gun", "mount_types": ["fixed"], "hulls": ["scout", "fighter"]},
+	"gun_scatter": {"label": "Scattergun", "price": 120.0, "blurb": "Two volleys a second of four pellets, reach 420. Heavy on energy. Replaces your gun.", "stats": {}, "kind": "gun", "size": 1, "tonnage": 0, "max": 0, "weapon": "scatter_gun", "mount_types": ["fixed"], "hulls": ["scout", "fighter"]},
 	"standard": {"label": "Standard", "price": 0.0, "blurb": "", "stats": {}, "kind": "engine", "size": 1, "tonnage": 0, "max": 0},
 	"standard_reactor": {"label": "Standard", "price": 0.0, "blurb": "", "stats": {}, "kind": "reactor", "size": 1, "tonnage": 0, "max": 0},
 	"standard_shield": {"label": "Standard", "price": 0.0, "blurb": "", "stats": {}, "kind": "shield", "size": 1, "tonnage": 0, "max": 0},
@@ -97,9 +101,12 @@ static func price_for(id: String, hull_id: String) -> float:
 
 
 ## "" when the part fits this hull, else the reason.
-## (The only rule today: the hull must be at least the part's min_size.)
+## (Two rules: a part that names its hulls (the paid guns) goes on those alone, and the hull must be at least the part's
+## min_size.)
 static func fit_blocker(id: String, hull_id: String) -> String:
 	var def: Dictionary = ROWS[id]
+	if def.has("hulls") and not (def["hulls"] as Array).has(hull_id):
+		return "Scout and Fighter only"
 	if Ships.size_of(hull_id) < int(def.get("min_size", 0)):
 		return "Corvettes and larger only"
 	return ""
@@ -120,17 +127,39 @@ const RETURNING_REFUSAL := "Being redesigned"
 ## until a later stage puts them on sale. for_sale() is false for them.
 const HIDDEN := ["standard", "standard_reactor", "standard_shield", "standard_armour"]
 
-## The twenty rows built ahead of their sale (CS4a, slices 1, 2a and 2b: the two engine rows, the five stat parts, the three utility parts and the ten gun parts): in ROWS, so a build can fit them and a check can read them, but not in
-## ORDER (no card on the Parts tab) and never for sale, to a person or a computer pilot, until a later slice puts them on sale behind
-## its own switch. for_sale() is false for them.
-const UNSOLD := ["interceptor_drive", "vector_drive", "deep_cells", "hot_core", "bulwark_shield", "rapid_shield", "heavy_plating", "sensor_mast", "repair_drone_bay", "command_array", "gun_pulse", "gun_autocannon", "gun_pd", "gun_tail", "gun_bolt", "gun_light_turret", "gun_flak", "gun_ion_cannon", "gun_heavy_cannon", "gun_ion_turret"]
+## The twenty-two rows that no computer pilot buys (CS4a, slices 1, 2a and 2b: the two engine rows, the five stat parts, the three utility parts and the ten gun parts; and the two paid guns, gun_needle and gun_scatter): in ROWS, so a build can fit them and a check can read them, but not in
+## ORDER (no card on the Parts tab unless a switch puts them there) and never for sale to a computer pilot. for_sale() is false for them; the switch parts_wave
+## puts the ten of WAVE (not the gun rows) on sale to a person, and the switch gun_parts the two paid guns (for_sale_to).
+const UNSOLD := ["interceptor_drive", "vector_drive", "deep_cells", "hot_core", "bulwark_shield", "rapid_shield", "heavy_plating", "sensor_mast", "repair_drone_bay", "command_array", "gun_pulse", "gun_autocannon", "gun_pd", "gun_tail", "gun_bolt", "gun_light_turret", "gun_flak", "gun_ion_cannon", "gun_heavy_cannon", "gun_ion_turret", "gun_needle", "gun_scatter"]
 
 
 ## True when part `id` can be bought: every part except the seven in RETURNING
-## and the four Standard rows in HIDDEN and the twenty rows in UNSOLD.
-## The Parts tab, the shop (PilotProfileShop.module_blocker) and the computer
-## pilots (PilotShopping.sale_order) all read only this.
+## and the four Standard rows in HIDDEN and the twenty-two rows in UNSOLD.
+## The computer pilots (PilotShopping.sale_order) read only this; the Parts tab,
+## the help page and the shop (PilotProfileShop.module_blocker) ask for_sale_to.
 static func for_sale(id: String) -> bool:
 	if HIDDEN.has(id) or UNSOLD.has(id):
 		return false
 	return not RETURNING.has(id)
+
+
+## The ten rows of UNSOLD that the switch parts_wave puts on sale to a person (CS4a-S): the two engine rows, the five stat
+## parts and the three utility parts. The gun rows stay unsold.
+const WAVE := ["interceptor_drive", "vector_drive", "deep_cells", "hot_core", "bulwark_shield", "rapid_shield", "heavy_plating", "sensor_mast", "repair_drone_bay", "command_array"]
+
+
+## The two paid guns that the switch gun_parts puts on sale to a person (CS4a-G): each replaces the fixed size-1 gun of a
+## Scout or a Fighter. They are the only gun rows that Fit.apply reads.
+const GUNS := ["gun_needle", "gun_scatter"]
+
+
+## True when part `id` can be bought by a buyer: for_sale(id), or one of WAVE when `wave` is true (a person with the switch
+## parts_wave on), or one of GUNS when `guns` is true (a person with the switch gun_parts on).
+static func for_sale_to(id: String, wave: bool, guns: bool = false) -> bool:
+	return for_sale(id) or (wave and WAVE.has(id)) or (guns and GUNS.has(id))
+
+
+## The part ids the shop lists for a buyer: ORDER, then WAVE when `wave` is true, then GUNS when `guns` is true.
+static func shop_order(wave: bool, guns: bool = false) -> Array:
+	var out: Array = ORDER + WAVE if wave else ORDER
+	return out + GUNS if guns else out

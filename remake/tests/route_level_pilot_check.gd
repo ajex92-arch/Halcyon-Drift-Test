@@ -133,19 +133,26 @@ func _run() -> void:
 	if _checks != expected:
 		_fails += 1
 		print("FAIL rlp count: ran %d checks, expected %d" % [_checks, expected])
+	else:
+		print("PASS rlp count | ran %d checks, expected %d" % [_checks, expected])
 	var want_ships := 51 if _new_map else 48
 	if _ships != want_ships or _brains != 2 or (_new_map and _dots <= 0):
 		_fails += 1
 		print("FAIL rlp reached: ships %d (wanted %d), brains %d (wanted 2), dots %d" % [_ships, want_ships, _brains, _dots])
+	else:
+		print("PASS rlp reached | ships %d, brains %d" % [_ships, _brains])
 	print("INFO REACHED map=%s ships=%d brains=%d plans=%d dots=%d" % [_map_name(), _ships, _brains, _plans, _dots])
 	print("route_level_pilot_check: %d checks, %d failures" % [_checks, _fails])
 	print("RESULT route_level_pilot_check %d failures" % _fails)
 
 
-## Count one check and print a FAIL line when it does not hold.
+## Count one check and print its PASS or FAIL line. The PASS line's label is `what` up to its first " ("
+## (the case ID and what it asks); the whole text, with the map and the values, follows " | ".
 func _expect(ok: bool, what: String) -> void:
 	_checks += 1
-	if not ok:
+	if ok:
+		print("PASS rlp %s | %s" % [what.get_slice(" (", 0), what])
+	else:
 		_fails += 1
 		print("FAIL rlp " + what)
 
@@ -533,6 +540,8 @@ func _case_f() -> void:
 	if _wings != 8 or _joined != 1:
 		_fails += 1
 		print("FAIL rlp reached f: wings %d (wanted 8), joined %d (wanted 1)" % [_wings, _joined])
+	else:
+		print("PASS rlp reached f | wings %d, joined %d" % [_wings, _joined])
 	print("INFO REACHED f map=%s wings=%d joined=%d" % [_map_name(), _wings, _joined])
 
 
@@ -696,6 +705,8 @@ func _case_h() -> void:
 	if _jbrains != 9 or _opening != 2 or _unlocked != 1:
 		_fails += 1
 		print("FAIL rlp reached gh: brains %d (wanted 9), opening %d (wanted 2), unlocked %d (wanted 1)" % [_jbrains, _opening, _unlocked])
+	else:
+		print("PASS rlp reached gh | brains %d, opening %d, unlocked %d" % [_jbrains, _opening, _unlocked])
 	print("INFO REACHED gh map=%s brains=%d opening=%d unlocked=%d" % [_map_name(), _jbrains, _opening, _unlocked])
 
 
@@ -744,6 +755,8 @@ func _case_i() -> void:
 	if _ebrains != 6 or _eways != 8:
 		_fails += 1
 		print("FAIL rlp reached i: brains %d (wanted 6), ways %d (wanted 8)" % [_ebrains, _eways])
+	else:
+		print("PASS rlp reached i | brains %d, ways %d" % [_ebrains, _eways])
 	print("INFO REACHED i map=%s brains=%d ways=%d" % [_map_name(), _ebrains, _eways])
 
 

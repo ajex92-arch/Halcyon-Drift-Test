@@ -114,6 +114,7 @@ var _scoreboard: Scoreboard = null
 ## the tab whose key is its node name (its text is only what the Admiral reads: the
 ## Fleet tab reads "Yard"). The tab contents come later, from _set_tab().
 func _ready() -> void:
+	UiKit.mark_more(_scroll)
 	$Col/Head/Close.pressed.connect(func() -> void: closed.emit())
 	for b in _tab_buttons:
 		b.pressed.connect(_set_tab.bind(String(b.name)))

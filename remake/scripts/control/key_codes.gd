@@ -176,12 +176,17 @@ static func modifier_release_text(ev: InputEvent) -> String:
 	return ""
 
 
-## The short form of key text `text` for screens: "Shift+`" for "Shift+QuoteLeft", "" for "".
+## The short form of key text `text` for screens: "Shift+`" for "Shift+QuoteLeft", "" for "". With a hold key
+## (HoldKey) the Shift of a combination is written as that key; Shift alone stays "Shift".
 static func display(text: String) -> String:
 	if text == "":
 		return ""
 	var parts := text.split("+", false)
 	var out := PackedStringArray()
+	var held := parts.size() > 1 and HoldKey.on() and not HoldKey.real_text(text)
 	for p in parts:
+		if held and p == "Shift":
+			out.append(HoldKey.tag())
+			continue
 		out.append(String(SHORT.get(String(p), String(p))))
 	return "+".join(out)

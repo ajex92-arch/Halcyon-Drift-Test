@@ -13,7 +13,7 @@ extends Node
 ## "dephome1_check: <n> checks, <k> failures" and, only when k is 0, "dephome1_check: 0 failures".
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=pause --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=standard --test=dephome1_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=pause --no-pilots --no-jungle --no-admiral-ai --seed=7 --map=trace --test=dephome1_check
 ##
 ## WHO USES IT: main.gd loads it for --test=dephome1_check; the lead's check list runs it.
 
@@ -121,8 +121,11 @@ func _run() -> void:
 	_check("c6 alarm over: the free squadron goes back to its gathering point", _home(free, rally, over), "order %s, rally %s" % [_mark(free), str(rally)])
 	_check("c7 alarm over: the goal squadron is sent back with its goal kept", _home(goal, Vector2(goal.rally), over) and str(goal.goal.get("kind", "")) == OrderKinds.DEFEND, "order %s, goal %s" % [_mark(goal), str(goal.goal.get("kind", ""))])
 	_put(goal, Vector2(goal.rally))
-	await _ticks(900)
+	# Looked at after 4 s: on the drawn map the away deputy gives the squadron a new Move of its own about 290 ticks
+	# after it is back, which says nothing about the goal being taken up. The rest of the 900 ticks runs as before.
+	await _ticks(240)
 	_check("c8 the goal squadron takes its goal up again", goal.order.is_empty() and str(goal.goal.get("kind", "")) == OrderKinds.DEFEND, "order %s, goal %s" % [_mark(goal), str(goal.goal.get("kind", ""))])
+	await _ticks(660)
 
 	# A second alarm, and the person comes back in the middle of it.
 	await _alarm(true)

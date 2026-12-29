@@ -1,0 +1,1 @@
+log v2 seed=42 preset=none variants={} role=pilot team=0 rocks=1 nodes=1 camps=1 route_nodes=1 wings=off cwings=0 play=difficulty:medium,unlock:0,dmg:1,flight:1 opts=none screen=fog:0 fp0=1,2 build=abc

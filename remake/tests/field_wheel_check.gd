@@ -37,7 +37,7 @@ extends Node
 ## queue the moment it is filed (before the next tick carries it out).
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-admiral-ai --force-hud --test=field_wheel_check
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-admiral-ai --force-hud --map=trace --test=field_wheel_check
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --test-wing --seed=7 --test=field_wheel_check
 ##
 ## HOW TO READ THE OUTPUT: one line per check, "PASS <what> <detail>" or "FAIL <what> <detail>", the fit numbers, then
@@ -93,9 +93,10 @@ func _process(_dt: float) -> void:
 		get_tree().quit()
 
 
-## Print one PASS or FAIL line for the check `what`, with the measured `detail`, and count the failures.
+## Print one PASS or FAIL line for the check `what`, with the measured `detail`, and count the failures. In a PASS
+## line " | " stands before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", what, detail])
+	print("%s %s%s%s" % ["PASS" if ok else "FAIL", what, " | " if ok else " ", detail])
 	if not ok:
 		fails += 1
 
@@ -459,7 +460,9 @@ func _admiral_cases() -> void:
 		_check("(a) each HOLD is at its squadron's centre", got[0]["target"] == Order.point(RtsSelect.centre_of(world, squad_a)) and got[1]["target"] == Order.point(RtsSelect.centre_of(world, squad_b)))
 	await _ticks(3)
 	# The lit slices Retreat (6, first: the goal orders after it clear it), Defend here, Escort me and Push this lane (4, 5, 7) each give their order.
-	world.test_mouse = Vector2(18800.0, 14200.0)
+	# A point on the drawn map's mid lane (so "Push this lane" has a lane under the mouse).
+	world.test_mouse = Vector2(20000.0, 24600.0)
+	print("field_wheel_check: INFO map %s, the lit slices are aimed at %s, lane there '%s'" % [str(Game.opt("map")), str(world.test_mouse), GoalPoints.lane_at(world, world.test_mouse)])
 	var lit := [[6, OrderKinds.RETREAT], [4, OrderKinds.DEFEND], [5, OrderKinds.ESCORT], [7, OrderKinds.PUSH_LANE]]
 	for pair: Array in lit:
 		await _open_wheel(middle)

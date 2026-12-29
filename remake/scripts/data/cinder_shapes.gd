@@ -42,7 +42,9 @@ extends RefCounted
 ##            pilot hulls.
 ## Pilot hulls are drawn in the same 36-unit design space as ShipVisual.HULLS
 ## (nose at the right), and each Cinder hull keeps its Aurelian hull's length
-## and width to within about 10%, so hits and ranges read the same. Minions,
+## and width to within about 10%, so hits and ranges read the same (the one
+## exception: the Light Bomber is about 17% narrower than the amber team's, 12
+## units against 14.4; both are kept as the designer picked them). Minions,
 ## drones, wards, turrets and bays are drawn in "unit" space (about 1 across,
 ## scaled by UnitVisual the way the Aurelian outlines are). The mothership is
 ## in world units for a ship 1600 long and 340 wide.
@@ -128,10 +130,20 @@ const ATTACH := {
 		"flak_stbd": Vector2(3.429, 5.571),
 		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-15, 0), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
 	},
+	"bomber_light": {
+		"m1": Vector2(18, 0),
+		"util1": Vector2(0, 0), "util2": Vector2(0, 0), "engine": Vector2(-10.3, 1.3), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
+	"bomber_heavy": {
+		"m1": Vector2(18, 0),
+		"m2": Vector2(-8.4, 0),
+		"m3": Vector2(4.8, 0),
+		"util1": Vector2(0, 0), "engine": Vector2(-16.2, 1.8), "reactor": Vector2(0, 0), "shield": Vector2(0, 0), "armour": Vector2(0, 0), "active": Vector2(0, 0),
+	},
 }
 
 
-## The ten pilot hulls: hull id -> shape (see the top of this file).
+## The twelve pilot hulls (the ten of Ships.ORDER, then the two bomber hulls): hull id -> shape (see the top of this file).
 const HULLS := {
 	# Stinger: a needle dart with two hooked barbs swept back from the shoulders and a split tail.
 	"scout": {
@@ -553,6 +565,89 @@ const HULLS := {
 		# Five nozzles: a big one on the spine, a medium pair beside it, a small pair on the stern thorns.
 		"nozzles": [Vector3(-15, 0, 1.2), Vector3(-16.7, 2, 0.7), Vector3(-16.7, -2, 0.7), Vector3(-17.6, 4, 0.4), Vector3(-17.6, -4, 0.4)],
 		"jet": [Vector2(-18, 0), Vector2(-6, 6.5)],
+	},
+	# Shut-Wing, the Light Bomber: two long closed wing shells from the shoulders past the stern, a dark channel with the torpedo seat
+	# between them and one thin vein.
+	"bomber_light": {
+		"sil": [
+			Vector2(12, 0), Vector2(17.4, 1), Vector2(18, 1.9), Vector2(15.5, 2.7), Vector2(11, 3.1), Vector2(11.6, 3.5),
+			Vector2(7, 5.3), Vector2(1, 6), Vector2(-6, 5.5), Vector2(-11, 4.1), Vector2(-15, 2.6), Vector2(-12.4, 2),
+			Vector2(-11.2, 1.3), Vector2(-13, 0), Vector2(-11.2, -1.3), Vector2(-12.4, -2), Vector2(-15, -2.6), Vector2(-11, -4.1),
+			Vector2(-6, -5.5), Vector2(1, -6), Vector2(7, -5.3), Vector2(11.6, -3.5), Vector2(11, -3.1), Vector2(15.5, -2.7),
+			Vector2(18, -1.9), Vector2(17.4, -1),
+		],
+		"lo": [
+			Vector2(12, 0), Vector2(18, 1.9), Vector2(11, 3.1), Vector2(7, 5.3), Vector2(1, 6), Vector2(-11, 4.1),
+			Vector2(-15, 2.6), Vector2(-11.2, 1.3), Vector2(-13, 0), Vector2(-11.2, -1.3), Vector2(-15, -2.6), Vector2(-11, -4.1),
+			Vector2(1, -6), Vector2(7, -5.3), Vector2(11, -3.1), Vector2(18, -1.9),
+		],
+		"parts": [
+			{"shade": 2, "pts": [
+				Vector2(11.6, 3.5), Vector2(7, 5.3), Vector2(1, 6), Vector2(-6, 5.5), Vector2(-11, 4.1), Vector2(-15, 2.6),
+				Vector2(-12.4, 2), Vector2(-6, 2.9), Vector2(1, 3.2), Vector2(8, 3.2),
+			]},
+			{"shade": 2, "pts": [
+				Vector2(8, -3.2), Vector2(1, -3.2), Vector2(-6, -2.9), Vector2(-12.4, -2), Vector2(-15, -2.6), Vector2(-11, -4.1),
+				Vector2(-6, -5.5), Vector2(1, -6), Vector2(7, -5.3), Vector2(11.6, -3.5),
+			]},
+			{"shade": 0, "pts": [
+				Vector2(11.7, 0.8), Vector2(6, 1), Vector2(2, 2.5), Vector2(-6, 2.7), Vector2(-10, 1.6), Vector2(-10, -1.6),
+				Vector2(-6, -2.7), Vector2(2, -2.5), Vector2(6, -1), Vector2(11.7, -0.8),
+			]},
+		],
+		"veins": [
+			[Vector2(10, 0), Vector2(4, 0), Vector2(1, 2.6), Vector2(4, 0), Vector2(1, -2.6), Vector2(4, 0), Vector2(-9, 0)],
+		],
+		"glow": [Vector3(-10.3, 1.3, 0.55), Vector3(-10.3, -1.3, 0.55)],
+		"jet": [Vector2(-13, 0), Vector2(0, 5.5)],
+	},
+	# Stag, the Heavy Bomber: the forward hooks of the Beetle, a second pair of blades swept back from the waist, two light back plates
+	# and five dark tube slots in the jaw notch.
+	"bomber_heavy": {
+		"sil": [
+			Vector2(11.5, 0), Vector2(17, 1.5), Vector2(17.5, 3), Vector2(13.5, 4.4), Vector2(9, 5), Vector2(6, 5.2),
+			Vector2(11, 6.4), Vector2(5.5, 7), Vector2(0.5, 6.7), Vector2(-2, 5.5), Vector2(-4, 5), Vector2(-6, 5.6),
+			Vector2(-11, 6.8), Vector2(-16, 7), Vector2(-12.5, 5.4), Vector2(-15.5, 4.4), Vector2(-17, 3.6), Vector2(-17, 1.4),
+			Vector2(-14, 0), Vector2(-17, -1.4), Vector2(-17, -3.6), Vector2(-15.5, -4.4), Vector2(-12.5, -5.4), Vector2(-16, -7),
+			Vector2(-11, -6.8), Vector2(-6, -5.6), Vector2(-4, -5), Vector2(-2, -5.5), Vector2(0.5, -6.7), Vector2(5.5, -7),
+			Vector2(11, -6.4), Vector2(6, -5.2), Vector2(9, -5), Vector2(13.5, -4.4), Vector2(17.5, -3), Vector2(17, -1.5),
+		],
+		"lo": [
+			Vector2(11.5, 0), Vector2(17.5, 3), Vector2(9, 5), Vector2(11, 6.4), Vector2(0.5, 6.7), Vector2(-4, 5),
+			Vector2(-16, 7), Vector2(-12.5, 5.4), Vector2(-17, 3.6), Vector2(-14, 0), Vector2(-17, -3.6), Vector2(-12.5, -5.4),
+			Vector2(-16, -7), Vector2(-4, -5), Vector2(0.5, -6.7), Vector2(11, -6.4), Vector2(9, -5), Vector2(17.5, -3),
+		],
+		"parts": [
+			# The fore blades, then the aft blades.
+			{"shade": 2, "pts": [Vector2(-2, 5.5), Vector2(0.5, 6.7), Vector2(5.5, 7), Vector2(11, 6.4), Vector2(6, 5.2), Vector2(1.5, 4.7)]},
+			{"shade": 2, "pts": [Vector2(1.5, -4.7), Vector2(6, -5.2), Vector2(11, -6.4), Vector2(5.5, -7), Vector2(0.5, -6.7), Vector2(-2, -5.5)]},
+			{"shade": 2, "pts": [Vector2(-4.6, 4.8), Vector2(-6, 5.6), Vector2(-11, 6.8), Vector2(-16, 7), Vector2(-12.5, 5.4), Vector2(-9, 4.6)]},
+			{"shade": 2, "pts": [Vector2(-9, -4.6), Vector2(-12.5, -5.4), Vector2(-16, -7), Vector2(-11, -6.8), Vector2(-6, -5.6), Vector2(-4.6, -4.8)]},
+			# The fore back plate and the aft back plate.
+			{"shade": 2, "pts": [
+				Vector2(10, 0), Vector2(7, 2.4), Vector2(2.5, 3.4), Vector2(-1.5, 3.2), Vector2(-2.5, 0), Vector2(-1.5, -3.2),
+				Vector2(2.5, -3.4), Vector2(7, -2.4),
+			]},
+			{"shade": 2, "pts": [
+				Vector2(-3.3, 0), Vector2(-4.3, 3.3), Vector2(-9, 3.6), Vector2(-12.6, 2.4), Vector2(-11.6, 0), Vector2(-12.6, -2.4),
+				Vector2(-9, -3.6), Vector2(-4.3, -3.3),
+			]},
+			# The five tube slots of the salvo.
+			{"shade": 0, "pts": [Vector2(11.3, 0.2), Vector2(10.3, 0.2), Vector2(10.3, -0.2), Vector2(11.3, -0.2)]},
+			{"shade": 0, "pts": [Vector2(10.97, 1.16), Vector2(9.98, 1.04), Vector2(10.03, 0.64), Vector2(11.02, 0.76)]},
+			{"shade": 0, "pts": [Vector2(11.02, -0.76), Vector2(10.03, -0.64), Vector2(9.98, -1.04), Vector2(10.97, -1.16)]},
+			{"shade": 0, "pts": [Vector2(10.34, 2.11), Vector2(9.37, 1.88), Vector2(9.46, 1.49), Vector2(10.43, 1.72)]},
+			{"shade": 0, "pts": [Vector2(10.43, -1.72), Vector2(9.46, -1.49), Vector2(9.37, -1.88), Vector2(10.34, -2.11)]},
+		],
+		"veins": [
+			[
+				Vector2(11.5, 0), Vector2(8, 0), Vector2(5, 3), Vector2(1, 5.6), Vector2(5, 3), Vector2(8, 0), Vector2(5, -3), Vector2(1, -5.6),
+				Vector2(5, -3), Vector2(8, 0), Vector2(-4, 0), Vector2(-7, 3), Vector2(-11, 6), Vector2(-7, 3), Vector2(-4, 0), Vector2(-7, -3),
+				Vector2(-11, -6), Vector2(-7, -3), Vector2(-4, 0), Vector2(-14, 0),
+			],
+		],
+		"glow": [Vector3(-16.2, 1.8, 0.6), Vector3(-16.2, -1.8, 0.6), Vector3(-16, 3.1, 0.5), Vector3(-16, -3.1, 0.5)],
+		"jet": [Vector2(-17, 0), Vector2(-1, 6)],
 	},
 }
 

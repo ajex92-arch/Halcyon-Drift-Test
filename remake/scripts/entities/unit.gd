@@ -179,6 +179,10 @@ const DAMAGE_KEEP_S := 30.0
 ## the game second as one flat list: newest hit time of the second, its damage, and so on, oldest first]. Economy uses it to share
 ## kill rewards (assists; the list, so that only recent damage counts), and a Derelict uses it to remember who attacked it.
 var damage_log := {}
+## The share of the last hit taken that did something to a shield: 1.0 for every hit but an ion hit, which loads a shield
+## and nothing else, so only the share a shield zone took did anything. take_hit() sets it; Combat books it in the damage
+## log with the switch "ion_share".
+var shield_took := 1.0
 ## Match time (seconds) of the last hit of any kind. -999 means never.
 var last_damage_time := -999.0
 ## Match time (seconds) of the last hit that came from an enemy, shield hits included: a unit or a strike of another team
@@ -385,6 +389,8 @@ func take_hit(info: DamageInfo, amount: float) -> float:
 	var has_shield := shields != null and shields.max_total > 0.0
 	var local := Vector2.ZERO
 	var raw_local := Vector2.ZERO
+	var ion := Rules.ION_SHIELD_ONLY and info.kind == Rules.W_ION
+	var immune := false
 	if has_shield or armour != null:
 		raw_local = (info.impact_point() - global_position).rotated(-rotation)
 		local = ArmourSections.from_spine(raw_local, spine_len, spine_off)
@@ -392,12 +398,16 @@ func take_hit(info: DamageInfo, amount: float) -> float:
 		var through := amount * info.pierce
 		if through < amount:
 			var zone := ShieldZones.zone_for_local(local)
+			# A zone in its immunity passes nothing on although it takes nothing: asked before the call.
+			immune = ion and not shields.dark and not shields.single and shields.gate_left[zone] > 0.0
 			raw = shields.absorb(zone, amount - through, shield_resist_bonus(), info.kind != Rules.W_ION) + through
 		else:
 			raw = through
 	# An ion hit loads the shield and nothing else: whatever the shield could
 	# not hold is lost, and a unit with no shield takes nothing from it.
-	if Rules.ION_SHIELD_ONLY and info.kind == Rules.W_ION:
+	shield_took = 1.0
+	if ion:
+		shield_took = 0.0 if immune or amount <= 0.0 else clampf(1.0 - raw / amount, 0.0, 1.0)
 		raw = 0.0
 	# Step 3: the armour section at the point of impact thins what reaches the
 	# hull (it wears as it does); a unit with no sections, or a point where no

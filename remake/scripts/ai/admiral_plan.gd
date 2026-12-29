@@ -46,6 +46,25 @@ const PLAN := [
 ## limit it jumped straight to the Hyperspace Module while frigates were
 ## still locked.)
 const LOOKAHEAD := AdmiralProfileData.TABLE["plan_lookahead"][0] / 1000.0
+## Where the two wing researches go into the list while the wing shop is open for the team (_with_wing()): the first
+## straight after WING_AFTER, the second WING_GAP steps after the first. They are not written into PLAN, so a match with
+## the switch off reads exactly the list it read before.
+const WING_AFTER := "repairBays"
+## (The steps between the two: the first of them is not the very next step.)
+const WING_GAP := 2
+
+
+## `plan` with the two wing researches put into it (see WING_AFTER); a list without WING_AFTER takes them at its front.
+static func _with_wing(plan: Array) -> Array:
+	var out := plan.duplicate()
+	var at := 0
+	for i in out.size():
+		if str(out[i][0]) == "t" and str(out[i][1]) == WING_AFTER:
+			at = i + 1
+			break
+	out.insert(at, ["t", "wingCommand1"])
+	out.insert(mini(at + 1 + WING_GAP, out.size()), ["t", "wingCommand2"])
+	return out
 
 
 ## The next PLAN step we could start right now, ignoring the price. Returns
@@ -70,6 +89,9 @@ static func next_step(ts: TeamState, lookahead: float = LOOKAHEAD, front: Array 
 	var plan: Array = PLAN if ts.plan_override.is_empty() else ts.plan_override
 	if ts.plan_hook.is_valid():
 		plan = ts.plan_hook.call(ts, plan)
+	# The wing shop's two researches, only while it is open for this team.
+	if Squads.shop_on(ts.team):
+		plan = _with_wing(plan)
 	# With a human pilot in the match every computer Admiral takes the Light
 	# Bomber's own research first, so neither side pays for it alone. It is asked
 	# at each call (a seat can change hands) and goes ahead of a preset's steps.
@@ -90,6 +112,9 @@ static func next_step(ts: TeamState, lookahead: float = LOOKAHEAD, front: Array 
 			if ts.facilities.has(id) or ts.is_building(id):
 				continue
 		elif ts.done.has(id) or ts.is_researching(id):
+			continue
+		# A research its switch or its clock shuts is no step yet: skipped before it is counted.
+		if kind == "t" and ts.tech.gate_blocker(id) != "":
 			continue
 		# Step 2: this one still needs doing. Past LOOKAHEAD of these we stop
 		# looking, so a far-later step never jumps the queue. A front step is

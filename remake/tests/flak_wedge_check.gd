@@ -10,9 +10,12 @@ extends Node
 ## HOW IT WORKS: setup() stops the minion waves and launches one Flak
 ## Frigate for each team with a brain that is told to hold a goal point (the
 ## brain's hold_point), the way tests/arena.gd does. Team 1's goal is
-## --wedge-goal; team 0 gets its mirror image across the map's centre line.
+## --wedge-goal; team 0 gets the partner of that point (MapLayout.partner: the
+## half-turn copy on the drawn map).
 ## --wedge-start puts team 1's ship at a point instead of at its launch spot
-## (team 0 gets the mirror image again). Every 2 s the test applies the same
+## (team 0 gets the partner again). On the drawn map (Halcyon Trace) the check
+## list flies each team along its own mid lane, from behind its mid station past
+## its mid inhibitor turret; the test prints how near each ship came to both. Every 2 s the test applies the same
 ## stuck rule as tests/farming_probe.gd (it moved under 150 over the last 8 s,
 ## it is more than 800 from its goal, and it is not fighting) and adds up the
 ## stuck seconds. After --wedge-secs game seconds it prints one
@@ -20,7 +23,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the
 ## folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --sim-only --test=flak_wedge_check --wedge-goal=22201,14566 --wedge-secs=150
+##   godot --headless --path remake --fixed-fps 60 -- --all-ai --no-pilots --no-jungle --no-admiral-ai --sim-only --map=trace --test=flak_wedge_check --wedge-start=38800,6100 --wedge-goal=32100,13300 --wedge-secs=120
 ## The options of this test: --wedge-goal=x,y (default 22201,14566),
 ## --wedge-start=x,y (default: the launch spot), --wedge-secs=<seconds>
 ## (default 150), --wedge-hull=<hull id> (default flak).
@@ -33,7 +36,7 @@ extends Node
 ## the ship died; "end" is then its last place) and "t_reached" (the game
 ## second it first came within ARRIVE_WITHIN, or -1) and "trail" (its place
 ## every 10 s as [second, x, y]); and "passed", true when every ship reached
-## its goal and lived.
+## its goal, lived, and came within PASS_WITHIN of its post and of its turret.
 ##
 ## WHO USES IT: main.gd loads it for --test=flak_wedge_check. It reads and
 ## flies the game the way tests/arena.gd does (through tests/lib/arena_kit.gd's
@@ -41,6 +44,8 @@ extends Node
 
 ## How near (world units) to its goal a ship counts as having arrived.
 const ARRIVE_WITHIN := 800.0
+## How near (world units) a ship must come to its post and to its turret for the run to pass.
+const PASS_WITHIN := 1000.0
 ## Seconds of game time between two position samples.
 const POSITION_EVERY := 2.0
 
@@ -66,12 +71,12 @@ func setup(w: World) -> void:
 	var goal := _point(str(Game.opt("wedge-goal", "22201,14566")), Vector2(22201, 14566))
 	var start_opt := str(Game.opt("wedge-start", ""))
 	for team in [Rules.CINDER, Rules.HALCYON]:
-		var g := goal if team == Rules.CINDER else MapLayout.mirror(goal)
+		var g := goal if team == Rules.CINDER else MapLayout.partner(goal)
 		var st := Vector2.INF
 		if start_opt != "":
 			st = _point(start_opt, Vector2.ZERO)
 			if team == Rules.HALCYON:
-				st = MapLayout.mirror(st)
+				st = MapLayout.partner(st)
 		_add_ship(team, hull, g, st)
 
 
@@ -98,7 +103,18 @@ func _add_ship(team: int, hull: String, goal: Vector2, start: Vector2) -> void:
 		s.velocity = Vector2.ZERO
 	ai._reset_after_launch()
 	ai.hold_point = goal
-	_ships.append({"team": team, "ship": s, "ai": ai, "goal": goal, "pos": [], "stuck_s": 0.0, "best_d": INF, "t_reached": -1.0, "n": 0, "trail": []})
+	# What the ship flies past: its team's post nearest its start and its team's lane turret nearest its goal.
+	var from := s.global_position
+	var post := Vector2.INF
+	for d: DefensePost in world.posts:
+		if d.team == team and (post == Vector2.INF or d.global_position.distance_to(from) < post.distance_to(from)):
+			post = d.global_position
+	var turret := Vector2.INF
+	for u: Turret in world.turrets:
+		if u.team == team and (turret == Vector2.INF or u.global_position.distance_to(goal) < turret.distance_to(goal)):
+			turret = u.global_position
+	_ships.append({"team": team, "ship": s, "ai": ai, "goal": goal, "pos": [], "stuck_s": 0.0, "best_d": INF, "t_reached": -1.0, "n": 0, "trail": [],
+			"post": post, "turret": turret, "post_d": INF, "turret_d": INF})
 
 
 ## Every tick: sample the ships when due; at the end print the JSON and quit.
@@ -109,6 +125,11 @@ func _physics_process(dt: float) -> void:
 	# A pilot must not fly home to shop during the test.
 	for e: Dictionary in _ships:
 		(e["ai"] as PilotAI).launched_at = world.time
+		# The nearest the ship ever came to its post and to its turret, looked at every tick.
+		if is_instance_valid(e["ship"]) and (e["ship"] as Ship).alive:
+			var at := (e["ship"] as Ship).global_position
+			e["post_d"] = minf(float(e["post_d"]), at.distance_to(e["post"]))
+			e["turret_d"] = minf(float(e["turret_d"]), at.distance_to(e["turret"]))
 	if t >= _next_pos:
 		_next_pos += POSITION_EVERY
 		_sample()
@@ -176,7 +197,15 @@ func _finish() -> void:
 		var end: Vector2 = s.global_position if alive else e.get("last", Vector2.INF)
 		var d := end.distance_to(e["goal"]) if end != Vector2.INF else -1.0
 		var reached := alive and d <= ARRIVE_WITHIN
-		passed = passed and reached
+		# A route that swings wide of the post or the turret would test no wedge: both must be passed close by.
+		var close := float(e["post_d"]) < PASS_WITHIN and float(e["turret_d"]) < PASS_WITHIN
+		passed = passed and reached and close
+		print("flak_wedge: %s team %d flak reaches its goal alive%s" % ["PASS" if reached else "FAIL", e["team"],
+				" | " if reached else ": "] + "distance %d, alive %s" % [roundi(d), str(alive)])
+		print("flak_wedge: %s team %d flak passes within 1,000 of its post and its turret%s" % ["PASS" if close else "FAIL", e["team"],
+				" | " if close else ": "] + "post %d, turret %d" % [roundi(float(e["post_d"])), roundi(float(e["turret_d"]))])
+		print("flak_wedge: INFO map %s team %d nearest to its post %d (post at %s), to its turret %d (turret at %s)" % [str(Game.opt("map")), e["team"],
+				roundi(float(e["post_d"])), str(e["post"]), roundi(float(e["turret_d"])), str(e["turret"])])
 		rows.append({"team": e["team"], "alive": alive, "reached": reached,
 				"end": [roundi(end.x), roundi(end.y)] if end != Vector2.INF else [], "goal": [roundi((e["goal"] as Vector2).x), roundi((e["goal"] as Vector2).y)],
 				"goal_d": roundi(d), "best_d": roundi(float(e["best_d"])) if float(e["best_d"]) != INF else -1,

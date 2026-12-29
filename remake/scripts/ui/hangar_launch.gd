@@ -80,7 +80,9 @@ static func status_text(h: Hangar, m: String) -> String:
 			where = "The mothership is offline: no shopping, but you can launch from one of our repair bays."
 		"spooling":
 			var place := jump_place(h.world, p)
-			if place == "":
+			if place == "" and RedeployFeature.calls_off(h.world, p):
+				where = "Hyperspace drive spooling: the jump site is gone, you will stay docked: %ds." % int(ceil(p.respawn_t))
+			elif place == "":
 				var jump_held := RedeployFeature.jump_wait(h.world, p)
 				if jump_held > 0.0:
 					where = "Hyperspace drive spooling: the jump site is gone. Launch waits for the mothership's systems: %ds." % int(ceil(jump_held))
@@ -124,8 +126,11 @@ static func refresh_button(h: Hangar, m: String) -> void:
 ## that are alive and anchored (arrived and set up), then, with the redeploy
 ## rule, our finished turrets, the one nearest the enemy mothership's start
 ## first. A hull that needs the open lanes gets only the turrets in them, and
-## a short line says some are left out. The row is only rebuilt when that
-## list changed, so the buttons don't flicker 4 times a second.
+## a short line says some are left out. With the switch "hangar_mends" on every
+## site is listed instead, and one the ship does not fit (RedeployFeature.misfit)
+## is a greyed button with the reason as its tooltip; a line says each reason
+## once. The row is only rebuilt when that list changed, so the buttons don't
+## flicker 4 times a second.
 static func refresh_bay_row(h: Hangar, enabled: bool) -> void:
 	# Step 1: the bays to offer (none when not enabled).
 	var bays: Array = []
@@ -137,13 +142,14 @@ static func refresh_bay_row(h: Hangar, enabled: bool) -> void:
 	# repair bay only (World.launch takes a RepairBay).
 	var turrets: Array = []
 	var left_out := 0
+	var mended := enabled and h.world.features.has("redeploy") and RedeployFeature.mends(h.profile.team)
 	if enabled and h.world.features.has("redeploy"):
 		var redeploy := h.world.features["redeploy"] as RedeployFeature
 		var lanes_only := RedeployFeature.needs_open_lane(h.profile.hull_id)
 		for t: Turret in h.world.turrets:
 			if not redeploy.site_ok(t, h.profile.team):
 				continue
-			if RedeployFeature.site_reachable(h.world, t, lanes_only):
+			if mended or RedeployFeature.site_reachable(h.world, t, lanes_only):
 				turrets.append(t)
 			else:
 				left_out += 1
@@ -154,11 +160,17 @@ static func refresh_bay_row(h: Hangar, enabled: bool) -> void:
 			return x.uid < y.uid if dx == dy else dx < dy
 		turrets.sort_custom(nearer)
 	# Step 3: the same list as last time? Then keep the row as it is.
+	# A greyed site enters as minus its uid and the reasons follow, so the row rebuilds when one changes.
 	var ids: Array = []
+	var misfits := {}
 	for site: Unit in bays + turrets:
-		ids.append(site.uid)
+		var why := RedeployFeature.misfit(h.world, site, h.profile.team, h.profile.hull_id) if mended else ""
+		if why != "":
+			misfits[site.uid] = why
+		ids.append(site.uid if why == "" else -site.uid)
 	if left_out > 0:
 		ids.append(-left_out)
+	ids.append_array(misfits.values())
 	if ids == h._bay_launch_ids:
 		fit_bay_row(h)
 		return
@@ -173,22 +185,31 @@ static func refresh_bay_row(h: Hangar, enabled: bool) -> void:
 		return
 	h._bay_row.add_child(UiKit.label(TEXT_ROW, 13, Palette.MIST))
 	for b: RepairBay in bays:
-		_add_site_button(h, b.uid, "Repair bay at %s" % place_of(h.world, b))
+		_add_site_button(h, b.uid, "Repair bay at %s" % place_of(h.world, b), str(misfits.get(b.uid, "")))
 	var places: Array = []
 	for t: Turret in turrets:
 		places.append(place_of(h.world, t))
 	var texts := turret_texts(places)
 	for i in turrets.size():
-		_add_site_button(h, turrets[i].uid, texts[i])
+		_add_site_button(h, turrets[i].uid, texts[i], str(misfits.get(turrets[i].uid, "")))
 	if left_out > 0:
 		h._bay_row.add_child(UiKit.label(TEXT_LEFT_OUT, 13, Palette.MIST))
+	var said: Array = []
+	for why: String in misfits.values():
+		if not said.has(why):
+			said.append(why)
+			h._bay_row.add_child(UiKit.label(why, 13, Palette.MIST))
 	# The fit comes AFTER the rebuild, so it measures the new row, never the old one.
 	fit_bay_row(h)
 
 
-## A row button with `text` that jumps to the site with unit id `uid`.
-static func _add_site_button(h: Hangar, uid: int, text: String) -> void:
-	h._bay_row.add_child(UiKit.button(text, func() -> void: launch_at(h, uid), 30))
+## A row button with `text` that jumps to the site with unit id `uid`; greyed, with `why` as its tooltip, when the ship
+## does not fit there.
+static func _add_site_button(h: Hangar, uid: int, text: String, why: String = "") -> void:
+	var button := UiKit.button(text, func() -> void: launch_at(h, uid), 30)
+	button.disabled = why != ""
+	button.tooltip_text = why
+	h._bay_row.add_child(button)
 
 
 ## The readable place of `site`, named as the news lines name places.

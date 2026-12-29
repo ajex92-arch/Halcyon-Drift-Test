@@ -255,6 +255,10 @@ extends Node
 ##   --shots=<dir>                    tests: the folder for screenshots
 ##                                    taken on a tour. (ui_tour,
 ##                                    spectate_shots)
+##   --shortcut-hold=<word>           which key does Shift's work in the
+##                                    shortcuts: off (the default: Shift) or
+##                                    grave (the key left of 1). No part of a
+##                                    match. (HoldKey)
 ##   --speed=N                        tests: run the game N times as fast
 ##                                    (Engine.time_scale). Not the faithful
 ##                                    speed: it stretches every tick; see
@@ -280,6 +284,8 @@ extends Node
 ##   --no-tail-gun                    tests: the Bomber is built without its rear
 ##                                    gun (the tail gun), to measure what the
 ##                                    gunner adds. A bare switch. (Ship.setup)
+##   --no-overcharge[=team0|team1]    tests: with the energy pools, no ship (or no
+##                                    ship of that team) can overcharge. (Ship.setup)
 ##   --weapons=<ids>, --targets=<ids>  tests: the weapon ids and the target ids
 ##                                    the time-to-kill table measures (comma
 ##                                    separated; all of them when not given).
@@ -355,11 +361,13 @@ extends Node
 ##                                    pilots, no jungle monster camps, no AI
 ##                                    admirals. (WorldSetup)
 ##   --map=<id>                       play on the map file data/maps/<id>.json
-##                                    instead of the new map (a launch with no --map plays it; a --replay plays the
-##                                    map its log names, else the standard map; --map=standard plays the standard
-##                                    map); an unknown or
-##                                    unusable id prints a reason and the standard
-##                                    map is used. (WorldSetup)
+##                                    (a launch with no --map plays Halcyon Trace,
+##                                    trace; a --replay plays the map its log names,
+##                                    and the old standard map when the log names
+##                                    none); an unknown or unusable id prints a
+##                                    reason and Halcyon Trace is played.
+##                                    --map=standard plays the old standard map: a
+##                                    developer switch that will go. (WorldSetup)
 ##   --no-admiral-field               the computer admiral never takes the
 ##                                    field in its own ship (it keeps its
 ##                                    seat, so the economy is the same). For
@@ -454,6 +462,13 @@ var restart_role := ""
 var options := {}
 ## Did "auto" come from --replay (the command line gave none)? forget_replay() then takes it out again.
 var replay_set_auto := false
+## What a recording changed in `options` (keep_typed_options()): name -> the value there before it was read, null when
+## there was none. restore_typed_options() puts these back. Empty without a recording.
+var _replay_changed := {}
+## Was a recording read (--replay or --admiral-replay)? Its options and rules then stand until restore_typed_options().
+var _recording_read := false
+## True from forget_replay() until the next match is built from the typed options again (restore_typed_options()).
+var _restore_due := false
 ## The hull the saving pilots save for (--pilot-save-for), "" for none. Read from `options`
 ## once, by pilot_save_target().
 var _save_hull := ""
@@ -725,14 +740,38 @@ func _parse_options() -> void:
 	# Step 1a: --replay=<file> brings the settings its log was made with (the seed, the seat, the
 	# team, the rules, the test switches) for every option the command line did not give.
 	var typed_rules := options.has("variant") or options.has("preset")
-	var typed_auto := options.has("auto")
+	var typed := options.duplicate()
 	var replay_variants := ReplayOptions.fill(options)
-	replay_set_auto = not typed_auto and options.has("auto")
 	# The computer Admirals' replay (--admiral-replay) takes its recording's preset and rules too.
 	if replay_variants.is_empty():
 		replay_variants = ReplayOptions.recorded_rules(options)
-	# Step 1a2: a launch that named no map, and is no replay, plays the new map (the default; a --replay got its map from its log above).
+	keep_typed_options(typed)
+	# A value --no-overcharge does not know bars nobody (Ship.setup()), yet would stand in the header: say so once.
+	var barred := str(options.get("no-overcharge", ""))
+	if not ["", "true", "team0", "team1"].has(barred):
+		push_warning("--no-overcharge: unknown value \"%s\", no ship is barred (bare, team0 or team1)" % barred)
+	# Step 1a2: a launch that named no map plays the new map (the default). Not so a replay of an old recording, one that
+	# names no map: it stays on the old map. A replay that names one got it from its log above; one that cannot be read
+	# gets the default.
 	fill_default_map(options)
+	_read_settings(replay_variants, typed_rules)
+
+
+## Note what reading a recording changed in `options`: `typed` is the options as they were before it was read.
+## restore_typed_options() undoes it after the recording is let go.
+func keep_typed_options(typed: Dictionary) -> void:
+	replay_set_auto = not typed.has("auto") and options.has("auto")
+	_recording_read = typed.get("replay") is String or typed.get("admiral-replay") is String
+	_restore_due = false
+	_replay_changed = {}
+	for key in options.keys() + typed.keys():
+		if not (typed.has(key) and options.has(key) and is_same(typed[key], options[key])):
+			_replay_changed[key] = typed.get(key)
+
+
+## Build the settings and `variants` from `options` (Step 1b onwards of _parse_options()). `replay_variants` is the
+## rules of a recording ({} for none) and `typed_rules` whether the command line named rules, which then win over them.
+func _read_settings(replay_variants: Dictionary, typed_rules: bool) -> void:
 	# Step 1b: --sim-only (a bare switch; "--sim-only=0" or "=false" turns it
 	# off again) is read here once, into the plain variable `sim_only`, so
 	# the many places that check it need no lookup in `options`.
@@ -797,6 +836,9 @@ func _parse_options() -> void:
 	if options.has("show-ai-memory"):
 		var sm: String = str(options["show-ai-memory"])
 		show_ai_memory = sm != "false" and sm != "0"
+	# Step 1e4: --shortcut-hold=<word>: which key does Shift's work in the shortcuts (HoldKey). It only changes how the
+	# player's keys and clicks are read: nothing in the match, a recording or a fingerprint depends on it.
+	HoldKey.set_word(str(options.get("shortcut-hold", KeyMapData.SHORTCUT_HOLD)))
 	# Step 1f: --test-wing and --cpu-wings (bare switches; "=0" or "=false" turns them off)
 	# settle the two wing switches for this run, like --unlock-all.
 	if options.has("test-wing"):
@@ -846,12 +888,13 @@ func _parse_options() -> void:
 	ai_level_error = str(al["error"])
 
 
-## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay" and "deputy_hand" rules it was made with
+## A recording plays the damage model and the "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand", "move_group", "buy_repeat", "kept_parts", "deputy_own", "hangar_mends", "hold_quiet" and "ion_share" rules it was made with
+## (and "wing_cpu" with its two test options)
 ## (ReplayOptions.recorded_key()): one that names none was made before the standard rules had it on. Only a --variant that
 ## names the rule itself wins over the recording. It covers what the recording's rules cannot carry over: a header without
 ## a variants word or without the name, and a replay that is given other rules by hand.
 func _apply_recorded_model() -> void:
-	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand"]:
+	for key: String in ["damage_model", "order_hold", "cpu_templates", "move_free", "move_dot", "move_net", "drone_stay", "deputy_hand", "move_group", "buy_repeat", "kept_parts", "deputy_own", "hangar_mends", "wing_cpu", "wing_cpu_f", "wing_cpu_places", "hold_quiet", "ion_share"]:
 		var recorded := ReplayOptions.recorded_key(options, key)
 		if recorded != "" and not str(options.get("variant", "")).contains(key + ":"):
 			variants[key] = recorded
@@ -1356,32 +1399,21 @@ func choose_admiral_profile(p_name: String) -> bool:
 const DEFAULT_MAP := "trace"
 
 
-## Put the default map into the launch options `opts` (under "map") unless the launch named a map (any --map, "standard"
-## included) or is a --replay: a replay takes the map its log names (ReplayOptions.fill() added it before this runs), and a
-## recording that names none was played on the standard map, which WorldSetup plays for an absent option. _parse_options()
-## calls it once, on `options`, after the replay fill; it takes the dictionary as an argument so that a check can try it on
-## made-up options. It is the only place the default is set: choose_map() changes the option later, and nothing writes it
-## to the settings file.
+## Put the default map into the launch options `opts` (under "map") unless they name one (any --map but an empty one,
+## "standard" included) or their --replay is a recording that names no map. Such a recording was made on the old standard
+## map, which WorldSetup plays for an absent option (a recording that names a map got it from ReplayOptions.fill(), which
+## runs before this). A --replay that cannot be read, or a bare one, plays nothing, so it gets the default too.
+## _parse_options() calls it once, on `options`; it takes the dictionary as an argument so that a check can try it on
+## made-up options. Nothing writes the map to the settings file.
 func fill_default_map(opts: Dictionary) -> void:
-	if opts.has("map") or opts.has("replay"):
+	if str(opts.get("map", "")) != "":
 		return
+	var file: Variant = opts.get("replay")
+	if file is String:
+		var head := ReplayOptions.header_of(file as String)
+		if not head.is_empty() and str(head.get("map", "")) == "":
+			return
 	opts["map"] = DEFAULT_MAP
-
-
-## The player picked the map `id` on the start screen's MAP row: "standard" or "trace" (the new map). It sets
-## exactly the launch option --map: "trace" goes into options["map"], as --map=trace would; "standard" takes
-## the option away (WorldSetup.read_map_option() reads no option as the standard map, as it reads --map=standard).
-## WorldSetup.build() reads the option again at every match start. Not written to the settings file, so
-## every launch starts on the new map (fill_default_map) unless --map is given. Any other id changes nothing and returns
-## false.
-func choose_map(id: String) -> bool:
-	if id == "standard":
-		options.erase("map")
-		return true
-	if id == "trace":
-		options["map"] = "trace"
-		return true
-	return false
 
 
 ## The player switched "Show the computer's memory" on or off (`on`) on the start screen: use it for the coming match. It is a
@@ -1415,14 +1447,61 @@ func quit_to_start() -> void:
 	_load_main_scene_again()
 
 
-## Take the recording out of the run (a refused playback): the next match is neither played nor checked against it, and
-## an "auto" that only --replay brought goes with it, so that "Quit to start" shows the start screen.
+## Take the recording out of the run (a refused playback, or one that has ended in a window): the next match is neither played nor checked against it, and
+## an "auto" that only --replay brought goes with it, so that "Quit to start" shows the start screen. With no map named
+## (an old recording) the next match is a normal one and plays the default map. What else the recording brought (the seed,
+## the seat, the rules, the test switches) goes when that next match is built (restore_typed_options()), not here: the
+## match that played the recording goes on after it stops, under the recording's rules.
 func forget_replay() -> void:
+	_restore_due = _recording_read
 	options.erase("replay")
 	options.erase("admiral-replay")
 	if replay_set_auto:
 		options.erase("auto")
 	replay_set_auto = false
+	if str(options.get("map", "")) == "":
+		options["map"] = DEFAULT_MAP
+
+
+## The first thing a new match's main scene does (main.gd): after a recording was let go (forget_replay()), take out what
+## it brought, so that the match is built as the command line asks: the typed options, the settings read from them and
+## the rules. A setting the recording set goes back to what a launch starts with (the start screen then loads the
+## remembered pick again). Does nothing otherwise.
+func restore_typed_options() -> void:
+	if not _restore_due:
+		return
+	_restore_due = false
+	_recording_read = false
+	for key: String in _replay_changed:
+		if _replay_changed[key] == null:
+			options.erase(key)
+		else:
+			options[key] = _replay_changed[key]
+	if str(options.get("map", "")) == "":
+		options["map"] = DEFAULT_MAP
+	if _replay_changed.has("difficulty"):
+		difficulty = Difficulty.DEFAULT
+		difficulty_error = ""
+		_difficulty_open = true
+	if _replay_changed.has("team"):
+		human_team = Rules.HALCYON
+		team_error = ""
+		_team_open = true
+	if _replay_changed.has("unlock-all"):
+		unlock_everything = false
+		_unlock_open = true
+	if _replay_changed.has("damage-modifiers-removed"):
+		damage_modifiers_removed = Rules.DAMAGE_MODIFIERS_REMOVED
+	if _replay_changed.has("big-hull-flight"):
+		big_hull_flight = Rules.BIG_HULL_FLIGHT
+	if _replay_changed.has("test-wing"):
+		test_wing = false
+		_test_wing_open = true
+	if _replay_changed.has("cpu-wings"):
+		cpu_wings = false
+		_cpu_wings_open = true
+	_replay_changed = {}
+	_read_settings({}, false)
 
 
 ## Forget the running match, lift the pause and load the main scene again (what
@@ -1494,6 +1573,13 @@ func has_team_variants() -> bool:
 ## in `usage`, for example Game.count_usage("escort_wing_upgrades").
 func count_usage(key: String, n: int = 1) -> void:
 	usage[key] = int(usage.get(key, 0)) + n
+
+
+## Godot calls this on window events. A hold key (HoldKey) that is down when the game loses focus may never be let go
+## here, so it is let go now.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		HoldKey.let_go()
 
 
 ## Godot sends every input event here first, before any screen sees it.

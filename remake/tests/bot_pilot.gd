@@ -21,7 +21,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the
 ## folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --bot=input --no-pilots --no-admiral-ai --test=bot_pilot
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --bot=input --no-pilots --no-admiral-ai --map=trace --test=bot_pilot
 ## --headless runs with no window; --fixed-fps 60 makes every tick (one
 ## small step of game time) exactly 1/60 of a game second, so a run
 ## repeats. --bot=input tells main.gd not to buy and launch the human's
@@ -38,6 +38,9 @@ extends Node
 ## docs/CODE_STYLE.md (Part 3) lists it as a check for player-facing code.
 ## It drives PlayerController (scripts/control/player_controller.gd) with
 ## Input.action_press(); the key names come from Game._define_actions().
+
+## Where the flying is done: open ground in team 0's base on the drawn map (Halcyon Trace).
+const SPOT := Vector2(7400.0, 35200.0)
 
 ## The running match (set by setup()).
 var world: World
@@ -75,14 +78,16 @@ func setup(w: World) -> void:
 	h.buy_kit()
 	# Launch it at a quiet spot, standing still.
 	ship = world.launch(h)
-	ship.global_position = Vector2(9000, MapLayout.CY)
+	ship.global_position = SPOT
+	print("bot_pilot: INFO map %s, the spot %s, the game's free point for it %s" % [str(Game.opt("map")), str(SPOT), str(SquadOrders.free_point(world, Vector2i(SPOT), "fighter", 1))])
 	ship.velocity = Vector2.ZERO
 
 
 ## Print one PASS or FAIL line for the check `name` (`ok` = it passed),
-## with the measured `detail`, and count the failures.
+## with the measured `detail`, and count the failures. In a PASS line " | "
+## stands before the detail.
 func _check(name: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", name, detail])
+	print("%s %s%s%s" % ["PASS" if ok else "FAIL", name, " | " if ok else " ", detail])
 	if not ok:
 		fails += 1
 

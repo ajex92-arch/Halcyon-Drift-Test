@@ -16,7 +16,7 @@ extends Node
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --seed=7 --test=practice_switch_check
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --force-hud --seed=7 --test=practice_switch_check
 ##
-## HOW TO READ THE OUTPUT: one line per check, "PASS <what> <detail>" or "FAIL <what> <detail>".
+## HOW TO READ THE OUTPUT: one line per check, "PASS <what> | <detail>" or "FAIL <what> | <detail>".
 ## The last line is "practice_switch_check: N failures"; 0 means every check passed.
 ##
 ## WHO USES IT: main.gd loads it for --test=practice_switch_check. It only reads the game it
@@ -80,9 +80,9 @@ func _finish() -> void:
 
 
 ## Print a PASS or FAIL line for the check `what` (`ok` = it passed), with the measured
-## `detail`, and count the failures.
+## `detail` behind " | ", and count the failures.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", what, detail])
+	print("%s %s%s" % ["PASS" if ok else "FAIL", what, (" | " + detail) if detail != "" else ""])
 	if not ok:
 		fails += 1
 
@@ -351,7 +351,8 @@ func _check_camps() -> void:
 	var h := p.human
 	h.income_mult = 0.0
 	var ids: Array = jd.camps.keys()
-	_check("the range has camps to respawn (%d)" % ids.size(), ids.size() >= 10)
+	# The drawn map writes two camps (data/maps/trace.json) and each gets its half-turn partner.
+	_check("the range has the drawn map's 4 camps", ids.size() == 4, str(ids.size()))
 	# Spoil three camps: one damaged, one destroyed, and a carrier with a snub out.
 	var damaged: Derelict = jd.camps[ids[0]]["unit"]
 	damaged.hull = damaged.hull_max * 0.4
@@ -843,6 +844,20 @@ func _check_beside(hud: Hud, panel: PracticePanel, role: String) -> void:
 	_check("c) a click on the tab opens the full column beside the hangar, a hand open", panel._force and panel._body.visible and panel.visible)
 	_check("c) the hangar moved a gap right of the open column and does not overlap it (hangar left %s, column right %s)" % [str(snappedf(hg.offset_left, 0.1)), str(snappedf(right, 0.1))], hg.offset_left >= right + HudLayout.GAP - 0.5 and not panel.get_global_rect().intersects(hg.get_global_rect()))
 	_check("c) the hangar's cards fit the narrower width beside the open column (needs %s, has %s)" % [str(snappedf(hg.get_combined_minimum_size().x, 0.1)), str(snappedf(UiKit.panel_width(hg), 0.1))], hg.get_combined_minimum_size().x <= UiKit.panel_width(hg) + 0.5)
+	# With a ship chosen the Ships tab's status line says what changing it gives back (with the switch hangar_ledger, in the
+	# ledger's words too): it fits beside the open column as well.
+	if role == "pilot":
+		var shop := hg as Hangar
+		var hull := shop.profile.hull_id
+		shop.profile.hull_id = "fighter"
+		shop._set_tab("Ships")
+		shop._refresh()
+		await _settle(hud, panel)
+		_check("c) with a ship chosen the hangar fits beside the open column (needs %s, has %s, ledger %s)" % [str(snappedf(hg.get_combined_minimum_size().x, 0.1)), str(snappedf(UiKit.panel_width(hg), 0.1)), Game.variant_for(shop.profile.team, "hangar_ledger")], shop._sub.text.contains("Changing ships") and hg.get_combined_minimum_size().x <= UiKit.panel_width(hg) + 0.5)
+		shop.profile.hull_id = hull
+		shop._set_tab("Ships")
+		shop._refresh()
+		await _settle(hud, panel)
 	cr = _dyn_call(panel, "column_right", [hud], PP_SCRIPT)
 	if cr[0]:
 		_check("c) column_right names the open column's right edge (%s and the real %s)" % [str(snappedf(float(cr[1]), 0.1)), str(snappedf(right, 0.1))], absf(float(cr[1]) - right) <= 1.0)

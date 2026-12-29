@@ -107,9 +107,12 @@ func setup(w: World) -> void:
 	Events.post_state_changed.connect(_on_state)
 
 
-## Count a failed check and print it.
+## Print one PASS or FAIL line for the check `what` and count the failures. In a PASS line " | " stands
+## before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	if not ok:
+	if ok:
+		print("post_check: PASS %s%s" % [what, (" | " + detail) if detail != "" else ""])
+	else:
 		fails += 1
 		print("post_check: FAIL %s %s" % [what, detail])
 
@@ -346,7 +349,7 @@ func _finish() -> void:
 		states.append(str(g[0]))
 	_check("the state messages are destroyed, ready, building, standing (one each)", states == ["destroyed", "ready", "building", "standing"], "(got %s)" % str(states))
 	for g: Array in got:
-		_check("a message carries the tick the World had when it was sent", int(g[1]) == int(g[2]), "(%d vs %d)" % [g[1], g[2]])
+		_check("a message carries the tick the World had when it was sent: %s" % str(g[0]), int(g[1]) == int(g[2]), "(%d vs %d)" % [g[1], g[2]])
 	print("post_check: %d posts, launches %d, scenario %s" % [world.posts.size(), launches.size(), str(got)])
 	print("post_check: %d failures" % fails)
 	get_tree().quit()

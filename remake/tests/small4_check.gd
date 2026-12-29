@@ -11,7 +11,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the folder that holds remake/):
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --role=admiral --bot=input --no-pilots --no-jungle --no-admiral-ai
-##   --force-hud --seed=7 --map=standard --test=small4_check
+##   --force-hud --seed=7 --map=trace --test=small4_check
 ##
 ## WHO USES IT: main.gd loads it for --test=small4_check.
 
@@ -315,7 +315,9 @@ func _cases_build() -> void:
 ## Set the squadron up, run the three groups of cases, print the total and quit.
 func _run() -> void:
 	await get_tree().physics_frame
-	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.45).round()
+	# 0.36 of the way to the middle: on the drawn map's mid lane, over 3,000 from its station and its inhibitor turret.
+	spot = world.mothership(0).global_position.lerp(Vector2(MapLayout.W, MapLayout.H) * 0.5, 0.36).round()
+	print("small4_check: spot %s" % spot)
 	if not await _find_view():
 		_check("the command view shows", false, "no command view")
 	else:

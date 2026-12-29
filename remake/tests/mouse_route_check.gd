@@ -417,7 +417,10 @@ func _mouse() -> void:
 		if need > room:
 			cut.append("%s %.1f > %.1f" % [pair[1], need, room])
 	_check(cut.is_empty(), "no word on the block is cut off by its button (%s)" % [cut])
-	_check((bar.buttons["hangar"] as Button).tooltip_text.contains(KeyMapText.key_of("hangar")), "a button's tooltip names its key")
+	# A tooltip names a key only while that key does it: the Admiral's command card takes the hangar key on some pages.
+	var card_has_b: bool = world.human_role == "admiral" and world.teams[world.human_team].admiral_docked and hud.command_view.card.page != "base"
+	var hangar_tip := (bar.buttons["hangar"] as Button).tooltip_text
+	_check(hangar_tip == ("Open the hangar" if card_has_b else "Open the hangar (B)"), "the hangar button's tooltip names B only when B opens it (%s)" % hangar_tip)
 	# A left press on the readout or on the block never fires.
 	for p: Vector2 in [gap, in_block]:
 		world.mouse_fire = false

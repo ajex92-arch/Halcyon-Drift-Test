@@ -35,7 +35,7 @@ static func call_built_in(w: World, o: Dictionary) -> String:
 		OrderKinds.BAY:
 			return cmd.deploy_bay(team, Vector2(target))
 		OrderKinds.WARD:
-			return cmd.place_ward(team, Vector2(target))
+			return cmd.place_ward(team, Vector2(target), int(s.get("by", Ward.BY_ADMIRAL)))
 		OrderKinds.WAYPOINT:
 			return cmd.set_waypoint(team, Vector2(target), int(s["siege"]) == 1, bool(o["human"]))
 		OrderKinds.MOTHERSHIP_MOVE:

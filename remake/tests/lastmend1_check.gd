@@ -68,7 +68,11 @@ func _run() -> void:
 	else:
 		_check("0 the command view is there", false, "(run with --role=admiral --force-hud)")
 	world.set_physics_process(false)
+	# 3 and 3g need a Deputy that holds the person's squadron: the rule before "deputy_own".
+	var own: Variant = Game.variants.get("deputy_own", "")
+	Game.variants["deputy_own"] = "off"
 	_first_order_cases()
+	Game.variants["deputy_own"] = own
 	_chase_note()
 	Game.fog_off = fog
 	Game.variants["order_hold"] = hold

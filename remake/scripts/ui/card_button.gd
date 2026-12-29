@@ -46,6 +46,14 @@ var _greyed := false
 ## True from the left button going down on the enabled card until it comes up
 ## again, or until the card is disabled or hidden.
 var _down := false
+## True once keep_extra_solid() was asked: the `extra` column is never drawn see-through.
+var _extra_solid := false
+
+
+## Keep the `extra` column solid on a disabled card too: a button a caller put there still works.
+func keep_extra_solid() -> void:
+	_extra_solid = true
+	_restyle()
 
 
 ## Build the card with its texts (an empty `sub_text` or `foot_text` hides
@@ -141,7 +149,7 @@ func _restyle() -> void:
 	# A disabled card is greyed, but its footer (the price, the time, what is missing) stays as solid as a note.
 	var solid := _dim if disabled else 1.0
 	for part: Control in [title, sub, extra]:
-		part.modulate.a = solid
+		part.modulate.a = 1.0 if part == extra and _extra_solid else solid
 	add_theme_stylebox_override("panel", UiKit.box(bg, Palette.with_alpha(border, border.a * solid), 7))
 	# A greyed footer is never in the highlight colour; it gets that colour back with the card.
 	var colour := foot.get_theme_color("font_color")

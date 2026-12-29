@@ -225,6 +225,28 @@ var recalled := false
 ## still alive. It never goes back to false, so a later wave that dies cannot
 ## start a second opening.
 var opening_done := false
+## The wing_cpu rule's memory (PilotShopping writes it; nothing does with the rule off). The credits spent on the own
+## ship and on wingmen, kept across deaths.
+var spent_own := 0.0
+var spent_wing := 0.0 # (the wingmen's part)
+## The hull of the last dock ("" before the first), for a dead pilot's rebuy.
+var hull_last := ""
+## True once the one trip home under the hold was started; cleared when the hold ends.
+var hold_trip := false
+## The hold's seconds in flight: the launched_at of the sortie and the match time of the last think under it.
+var hold_flight := -1.0
+var hold_think_t := 0.0 # (that think's match time)
+var hold_s := 0.0 # (all the seconds so far)
+## The last call in flight: the launched_at of its sortie, the record called and the tick by which it must have joined.
+var call_flight := -1.0
+var join_rec: Squad = null # (the record called, until it joins or is too late)
+var join_by := 0 # (the last tick at which it counts as joined)
+## The launched_at of the sortie whose first refused call was counted.
+var why_sortie := -1.0
+## The wcpu_after_ counters: the launched_at of the last sortie that lost a paid wingman, and true until that sortie is
+## counted (at the first think after the wait, or when it ends before).
+var after_flight := -1.0
+var after_open := false # (that sortie is still to be counted)
 
 # --- the parts (see THE PARTS at the top) ----------------------------------------------
 
@@ -431,6 +453,11 @@ func flies_by_computer() -> bool:
 	return true
 
 
+## Is the ship getting away: the retreat state (SquadronBrain adds its squadron's order Retreat). Energy pools read it.
+func leaving() -> bool:
+	return state == "retreat"
+
+
 ## Every tick while flying (Ship.sim_update() calls it through
 ## Ship.controller): run the timers, think every 0.23 to 0.35 seconds, and
 ## work the controls every tick.
@@ -531,11 +558,16 @@ func _think(ship: Ship) -> void:
 			# (No trip starts while an engine pod is out: ShipSystems.captain_holds().)
 			if home_reason != "" and (ship.parts == null or not ship.parts.captain_holds()):
 				state = "home"
+				# (The one trip under the wing hold is not asked twice.)
+				if home_reason == "wing:third":
+					hold_trip = true
 	elif state == "home" and world.teams[ship.team].siege_lane != "" and (not ship.is_small() or Ships.has_role(ship.hull_id, "siege")):
 		# A siege started while we were flying home to shop (big ships and
 		# bombers only): join it instead.
 		state = "jungle" if profile.role == "jungle" else "lane"
 		home_reason = ""
+	# (The wing_cpu rule, in every state: it may call a lost wingman out. It does nothing with the rule off.)
+	shopping.wing_think(ship)
 	# Step 3: a turret has picked us as its target (the "aggro" rule:
 	# turrets go after a pilot who hurts their side's ships nearby). Small
 	# and medium ships get out of its range for 2.5 seconds, unless they're

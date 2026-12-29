@@ -2,8 +2,8 @@ extends Node
 ## WHAT THIS IS: the check of two pieces of work that were made cheaper and must give what they
 ## gave before: the fog picture (FogView), now painted a band of rows a frame, and the match
 ## series' file (MatchSeries.file_text()), whose lines are now made once and kept.
-##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --seed=7 --map=standard --test=costfix2_check
-## Prints "FAIL ..." lines and "costfix2_check: N failures" last.
+##   godot --headless --path remake --fixed-fps 60 -- --auto --role=pilot --force-hud --seed=7 --test=costfix2_check
+## Prints one PASS or FAIL line per check and "costfix2_check: N failures" last.
 ##
 ## HOW IT WORKS: each old way of doing the work is written out again here (_old_bytes(),
 ## _old_text()) and its result compared with the game's. The fog part runs with no tick between
@@ -40,9 +40,12 @@ func _run() -> void:
 	get_tree().quit()
 
 
-## Count a check, and say so when it does not hold.
+## Count a check and print its PASS or FAIL line. The PASS line's label is `what` up to its first " (";
+## the whole text, with the measured numbers, follows " | ".
 func _check(what: String, ok: bool) -> void:
-	if not ok:
+	if ok:
+		print("costfix2_check: PASS %s | %s" % [what.get_slice(" (", 0), what])
+	else:
 		_fails += 1
 		print("FAIL costfix2_check: " + what)
 

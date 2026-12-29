@@ -162,11 +162,11 @@ func _check_team_variants(dir: String) -> void:
 
 
 ## The map word of the header (F4): a match played on a map other than the standard one names it in its
-## header, so --replay alone starts that map. 8 checks: the word comes into the launch options, a typed
+## header, so --replay alone starts that map. 9 checks: the word comes into the launch options, a typed
 ## option wins, a header with no map word leaves the option unset, the live header names a real map once
-## and is the standard header without that word, an option that asks for the standard map or names no
-## loadable map adds no word, and the replay's header check refuses a log of the trace map on the standard
-## map and agrees on the same map. It sets Game.options["map"] for a moment and puts it back.
+## and is the standard header without that word, an option that asks for the standard map adds no word, one
+## that names no loadable map gives the drawn map's header, and the replay's header check refuses a log of the
+## trace map on the standard map and agrees on the same map. It sets Game.options["map"] for a moment and puts it back.
 func _check_map_word(dir: String) -> void:
 	var head_text := "log v2 seed=42 preset=none variants={} role=pilot team=0 rocks=1 nodes=1 camps=1 route_nodes=1 wings=off cwings=0 play=difficulty:medium,unlock:0,dmg:1,flight:1 opts=none screen=fog:0 %sfp0=1,2 build=abc\n"
 	var with_path := dir.path_join("check_header_map.log")
@@ -196,11 +196,17 @@ func _check_map_word(dir: String) -> void:
 	_check("the live header of a match on a real map names it once", head_trace.count(" map=trace ") == 1, head_trace)
 	_check("without that word the header is the standard header, which has no map word", head_trace.replace(" map=trace", "") == head_std and not head_std.contains(" map="), head_std)
 	var bad := PackedStringArray()
-	for v: Variant in ["", "standard", "no_such_map_file", true]:
+	for v: Variant in ["", "standard"]:
 		Game.options["map"] = v
 		if OrderLog.make_header(world).contains(" map="):
 			bad.append(str(v))
-	_check("an option that asks for the standard map, names no map file or is a bare switch adds no word", bad.is_empty(), ",".join(bad))
+	_check("an option that asks for the standard map adds no word", bad.is_empty(), ",".join(bad))
+	var fell := PackedStringArray()
+	for v: Variant in ["no_such_map_file", true]:
+		Game.options["map"] = v
+		if OrderLog.make_header(world) != head_trace:
+			fell.append(str(v))
+	_check("an option that names no map file or is a bare switch plays the drawn map, and the header names that map and not the option", fell.is_empty(), ",".join(fell))
 	# The replay's header check: a log made on the trace map, on the standard map and on the same map.
 	var live_path := dir.path_join("check_header_live_map.log")
 	f = FileAccess.open(live_path, FileAccess.WRITE)
@@ -441,7 +447,7 @@ func _check_vent_lines() -> void:
 	HumanLines.apply_controls(HumanLines.parse_controls("100 200 = 0 0 64 -1 -1 p27 v"), first)
 	var second := ShipControls.new()
 	HumanLines.apply_controls(HumanLines.parse_controls("100 200 = 0 0 64 -1 -1 v p27"), second)
-	_check("v2 only a v as the last word is a Vent", first.vent and not second.vent, "p27 v: %s, v p27: %s" % [first.vent, second.vent])
+	_check("v2 a v after the energy word is a Vent, wherever it stands", first.vent and second.vent, "p27 v: %s, v p27: %s" % [first.vent, second.vent])
 
 
 ## The value of the word `key=` of header line `head`, or "".

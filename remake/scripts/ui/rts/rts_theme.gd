@@ -21,7 +21,7 @@ extends RefCounted
 ## The state words a cell can be in, in the order the design lists them.
 const STATES := ["ready", "cannot_pay", "locked", "full"]
 ## The look names that are not states.
-const PLAIN := ["cell", "row", "row_picked", "tag", "tag_on", "refused"]
+const PLAIN := ["cell", "row", "row_picked", "tag", "tag_on", "tag_small", "tag_small_on", "refused"]
 
 ## The box styles made so far, keyed by "<look>/<mode>" (mode: normal, hover, pressed, disabled).
 static var _cache := {}
@@ -44,7 +44,7 @@ static func extend(t: Theme) -> void:
 		t.set_color("font_pressed_color", variation, _text_color(look))
 		t.set_color("font_hover_pressed_color", variation, _text_color(look))
 		t.set_color("font_disabled_color", variation, _text_color(look))
-		t.set_font_size("font_size", variation, 11)
+		t.set_font_size("font_size", variation, 10 if look.begins_with("tag_small") else 11)
 	# The strip's flat buttons: no box until the pointer is on them, then the accent border; words in ice, 11 px.
 	t.set_type_variation("RtsStrip", "Button")
 	var flat := StyleBoxEmpty.new()
@@ -98,6 +98,10 @@ static func variation_name(look: String) -> String:
 			return "RtsTag"
 		"tag_on":
 			return "RtsTagOn"
+		"tag_small":
+			return "RtsTagSmall"
+		"tag_small_on":
+			return "RtsTagSmallOn"
 		"refused":
 			return "RtsCellRefused"
 	return "RtsCell"
@@ -160,9 +164,9 @@ static func _make(look_name: String, mode: String) -> StyleBoxFlat:
 		"row_picked":
 			fill = Palette.with_alpha(Palette.PANEL, 0.95)
 			edge = hi
-		"tag":
+		"tag", "tag_small":
 			fill = Palette.with_alpha(Palette.INK, 0.85)
-		"tag_on":
+		"tag_on", "tag_small_on":
 			fill = Palette.with_alpha(Palette.PANEL, 0.95)
 			edge = hi
 	match mode:
@@ -185,4 +189,10 @@ static func _make(look_name: String, mode: String) -> StyleBoxFlat:
 	s.content_margin_right = 3
 	s.content_margin_top = 2
 	s.content_margin_bottom = 2
+	# A small tag writes its name in its upper part; the pips, the bar and the badge stand under it.
+	if look_name.begins_with("tag_small"):
+		s.content_margin_left = 2
+		s.content_margin_right = 2
+		s.content_margin_top = 0
+		s.content_margin_bottom = 12
 	return s

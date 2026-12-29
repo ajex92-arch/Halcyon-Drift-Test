@@ -10,6 +10,7 @@ extends Control
 ## stops above it, HudLayout.panel_bottom()). Every child is placed by hand inside it:
 ##   - Row A (always): the cause, in the kill feed's own words (HudFeed.last_cause, copied when the ship died) plus the weapon of the
 ##     killing blow ("Wren shot down Pike's Fighter · lance beam"); a death with no known cause says "Your ship was destroyed".
+##   - Under the Attackers page, a line that names the family letters on it (the card is that much taller while it shows).
 ##   - Row B: the [Shop · B] button with the pilot's credits (a click does what B does: opens the hangar), the page switch
 ##     [Summary] [Attackers] and the [-] / [+] button that collapses the card. The collapse and the page are kept for the match.
 ##   - Summary page: one bar of the weapon families that hit the ship (each with its colour and its letter G, L, T, S, I, C) with the
@@ -39,6 +40,8 @@ extends Control
 const W := 440.0
 ## The card's full height with a page showing.
 const H_FULL := 168.0
+## The height added under the Attackers page for the line that names its family letters.
+const LEGEND_H := 16.0
 ## The card's height collapsed, or with no hit to show.
 const H_SMALL := 64.0
 ## The least real time (milliseconds) between two refreshes: four a second.
@@ -133,6 +136,9 @@ var _row_marks: Array[Polygon2D] = []
 var _pitch := ROW_H
 ## The count of paid pilots that found no line ("+1 more paid").
 var _more: Label
+## The Attackers page's legend ("G Guns · T Torpedoes") and the families it names, as bits (-1 before the first).
+var _legend: Label
+var _legend_mask := -1
 
 
 ## Make the card's children and remember the HUD. Hud.setup() calls this once. Not made visible until a death.
@@ -147,7 +153,7 @@ func setup(h: Hud) -> void:
 	custom_minimum_size = Vector2(W, H_SMALL)
 	_back = UiKit.box(Palette.with_alpha(Palette.PANEL, 0.94), Palette.LINE, 4)
 	_cause = _text("", 12, Palette.ICE, 8.0, ROW_A_Y, W - 16.0)
-	_shop = _button("Shop · B", func() -> void: hud._open_hangar(), 8.0, ROW_B_Y, 104.0)
+	_shop = _button("Shop", func() -> void: hud._open_hangar(), 8.0, ROW_B_Y, 104.0)
 	_shop.tooltip_text = SHOP_TIP
 	_sum_btn = _button("Summary", func() -> void: _set_page(0), 116.0, ROW_B_Y, 62.0)
 	_att_btn = _button("Attackers", func() -> void: _set_page(1), 180.0, ROW_B_Y, 68.0)
@@ -169,6 +175,9 @@ func setup(h: Hud) -> void:
 		_row_marks.append(mark)
 	_more = _text("", 10, Palette.MIST, 20.0, BODY_Y + float(ROWS) * ROW_H_MORE - 1.0, 170.0)
 	_more.visible = false
+	# Under the lowest line, the count included.
+	_legend = _text("", 11, Palette.MIST, 20.0, BODY_Y + float(ROWS) * ROW_H_MORE + 15.0, W - 28.0)
+	_legend.visible = false
 	for i in MATES:
 		var b := _button("", func() -> void: _on_mate(i), 8.0, 0.0, 60.0)
 		b.toggle_mode = true
@@ -280,16 +289,15 @@ func _update() -> void:
 	var slow := recap.frozen and bool(recap.death.get("slow", false))
 	has_data = slow or (int(s["count"]) > 0 and float(s["total"]) > 0.0)
 	var open := has_data and not collapsed and not _hangar_blocks()
-	var height := H_FULL if open else H_SMALL
-	if absf(size.y - height) > 0.5:
-		size = Vector2(W, height)
 	# Row A: the cause and the weapon of the killing blow.
 	var line := cause if cause != "" else "Your ship was destroyed"
 	if recap.frozen and not slow:
 		line += " · " + DeathRecap.weapon_words(int(recap.death.get("wkind", Rules.W_BOLT)))
 	_fit_text(_cause, line, W - 16.0)
 	# Row B.
-	UiKit.set_text(_shop, "Shop · B  %s" % num(int(h.credits)) if h != null else "Shop · B")
+	var key := KeyMapText.key_for("hangar", hud)
+	var shop_words := "Shop · %s" % key if key != "" else "Shop"
+	UiKit.set_text(_shop, "%s  %s" % [shop_words, num(int(h.credits))] if h != null else shop_words)
 	# A systems failure shuts the hangar: the button takes no click and says why. Set only when it changes.
 	var ms: Mothership = world.mothership(h.team) if h != null else null
 	var shut: bool = ms != null and not ms.available()
@@ -311,6 +319,7 @@ func _update() -> void:
 	for mark in _row_marks:
 		mark.visible = false
 	_more.visible = false
+	_legend.visible = false
 	_segs = []
 	_rows = []
 	if open and page == 0 and slow:
@@ -319,6 +328,10 @@ func _update() -> void:
 		_summary_page(s)
 	elif open:
 		_attackers_page(s)
+	# The height comes after the page, which says whether it needs the legend's line; the teammate row hangs from it.
+	var height := _full_h() if open else H_SMALL
+	if absf(size.y - height) > 0.5:
+		size = Vector2(W, height)
 	_teammate_row()
 	_watch_words()
 	queue_redraw()
@@ -330,13 +343,18 @@ func _update() -> void:
 func _hangar_blocks() -> bool:
 	if hud.hangar == null or not hud.hangar.visible:
 		return false
-	var need := H_FULL + 2.0 * HudLayout.GAP + (LABEL_H if not world.camera.watch_info.is_empty() else 0.0)
+	var need := _full_h() + 2.0 * HudLayout.GAP + (LABEL_H if not world.camera.watch_info.is_empty() else 0.0)
 	return hud.get_viewport_rect().size.y - hud.layout.panel_top(hud.hangar.offset_left) - hud.hangar.get_combined_minimum_size().y < need
+
+
+## The height of the card with its page open.
+func _full_h() -> float:
+	return H_FULL + (LEGEND_H if page == 1 and _legend_mask > 0 else 0.0)
 
 
 ## HudLayout calls this before it places the card: fold or open the card when the hangar was opened or closed since the last refresh.
 func fit() -> void:
-	var want := H_FULL if has_data and not collapsed and not _hangar_blocks() else H_SMALL
+	var want := _full_h() if has_data and not collapsed and not _hangar_blocks() else H_SMALL
 	if absf(size.y - want) > 0.5:
 		_update()
 
@@ -493,6 +511,24 @@ func _attackers_page(s: Dictionary) -> void:
 		for l: Label in r:
 			l.visible = true
 		_rows.append(g)
+	_legend_lines()
+	# The legend stands under the lines shown (and the count of the rest), not at the card's foot.
+	_legend.position.y = BODY_Y + float(mini(lines.size(), ROWS)) * _pitch + (15.0 if more > 0 else 3.0)
+
+
+## Name the family letters of the lines shown. The words are made again only when the set of families changes.
+func _legend_lines() -> void:
+	var mask := 0
+	for g: Dictionary in _rows:
+		mask |= int(g["mask"])
+	if mask != _legend_mask:
+		_legend_mask = mask
+		var names := PackedStringArray()
+		for f in DeathRecap.FAMILIES:
+			if (mask & (1 << f)) != 0:
+				names.append("%s %s" % [DeathRecap.FAMILY_TAGS[f], DeathRecap.FAMILY_NAMES[f]])
+		UiKit.set_text(_legend, " · ".join(names))
+	_legend.visible = mask > 0
 
 
 ## The teammate row: the buttons for the pilots of the human's team (and their Admiral's ship) in seat order, and [My view]. Only a

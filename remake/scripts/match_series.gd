@@ -268,15 +268,16 @@ static func add_pilot_value(p: PilotProfile, row: Array) -> void:
 		row[0] += float(Ships.HULLS[p.hull_id]["price"])
 		var mods: Array = s.modules if s != null else p.modules
 		for m: String in mods:
-			row[1] += Modules.price_for(m, p.hull_id)
+			row[1] += Parts.price_for(m, p.hull_id)
 	row[2] += _gear_value(p)
 
 
 ## What team `team` holds, [ships, modules, gear] in list prices (floats, not rounded): every pilot of
 ## the team, the Admiral's seat included and bought crews left out. With a `viewer` team at or above 0
 ## that is not `team`, a pilot counts only while the pilot's ship is in space and `viewer` can see it
-## (Unit.visible_to), so an enemy's value is only what the viewer sees; with the default -1 every
-## pilot counts. It does not know the No fog option: the caller decides whether there is a viewer.
+## (Unit.visible_to), and counts with the ship's price alone, [ships, 0, 0]: what an enemy has fitted
+## and carries is not seen. With the default -1 every pilot counts whole. It does not know the No fog
+## option: the caller decides whether there is a viewer.
 static func team_value(world: World, team: int, viewer: int = -1) -> Array:
 	var row := [0.0, 0.0, 0.0]
 	for p: PilotProfile in world.profiles:
@@ -287,6 +288,9 @@ static func team_value(world: World, team: int, viewer: int = -1) -> Array:
 			if s == null or not s.visible_to(viewer):
 				continue
 		add_pilot_value(p, row)
+	if viewer >= 0 and team != viewer:
+		row[1] = 0.0
+		row[2] = 0.0
 	return row
 
 

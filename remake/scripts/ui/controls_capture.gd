@@ -71,6 +71,10 @@ func handle(event: InputEvent) -> bool:
 		if k.pressed and (int(k.keycode) == KEY_ESCAPE or code == KEY_ESCAPE):
 			cancel()
 			return true
+		# The hold key (HoldKey) is a modifier here too: down, the page waits for the key; alone it is no key.
+		if HoldKey.is_hold_key(k):
+			_held_modifier = 0
+			return true
 		# A modifier on its own: wait to see whether a key follows.
 		if k.pressed and KeyCodes.MODIFIER_CODES.has(code):
 			_held_modifier = code
@@ -82,16 +86,24 @@ func handle(event: InputEvent) -> bool:
 				accept(alone)
 			return true
 		_held_modifier = 0
-		var text := KeyCodes.event_text(event)
+		var text := KeyCodes.event_text(_read(event))
 		if text != "":
 			accept(text)
 		return true
 	if event is InputEventMouseButton:
-		var text := KeyCodes.event_text(event)
+		var text := KeyCodes.event_text(_read(event))
 		if text != "":
 			accept(text)
 			return true
 	return false
+
+
+## The event as the row being changed takes it: with a hold key (HoldKey.read()) the new key carries "Shift+" while that
+## key is down and a real Shift is left out, except on a row the game reads as it is, which keeps the real Shift.
+func _read(event: InputEvent) -> InputEvent:
+	if HoldKey.real_action(String(KeyMap.resolve(mode, action)[1])):
+		return event
+	return HoldKey.read(event)
 
 
 ## The new key is `text`. Set it, or show the clash warning.

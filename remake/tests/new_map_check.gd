@@ -7,8 +7,8 @@ extends Node
 ## the map start option.
 ## It tests all of that on
 ## the small made-up plan (tests/data/half_turn_plan.json) and checks that the
-## standard map is untouched; when the new map is the running map (the default: no --map, or --map=trace) it also tests the real new map in
-## the running match, every expectation worked out from the map's own file.
+## standard map is untouched; when the new map is the running map (the default: no --map, --map=trace, or an id that cannot be
+## used) it also tests the real new map in the running match, every expectation worked out from the map's own file.
 ##
 ## HOW IT WORKS: setup() takes the finished World; the first physics tick runs
 ## everything at once and quits. Nothing here waits (no await): a plan is made the
@@ -30,6 +30,7 @@ extends Node
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --map=trace --test=new_map_check
 ##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --map=standard --test=new_map_check
 ## With no --map the new map is the running map (the default), as with --map=trace; --map=standard runs on the standard map.
+## Any other id (--map=nosuch_map) must play the new map too and say so in one line.
 ## It needs no match time (it ends within seconds).
 ##
 ## HOW TO READ THE OUTPUT: one line per case, "PASS <label>" or "FAIL <label>
@@ -43,6 +44,17 @@ extends Node
 const PLAN_PATH := "res://tests/data/half_turn_plan.json"
 ## The new map's file.
 const TRACE_PATH := "res://data/maps/trace.json"
+## The header line of a recording made on the standard map: it has no map word.
+const OLD_HEADER_PATH := "res://tests/data/header_no_map.log"
+## The header line of a spectator's recording with a seed, the old rules, a hard level and a test switch.
+const SPECTATOR_HEADER_PATH := "res://tests/data/header_spectator.log"
+## The headings of the start screen's rows, top to bottom.
+const HEADINGS := ["DIFFICULTY", "TEAM", "WINGMEN", "COMPUTER", "PRACTICE"]
+## The words of the start screen's own texts (the team and practice rows) that say "map" and offer none.
+const MAP_SAID := ["of the map", "the real map"]
+## The settings of Game that use_remembered_hud() loads: a check that builds the start screen puts them back.
+const HUD_SETTINGS := ["return_flash", "minimap_pct", "win_odds", "speed_zoom", "pilot_follow", "ring_preset", "card_preset",
+		"practice_panel_open", "practice_frozen", "practice_no_cd", "ring_parts_off"]
 ## The script of the plan step, reached by name.
 const PLAN_STEP_SCRIPT := "res://scripts/world/map_builder_plan.gd"
 ## The script of the route step, reached by name.
@@ -57,8 +69,8 @@ const SETUP_SCRIPT := "res://scripts/world/world_setup.gd"
 const COVER_SCRIPT := "res://scripts/world/vision_cover.gd"
 ## The statics the plan's size and breakable keys add to the map facade.
 const STATICS := ["TURRET_SCALE", "POST_SCALE", "ROCKS_BREAKABLE"]
-## How many cases there are (N00 to N20), for the skipped count when nothing can run.
-const CASE_COUNT := 21
+## How many cases there are (N00 to N21), for the skipped count when nothing can run.
+const CASE_COUNT := 22
 
 ## The running match (set by setup()).
 var world: World
@@ -81,9 +93,9 @@ var _mp: Script
 var _d: Dictionary = {}
 ## The map option given at launch (null when none).
 var _opt: Variant = null
-## True when --map=trace is in play (the real map).
+## True when the launch line asks for anything but the standard map: the real map must be in play.
 var _real := false
-## The new map's file as read (empty when --map is not trace or the file is not there).
+## The new map's file as read (empty when the real map is not asked for or the file is not there).
 var _td: Dictionary = {}
 ## The plan that was in play when the check started (put back by _restore()).
 var _start_plan: Variant = null
@@ -124,7 +136,7 @@ func _run() -> void:
 	_ml = load(LAYOUT_SCRIPT)
 	_mp = load(PLAN_SCRIPT)
 	_opt = Game.opt("map")
-	_real = _opt != null and str(_opt) == "trace"
+	_real = _opt != null and not str(_opt) in ["", "standard"]
 	_start_plan = _ml.get("_plan")
 	_start_w = float(_ml.get("W"))
 	_start_sym = str(_ml.get("SYMMETRY"))
@@ -159,8 +171,8 @@ func _run() -> void:
 ## use_plan() and use_standard() with nothing that waits.
 func _run_cases() -> void:
 	_case("N01 option: when the standard map is asked for (no option, or --map=standard) the standard map is in play", _n01())
-	_case("N02 option: --map=trace puts the new map in play", _n02())
-	_case("N03 option: a bad id is refused with a reason and the standard map is used", _n03())
+	_case("N02 option: --map=trace, or an id that cannot be used, puts the new map in play", _n02())
+	_case("N03 option: a bad id gives a reason and the new map", _n03())
 	var loaded: Dictionary = _mp.call("load_file", PLAN_PATH)
 	var bad6: Array = []
 	var n06_skipped := false
@@ -189,12 +201,13 @@ func _run_cases() -> void:
 	_case("N06 links: each plan node with a gate has a road from its gate's inside point to its centre (straight, or through the node's via points on the real map), and each camp a straight one from the nearest inside point of its quad, in jungle_paths with their partners, the route graph reaches each from its entrance dot, and on the real map no level-1 route link has a rock in the way of the largest corvette", bad6)
 	_case("N07 cover: a rotated ellipse marks the cells whose centres lie inside the turned ellipse, and rot_deg 0 gives exactly the cells of the old axis-aligned test", _n07())
 	_case("N08 sizes: the turret and post radii are the base number times the plan's scale, and exactly the base number on the standard plan", _n08())
+	_case("N21 sizes: a plan with no scales reads 1 and 1", _n21())
 	_case("N09 rocks: with rocks_breakable false damage() changes nothing and with true it still destroys a rock", _n09())
 	_case("N11 removals: the faint holder fill of every site, the lane and node names and the dashed lane line are no longer drawn", _n11())
 	_case("N11b state rings: the world view draws the state ring of a building, contested or locked site, and no ring is drawn for any other state", _n11b())
 	_case("N12 the new map's numbers", _n12())
-	_case("N19 map pick: the start screen's MAP row sets exactly the launch option --map, New map gives the new map and Standard the standard map", _n19())
-	_case("N20 default map: a launch that names no map plays the new map, Standard stays a pick, and no MAP tooltip says the standard map is the default", _n20())
+	_case("N19 no map pick: the start screen has no MAP row, one Standard button (the computer's) and Game has no choose_map", _n19())
+	_case("N20 default map: a launch that names no map plays the new map, --map=standard stays a switch, and only a recording with no map word leaves the map unnamed", _n20())
 	_case("N13 restore: the plan that was in play at the start is in play again after the check", _n13())
 
 
@@ -302,7 +315,7 @@ func _n01() -> Array:
 	return bad
 
 
-## N02: --map=trace puts the new map in play (44,600 square, half-turn).
+## N02: --map=trace, or an id that cannot be used, puts the new map in play (44,600 square, half-turn).
 func _n02() -> Array:
 	if not _real:
 		return _skip_option("N02", "(--map=trace was not given)")
@@ -315,7 +328,8 @@ func _n02() -> Array:
 
 
 ## N03: the option reader answers null and an empty reason for an absent value, ""
-## and "standard"; the plan for an accepted id; null and a reason for a refused one.
+## and "standard"; the plan and its id for an accepted id; for a refused one the new
+## map's plan (44,600 square) and id "trace" with a reason.
 func _n03() -> Array:
 	if not _have_reader:
 		return _skip_missing("N03", "read_map_option")
@@ -325,14 +339,15 @@ func _n03() -> Array:
 		var r: Dictionary = ws.call("read_map_option", v)
 		if r.get("plan") != null or str(r.get("why", "x")) != "":
 			bad.append("%s did not give no plan and no reason: %s" % [str(v), str(r)])
-	for v: String in ["Bad Id", "no_such_map"]:
-		var r: Dictionary = ws.call("read_map_option", v)
-		if r.get("plan") != null or str(r.get("why", "")) == "":
-			bad.append("%s was not refused with a reason: %s" % [v, str(r)])
 	if FileAccess.file_exists(TRACE_PATH):
-		var r: Dictionary = ws.call("read_map_option", "trace")
-		if r.get("plan") == null or str(r.get("why", "x")) != "":
-			bad.append("trace was not accepted: %s" % str(r.get("why", "")))
+		for v: Variant in ["Bad Id", "no_such_map", "Trace", true]:
+			var r: Dictionary = ws.call("read_map_option", v)
+			var plan: Variant = r.get("plan")
+			if str(r.get("id", "")) != "trace" or str(r.get("why", "")) == "" or plan == null or plan.w != 44600.0 or plan.h != 44600.0:
+				bad.append("%s did not give the new map with a reason: %s" % [str(v), str(r)])
+		var t: Dictionary = ws.call("read_map_option", "trace")
+		if t.get("plan") == null or str(t.get("why", "x")) != "" or str(t.get("id", "")) != "trace":
+			bad.append("trace was not accepted: %s" % str(t))
 	else:
 		_skip_part_option("N03 (the trace file part)", "(data/maps/trace.json is not in the tree yet)")
 	return bad
@@ -920,7 +935,8 @@ func _n08() -> Array:
 		return _skip_missing("N08", "TURRET_SCALE, POST_SCALE or ROCKS_BREAKABLE")
 	var bad: Array = []
 	var d := _plan_copy()
-	d["scales"] = {"turret": 2000, "post": 3000}
+	# (Sizes neither map has, so that a value left over from the map in play cannot pass.)
+	d["scales"] = {"turret": 1500, "post": 2500}
 	var r: Dictionary = _mp.call("from_dict", d)
 	if not bool(r["ok"]):
 		bad.append("the plan with scales was refused: " + str(r["why"]))
@@ -930,8 +946,8 @@ func _n08() -> Array:
 		var ts: Variant = _ml.get("TURRET_SCALE")
 		var ps: Variant = _ml.get("POST_SCALE")
 		_restore()
-		if ts != 2.0 or ps != 3.0:
-			bad.append("the scales read %s and %s, want 2 and 3" % [ts, ps])
+		if ts != 1.5 or ps != 2.5:
+			bad.append("the scales read %s and %s, want 1.5 and 2.5" % [ts, ps])
 	# What the running match should have: 1 and 1 on the standard map, the file's on the new map.
 	var want_t := 1.0
 	var want_p := 1.0
@@ -990,6 +1006,25 @@ func _n09() -> Array:
 	if not destroyed:
 		bad.append("a breakable rock survived 1e9 damage")
 	return bad
+
+
+## N21: a plan that leaves "scales" out reads 1 and 1. The new map's own file writes its scales, so the test plan stands in.
+func _n21() -> Array:
+	if not _have_statics:
+		return _skip_missing("N21", "TURRET_SCALE, POST_SCALE or ROCKS_BREAKABLE")
+	var d := _plan_copy()
+	d.erase("scales")
+	var r: Dictionary = _mp.call("from_dict", d)
+	if not bool(r["ok"]):
+		return ["the plan without scales was refused: " + str(r["why"])]
+	# Nothing waits between use_plan() and _restore().
+	_ml.call("use_plan", r["plan"])
+	var ts: Variant = _ml.get("TURRET_SCALE")
+	var ps: Variant = _ml.get("POST_SCALE")
+	_restore()
+	if ts != 1.0 or ps != 1.0:
+		return ["the scales read %s and %s, want 1 and 1" % [ts, ps]]
+	return []
 
 
 ## N10: on a map with written rocks a cell under a rock is not open lane; the
@@ -1221,103 +1256,61 @@ func _n12() -> Array:
 	return bad
 
 
-## N19: the start screen's map pick sets exactly the launch option --map. The MAP row is built alone
-## (StartScreen._build_map() on a StartScreen that is not in the scene, as admiral_profile_ui_check builds
-## the COMPUTER row). At the start the pressed button matches the launch line (New map without --map or with --map=trace, Standard
-## with --map=standard). New map puts "trace" into Game.options["map"], the value --map=trace gives, and
-## that option read as WorldSetup.build() reads it gives the 44,600 half-turn map; Standard takes the option
-## away (WorldSetup reads no option as the standard map, as it reads --map=standard), and gives the 40,000 mirror map. The option and the plan in play are put
-## back. The new code is reached by name, so a tree without it fails here by assertion.
+## N19: the start screen offers no map. The screen is added to the tree as a run would (its _ready() builds every row) and
+## every node under it is read, hidden ones too: no "MAP" label, no button that names a map, and one "Standard" button, the
+## COMPUTER row's (the computer Admiral's profile). The rows with a heading are exactly the ones in HEADINGS, so a map row
+## under other words is seen too. Game has no choose_map. The screen reads no remembered pick of this computer here (each
+## is marked settled first) and the HUD settings it reads all the same are put back.
 func _n19() -> Array:
 	var bad: Array = []
-	if not Game.has_method("choose_map"):
-		bad.append("Game has no choose_map")
-	var screen := StartScreen.new()
-	if not screen.has_method("_build_map"):
-		bad.append("StartScreen has no _build_map")
-	if not bad.is_empty():
-		screen.free()
-		return bad
-	if not FileAccess.file_exists(TRACE_PATH):
-		screen.free()
-		return _skip_option("N19", "(data/maps/trace.json is not in the tree)")
-	var had: bool = Game.options.has("map")
-	var old: Variant = Game.options.get("map")
-	var col := VBoxContainer.new()
-	screen.call("_build_map", col, 0)
-	var buttons: Dictionary = screen.get("_map_buttons")
-	if buttons.keys() != ["standard", "trace"]:
-		bad.append("the buttons are %s, want standard and trace" % str(buttons.keys()))
-	else:
-		var want_start: Array = ["trace"] if _real else ["standard"]
-		if _pressed_maps(buttons) != want_start:
-			bad.append("at the start %s is pressed, want %s" % [str(_pressed_maps(buttons)), str(want_start)])
-		(buttons["trace"] as Button).pressed.emit()
-		if str(Game.options.get("map", "<none>")) != "trace":
-			bad.append("New map set the option to %s, want trace" % str(Game.options.get("map", "<none>")))
-		if _pressed_maps(buttons) != ["trace"]:
-			bad.append("after New map %s is pressed" % str(_pressed_maps(buttons)))
-		var got_new: Array = _map_from_option()
-		if got_new != [44600.0, "half_turn"]:
-			bad.append("with New map the option gives %s, want [44600, half_turn]" % str(got_new))
-		(buttons["standard"] as Button).pressed.emit()
-		if Game.options.has("map"):
-			bad.append("Standard left the option %s, want no option" % str(Game.options["map"]))
-		if _pressed_maps(buttons) != ["standard"]:
-			bad.append("after Standard %s is pressed" % str(_pressed_maps(buttons)))
-		var got_std: Array = _map_from_option()
-		if got_std != [40000.0, "mirror"]:
-			bad.append("with Standard the option gives %s, want [40000, mirror]" % str(got_std))
-	if had:
-		Game.options["map"] = old
-	else:
-		Game.options.erase("map")
-	col.free()
+	if Game.has_method("choose_map"):
+		bad.append("Game has a choose_map")
+	var settled := ["_difficulty_open", "_team_open", "_unlock_open", "_fog_off_open", "_test_wing_open", "_cpu_wings_open", "_keys_open"]
+	var keep := {}
+	for name_: String in settled + HUD_SETTINGS:
+		keep[name_] = Game.get(name_)
+	for name_: String in settled:
+		Game.set(name_, false)
+	var screen: StartScreen = (load("res://scenes/ui/start_screen.tscn") as PackedScene).instantiate()
+	add_child(screen)
+	var standard: Array = []
+	for n: Node in screen.find_children("*", "", true, false):
+		if n is Label and (n as Label).text == "MAP":
+			bad.append("there is a MAP label")
+		if n is Button:
+			var text: String = (n as Button).text
+			if text == "Standard":
+				standard.append(n)
+			elif text.contains("Halcyon Trace"):
+				bad.append("there is a MAP button: " + text)
+	var profiles: Dictionary = screen.get("_profile_buttons")
+	if standard.size() != 1 or standard[0] != profiles.get("standard"):
+		bad.append("%d buttons read Standard, want one, the COMPUTER row's" % standard.size())
+	var headings := []
+	for row: Node in screen.get_node("Scroll/Center/Card/Col").get_children():
+		if row is HBoxContainer and row.get_child_count() > 0 and row.get_child(0) is Label:
+			headings.append((row.get_child(0) as Label).text)
+	if headings != HEADINGS:
+		bad.append("the row headings are %s, want %s" % [str(headings), str(HEADINGS)])
 	screen.free()
+	for name_: String in keep:
+		Game.set(name_, keep[name_])
 	return bad
 
 
-## The map the launch option gives as WorldSetup.build() reads it (world_setup.gd step 2): [W, SYMMETRY] of
-## the plan made active from read_map_option(Game.opt("map")), the standard plan when it gives none. The plan
-## in play at the start is put back before it returns; nothing waits in between.
-func _map_from_option() -> Array:
-	var ws: Script = load(SETUP_SCRIPT)
-	var r: Dictionary = ws.call("read_map_option", Game.opt("map"))
-	if r.get("plan") != null:
-		_ml.call("use_plan", r["plan"])
-	else:
-		_ml.call("use_standard")
-	var out: Array = [float(_ml.get("W")), str(_ml.get("SYMMETRY"))]
-	_restore()
-	return out
-
-
-## The map ids whose MAP row button shows pressed.
-func _pressed_maps(buttons: Dictionary) -> Array:
-	var out: Array = []
-	for map_id: String in buttons:
-		if (buttons[map_id] as Button).button_pressed:
-			out.append(map_id)
-	return out
-
-
-## N20: the default map. A launch that names no map and is no --replay plays the new map (Game.fill_default_map()); a
-## launch that names one (--map=standard too) keeps it; a --replay takes its map from its log, so a recording with no map
-## word still plays the standard map. Tried on made-up options (each result read as WorldSetup.build() reads it, the plan
-## in play put back); then, when the launch line of this run names no map and no replay, on the running match itself (the
-## option and the map in play). The words of the two MAP row tooltips must no longer say that a launch starts on the
-## standard map. The new code is reached by name, so a tree without it fails here by assertion. Four rules of the default
-## are read here as well (the lead's ruling, STOP lines S7 to S10 of the brief): an absent option still plays the standard
-## map; the one call of fill_default_map stands in _parse_options after the ReplayOptions.fill call; no other code of
-## res://scripts names the default; choosing Standard leaves no key and choosing New map sets trace.
+## N20: the default map. A launch that names no map plays the new map (Game.fill_default_map()), and so does an empty
+## --map=, a bare --replay and a --replay of a file that cannot be read; a launch that names a map (--map=standard too)
+## keeps it; a --replay of a recording with no map word (an old one) leaves the map unnamed, which plays the standard map.
+## Tried on made-up options (each result read as WorldSetup.build() reads it, the plan in play put back); then, when the
+## launch line of this run names no map and no replay, on the running match itself (the option and the map in play).
+## The new code is reached by name, so a tree without it fails here by assertion. Three rules of the default are read
+## here as well: an absent option still plays the standard map; the one call of fill_default_map stands in _parse_options
+## after the ReplayOptions.fill call, and no other code of res://scripts names the default; a refused recording leaves a
+## normal match behind it (Game.forget_replay()).
 func _n20() -> Array:
 	var bad: Array = []
 	if not FileAccess.file_exists(TRACE_PATH):
 		return _skip_option("N20", "(data/maps/trace.json is not in the tree)")
-	for map_id: String in StartScreen.MAP_TIPS:
-		var tip: String = String(StartScreen.MAP_TIPS[map_id])
-		if tip.contains("starts on the standard map") or tip.contains("unless you pick New map"):
-			bad.append("the %s tooltip still names the standard map as the default: %s" % [map_id, tip])
 	if not Game.has_method("fill_default_map"):
 		bad.append("Game has no fill_default_map")
 	else:
@@ -1325,7 +1318,10 @@ func _n20() -> Array:
 			["no option", {}, "trace", [44600.0, "half_turn"]],
 			["--map=standard", {"map": "standard"}, "standard", [40000.0, "mirror"]],
 			["--map=trace", {"map": "trace"}, "trace", [44600.0, "half_turn"]],
-			["--replay", {"replay": "recording.log"}, "<none>", [40000.0, "mirror"]],
+			["an empty --map=", {"map": ""}, "trace", [44600.0, "half_turn"]],
+			["a bare --replay", {"replay": true}, "trace", [44600.0, "half_turn"]],
+			["--replay of a file that is not there", {"replay": "no_such.log"}, "trace", [44600.0, "half_turn"]],
+			["--replay of a recording with no map word", {"replay": OLD_HEADER_PATH}, "<none>", [40000.0, "mirror"]],
 		]
 		for c: Array in cases:
 			var given: Dictionary = c[1]
@@ -1340,7 +1336,8 @@ func _n20() -> Array:
 	var got_null: Array = _map_of(null)
 	if got_null != [40000.0, "mirror"]:
 		bad.append("an absent option plays %s, want [40000.0, mirror] (the standard map): the default is a value in Game.options, never a change of what no option means" % str(got_null))
-	bad.append_array(_n20_pick())
+	bad.append_array(_n20_forget())
+	bad.append_array(_n20_ended())
 	var named := false
 	for a: String in OS.get_cmdline_user_args():
 		if a.get_slice("=", 0) in ["--map", "--replay"]:
@@ -1385,9 +1382,19 @@ func _code_lines(path: String) -> PackedStringArray:
 ## The source rules of the default (STOP lines S8 and S9 of the brief), read as text from the files, nothing written: the
 ## one call of fill_default_map stands in _parse_options after its ReplayOptions.fill call, and no code line of any other
 ## script under res://scripts names the default, so it is never set at match start, in WorldSetup.build or in a start
-## screen's ready function.
+## screen's ready function. And the start screen's code offers no map under any words: it says "map" only in the phrases
+## of MAP_SAID.
 func _n20_source() -> Array:
 	var bad: Array = []
+	var said: Array = []
+	for line: String in _code_lines("res://scripts/ui/start_screen.gd"):
+		var rest: String = line.to_lower()
+		for phrase: String in MAP_SAID:
+			rest = rest.replace(phrase, "")
+		if rest.contains("map"):
+			said.append(line.strip_edges().left(90))
+	if not said.is_empty():
+		bad.append("start_screen.gd's code names a map: %s" % str(said))
 	var game: PackedStringArray = _code_lines("res://scripts/autoload/game.gd")
 	var in_parse := false
 	var calls := 0
@@ -1428,22 +1435,121 @@ func _scan_scripts(dir_path: String, hits: Array) -> void:
 		_scan_scripts(dir_path.path_join(d), hits)
 
 
-## The pick rules (STOP line S10): choosing New map puts trace into the option; choosing Standard leaves no key at all (the
-## default never makes "standard" an entry). The option is put back as it was.
-func _n20_pick() -> Array:
+## A refused recording (Game.forget_replay()): with no map named, or an empty one, the next match gets the new map; a
+## map that is named stays. The options and the "auto came from --replay" flag are put back as they were.
+func _n20_forget() -> Array:
 	var bad: Array = []
-	var had: bool = Game.options.has("map")
-	var old: Variant = Game.options.get("map")
-	Game.choose_map("trace")
-	if str(Game.options.get("map", "<none>")) != "trace":
-		bad.append("choosing New map gave the option %s, want trace" % str(Game.options.get("map", "<none>")))
-	Game.choose_map("standard")
-	if Game.options.has("map"):
-		bad.append("choosing Standard left the option map = %s, want no key" % str(Game.options["map"]))
-	if had:
-		Game.options["map"] = old
-	else:
+	var old_options: Dictionary = Game.options.duplicate()
+	var old_auto: bool = Game.replay_set_auto
+	for c: Array in [["no map", {}, "trace"], ["an empty map", {"map": ""}, "trace"], ["--map=standard", {"map": "standard"}, "standard"]]:
 		Game.options.erase("map")
+		Game.options.merge(c[1], true)
+		Game.options["replay"] = "no_such.log"
+		Game.replay_set_auto = false
+		Game.forget_replay()
+		var got: String = str(Game.options.get("map", "<none>"))
+		if got != str(c[2]) or Game.options.has("replay"):
+			bad.append("a refused recording with %s left the option %s, want %s and no replay" % [str(c[0]), got, str(c[2])])
+	Game.options.clear()
+	Game.options.merge(old_options)
+	Game.replay_set_auto = old_auto
+	return bad
+
+
+## A recording that has played to its end in a window (OrderQueue.stop_replay_if_due(), taken the window's way): the run's
+## next match does not read it and, with no map named, plays the new map. The running match stops a made-up recording that
+## is over at once; this run ends right after its checks, so only the options, the flag and the pause are put back.
+func _n20_ended() -> Array:
+	var bad: Array = []
+	var old_options: Dictionary = Game.options.duplicate()
+	var old_auto: bool = Game.replay_set_auto
+	var q: OrderQueue = world.orders
+	Game.options.erase("map")
+	Game.options["replay"] = "no_such.log"
+	Game.replay_set_auto = false
+	var player := ReplayPlayer.new()
+	player.data = {"hashes": {}, "controls": [], "commands": []}
+	player.until = 0.0
+	q.replay = player
+	q.replaying = true
+	var stopped: bool = q.call("stop_replay_if_due", true)
+	get_tree().paused = false
+	var got: String = str(Game.options.get("map", "<none>"))
+	if not stopped or got != "trace" or Game.options.has("replay"):
+		bad.append("a recording ended in a window: stopped %s, the option %s and replay %s left, want true, trace and no replay" % [stopped, got, Game.options.has("replay")])
+	q.replay = null
+	q.replaying = false
+	Game.options.clear()
+	Game.options.merge(old_options)
+	Game.replay_set_auto = old_auto
+	bad.append_array(_n20_next_match())
+	return bad
+
+
+## A spectator's recording with a seed, the old rules, a hard level and a test switch, read as a launch reads it and then
+## ended in a window: the match that played it goes on under its rules, and the next match is built from what was typed
+## (no --all-ai, no seed, the standard rules). main.gd's _ready() must ask for that before it reads any option. The new
+## code is reached by name, so a tree without it fails here by assertion. Every touched value is put back.
+func _n20_next_match() -> Array:
+	var bad: Array = []
+	var old_options: Dictionary = Game.options.duplicate()
+	var old_auto: bool = Game.replay_set_auto
+	var old_variants: Dictionary = Game.variants.duplicate()
+	var old_preset: String = Game.preset
+	var old_difficulty: String = Game.difficulty
+	Game.options.clear()
+	Game.options["replay"] = SPECTATOR_HEADER_PATH
+	var typed: Dictionary = Game.options.duplicate()
+	var rules: Dictionary = ReplayOptions.fill(Game.options)
+	if Game.has_method("keep_typed_options"):
+		Game.call("keep_typed_options", typed)
+	Game.variants = rules.duplicate()
+	Game.preset = "none"
+	Game.difficulty = "hard"
+	if not Game.options.has("all-ai") or str(Game.options.get("seed", "")) != "4242" or str(rules.get("buy_repeat", "")) != "off":
+		bad.append("setup: the spectator recording filled %s, rules %s" % [Game.options, rules])
+	var q: OrderQueue = world.orders
+	var player := ReplayPlayer.new()
+	player.data = {"hashes": {}, "controls": [], "commands": []}
+	player.until = 0.0
+	q.set("_replay_stopped", false)
+	q.replay = player
+	q.replaying = true
+	var stopped: bool = q.call("stop_replay_if_due", true)
+	get_tree().paused = false
+	if not stopped or Game.options.has("replay"):
+		bad.append("the spectator recording did not end: stopped %s, replay %s" % [stopped, Game.options.has("replay")])
+	if Game.variants != rules:
+		bad.append("the match that played the recording lost its rules when it stopped")
+	if Game.has_method("restore_typed_options"):
+		Game.call("restore_typed_options")
+	for key: String in ["all-ai", "seed", "bot", "auto", "no-jungle", "preset", "difficulty"]:
+		if Game.options.has(key):
+			bad.append("after a recording the next match still has --%s" % key)
+	if str(Game.options.get("map", "<none>")) != "trace":
+		bad.append("after a recording the next match plays the map %s, want trace" % Game.options.get("map", "<none>"))
+	for key: String in ["damage_model", "order_hold", "buy_repeat"]:
+		if str(Game.variants.get(key, "<none>")) == "off":
+			bad.append("after a recording the next match has the rule %s off" % key)
+	if Game.preset != CouncilPresets.STANDARD or Game.difficulty != Difficulty.DEFAULT:
+		bad.append("after a recording the next match has preset '%s' and difficulty '%s'" % [Game.preset, Game.difficulty])
+	var in_ready := false
+	var asked := false
+	for line: String in _code_lines("res://scripts/main.gd"):
+		if line.begins_with("func "):
+			in_ready = line.begins_with("func _ready(")
+		if in_ready and line.contains("Game.restore_typed_options()"):
+			asked = true
+	if not asked:
+		bad.append("main.gd's _ready() does not call Game.restore_typed_options()")
+	q.replay = null
+	q.replaying = false
+	Game.options.clear()
+	Game.options.merge(old_options)
+	Game.replay_set_auto = old_auto
+	Game.variants = old_variants
+	Game.preset = old_preset
+	Game.difficulty = old_difficulty
 	return bad
 
 

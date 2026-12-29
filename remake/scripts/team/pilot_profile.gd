@@ -54,6 +54,12 @@ var inventory: Array = []
 var hull_id := ""
 ## The modules fitted to that hull (at most 2, Modules.MAX_PER_SHIP).
 var modules: Array[String] = []
+## With the switch kept_parts on, the parts this pilot paid for, by ship size: size -> {"owned", "order"} (KeptParts).
+## Empty with the switch off.
+var kept := {}
+## Each buy, sale and undo of that store as it was made: {"part", "kind": "bought" or "sold", "credits"}. The game never
+## reads it and no fingerprint holds it; tests/ai_packet.gd does.
+var kept_log: Array = []
 ## What the pilot is doing: "docked" (in the hangar), "spooling" (waiting
 ## for a hyperspace launch), "flying" or "dead".
 var state := "docked"
@@ -313,19 +319,22 @@ func buy_kit() -> String:
 	return shop.buy_kit()
 
 
-## Sell slot `i` (or throw away its kits) for Rules.SELL_BACK (half) of
-## its price. The real code is PilotProfileShop.sell_slot().
-func sell_slot(i: int) -> void:
-	shop.sell_slot(i)
+## Sell slot `i` (all its kits, or with `one` a single one) for Rules.SELL_BACK
+## (half) of its price. The real code is PilotProfileShop.sell_slot().
+func sell_slot(i: int, one: bool = false) -> void:
+	shop.sell_slot(i, one)
 
 
 # --- hull and modules for the next launch --------------------------------------------
 
 ## What the next-launch hull and its modules cost in all, in credits (0
-## with no hull). PilotShopping uses it to work out a trade-in.
+## with no hull). PilotShopping uses it to work out a trade-in. With the switch
+## kept_parts on, the hull's price alone: the parts stay with the pilot.
 func hull_value() -> float:
 	if hull_id == "":
 		return 0.0
+	if KeptParts.on(team):
+		return float(Ships.HULLS[hull_id]["price"])
 	return Fit.value(Fit.build_from_modules(hull_id, modules))
 
 
@@ -355,7 +364,9 @@ func module_blocker(id: String) -> String:
 	return shop.module_blocker(id)
 
 
-## Fit module `id`, or sell it back for 40% if it is already fitted.
+## Fit module `id`, or sell it back for 40% if it is already fitted (the shop's
+## own rule: with the switch hangar_ledger on, the person's hangar sells through
+## the ledger in HumanCmd instead).
 ## Returns "" or why not. The real code is PilotProfileShop.toggle_module().
 func toggle_module(id: String) -> String:
 	return shop.toggle_module(id)

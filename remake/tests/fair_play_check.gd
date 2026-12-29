@@ -188,9 +188,12 @@ func _physics_process(_delta: float) -> void:
 		get_tree().create_timer(0.3).timeout.connect(func() -> void: get_tree().quit())
 
 
-## Count one check; print a FAIL line when it did not hold.
+## Count one check; print a PASS line, or a FAIL line when it did not hold. In a PASS line " | " stands
+## before the detail.
 func _check(what: String, ok: bool, detail: String = "") -> void:
-	if not ok:
+	if ok:
+		print("fair_play: PASS %s%s" % [what, (" | " + detail) if detail != "" else ""])
+	else:
 		_fail(what + (("  (" + detail + ")") if detail != "" else ""))
 
 

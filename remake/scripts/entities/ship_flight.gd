@@ -52,6 +52,8 @@ const AUTO_BOOST_TURN := 0.2
 ## The boost never starts or goes on by itself when this tick's payment would leave less than this share of the battery,
 ## so a full-grown hit on the shields still fits in it (a DRAFT number for the designer). The key still boosts.
 const AUTO_BOOST_ENERGY := 0.35
+## With energy pools: the seconds of boost by the key that a boost starting by itself leaves in the engines' pool.
+const ESCAPE_BOOST_SECS := 2.0
 ## After a drift ends no boost works for this many seconds. Nothing pushes the ship when a drift ends.
 const DRIFT_NO_BOOST := 0.6
 
@@ -76,11 +78,11 @@ static func _drift_mul(ship: Ship, c: ShipControls, dt: float, run: bool, speed:
 		return 0.0
 	var row: Dictionary = Handling.row(ship.hull_id)
 	var base: float = float(row.get("drift_turn", 0.0))
-	if base <= 0.0 or not ship.can_boost or ship.systems_off() or ship.energy.value <= DRIFT_MIN_ENERGY:
+	if base <= 0.0 or not ship.can_boost or ship.systems_off() or ship.engine_energy().value <= DRIFT_MIN_ENERGY:
 		return 0.0
 	if speed < drift_floor(ship):
 		return 0.0
-	if not ship.energy.spend(float(row.get("drift_drain", 0.0)) * dt):
+	if not ship.engine_energy().spend(float(row.get("drift_drain", 0.0)) * dt):
 		return 0.0
 	# A drive that raises turning and drift does not raise them twice: the drift takes the larger of the two (ship.f_turn
 	# already holds the turning bonus).
@@ -107,11 +109,42 @@ static func boost_asked(ship: Ship, c: ShipControls, dt: float) -> bool:
 	# A computer's ship boosts by itself only where its pilot's own limits allow (PilotFlight.boost_room()).
 	var barred: bool = c.auto_ok <= 0 and ship.flown_by_computer
 	var straight := not barred and not ship.systems_off() and not ship.run_locked() and ship.drift_wait_t <= 0.0005 \
-		and ship.energy.value - ship.f_boost_drain * dt >= AUTO_BOOST_ENERGY * ship.energy.max_value \
+		and _auto_boost_room(ship, dt) \
 		and ship.velocity.dot(Vector2.from_angle(ship.rotation)) >= AUTO_BOOST_SPEED * ship.f_max \
 		and absf(Util.ang_diff(ship.boost_rot, ship.rotation)) <= AUTO_BOOST_TURN
 	ship.straight_t = ship.straight_t + dt if straight else 0.0
 	return c.boost or ship.straight_t >= AUTO_BOOST_SECS - 0.0005
+
+
+## Is there room for a boost that starts or goes on by itself? With the energy pools off: this tick's payment leaves
+## AUTO_BOOST_ENERGY of the battery. With pools: the MAIN pool is above EnergyPoolRules.AUTO_BOOST_KEEP of its size, no
+## Vent runs (the engines' pool is not fed then) and the engines' own pool stays above its escape reserve (escape_kept();
+## a pipe that brings less than the boost takes runs that pool down while the main pool is still well filled).
+static func _auto_boost_room(ship: Ship, dt: float) -> bool:
+	if ship.pools == null:
+		return ship.energy.value - ship.f_boost_drain * dt >= AUTO_BOOST_ENERGY * ship.energy.max_value
+	var main := ship.pools.main
+	return not ship.pools.venting and main.mp > roundi(EnergyPoolRules.AUTO_BOOST_KEEP * main.cap_mp) and escape_kept(ship, dt)
+
+
+## With energy pools: is the engines' pool above its escape reserve after this tick's payment? The reserve is what a boost
+## by the key needs to run ESCAPE_BOOST_SECS while the main pool feeds the pipe: the 2 points a boosting tick asks for
+## (fly()), and what the boost takes above what the pipe brings in that time.
+static func escape_kept(ship: Ship, dt: float) -> bool:
+	var pipe := ship.pools.reactor_ms * int(EnergyPoolRules.PIPE_PM[ship.pools.prio[EnergyPoolRules.ENGINES]]) / 1000000.0
+	var reserve := 2.0 + ESCAPE_BOOST_SECS * maxf(0.0, ship.f_boost_drain - pipe)
+	return ship.pools.engines.value - ship.f_boost_drain * dt >= reserve
+
+
+## With energy pools full thrust costs energy: pay this tick's forward key at `forward` from the engines' pool. During a
+## boost nothing is paid here (the boost's price holds the thrust). Returns the shares of its own forward push (x) and
+## top speed (y) the ship gets: (1, 1) with the pools off, during a boost and with no forward key. Braking, side thrust
+## and turning cost nothing and are never weakened.
+static func pay_thrust(ship: Ship, forward: float) -> Vector2:
+	if ship.pools == null or ship.boosting or forward <= 0.0:
+		return Vector2.ONE
+	ship.pools.pay_thrust(forward)
+	return Vector2(ship.pools.push_factor(), ship.pools.speed_factor())
 
 
 ## Steer and thrust for one tick of `dt` seconds, following ship.controls.
@@ -174,8 +207,8 @@ static func fly(ship: Ship, dt: float) -> void:
 	var f := Vector2.from_angle(rot)
 	var port := Vector2(sin(rot), -cos(rot))
 	var asked := boost_asked(ship, c, dt)
-	ship.boosting = asked and ship.drift_wait_t <= 0.0005 and ship.can_boost and c.forward > 0.2 and ship.energy.value > 2.0 and not ship.systems_off()
-	if ship.boosting and not ship.energy.spend(ship.f_boost_drain * dt):
+	ship.boosting = asked and ship.drift_wait_t <= 0.0005 and ship.can_boost and c.forward > 0.2 and ship.engine_energy().value > 2.0 and not ship.systems_off()
+	if ship.boosting and not ship.engine_energy().spend(ship.f_boost_drain * dt):
 		ship.boosting = false
 	# A boost that could not be paid (or had no booster) starts the straight run again, so it does not flicker.
 	if asked and not ship.boosting:
@@ -183,8 +216,13 @@ static func fly(ship: Ship, dt: float) -> void:
 	# The wait after a drift counts down after the boost's check, so exactly DRIFT_NO_BOOST goes without one (36 ticks).
 	if drift <= 0.0:
 		ship.drift_wait_t = maxf(0.0, ship.drift_wait_t - dt)
-	var main := ship.f_accel * (ship.f_boost_mul if ship.boosting else 1.0)
+	# (With energy pools the forward key is paid here; a drift has cut the engine and pays nothing.)
+	var thrust := pay_thrust(ship, 0.0 if drift > 0.0 else c.forward)
+	var main := ship.f_accel * (ship.f_boost_mul if ship.boosting else 1.0) * thrust.x * ship.engine_gain()
 	var cap := ship.f_max * (ship.f_boost_cap if ship.boosting else 1.0)
+	# The top speed the engines can push to. Above it (a drained ship that was faster) nothing brakes the ship: the pull
+	# back in step 4 is toward the whole cap, so it loses speed only as a coasting ship does.
+	var reach := cap * thrust.y
 
 	# Step 3: add up the engine pushes (acc). Forward uses the main engine,
 	# backward the weaker reverse thrusters.
@@ -204,7 +242,7 @@ static func fly(ship: Ship, dt: float) -> void:
 		acc += f * ship.f_reverse * push
 	# At or past the cap the main engine can still turn the velocity vector
 	# but can't add speed along it (v1 fix: W alone never settles over cap).
-	if sp0 >= cap and sp0 > 0.0:
+	if sp0 >= reach and sp0 > 0.0:
 		var along := acc.dot(vel) / sp0
 		if along > 0.0:
 			acc -= vel / sp0 * along

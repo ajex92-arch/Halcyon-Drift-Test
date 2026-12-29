@@ -215,9 +215,9 @@ func _entry(kind: String, ids: Array[int], info: Dictionary, picked: Array[int],
 	var label := str(Ships.HULLS[main]["label"]) if Ships.HULLS.has(main) else tag
 	var tip := ""
 	if kind == "group":
-		tip = "Group %s: %s, %d of %d ships. Click selects it, Shift+click adds your selection to it, double-click selects it and centres the camera. The group's key held down opens this list." % [key, RtsSquadOrders.squads_word(ids.size()), alive, bought]
+		tip = HoldKey.words("Group %s: %s, %d of %d ships. Click selects it, Shift+click adds your selection to it, double-click selects it and centres the camera. The group's key held down opens this list.") % [key, RtsSquadOrders.squads_word(ids.size()), alive, bought]
 	else:
-		tip = "%s squadrons in no group: %s, %d of %d ships. Click selects them, Shift+click adds them to the selection, double-click selects them and centres the camera." % [label, RtsSquadOrders.squads_word(ids.size()), alive, bought]
+		tip = HoldKey.words("%s squadrons in no group: %s, %d of %d ships. Click selects them, Shift+click adds them to the selection, double-click selects them and centres the camera.") % [label, RtsSquadOrders.squads_word(ids.size()), alive, bought]
 	# The win-odds mark (the option, off by default): "" when it is off or no enemy ship is in sight near the squadrons.
 	var odds := ""
 	if Game.win_odds and not ids.is_empty():
@@ -430,7 +430,7 @@ func _process(dt: float) -> void:
 
 ## The group card whose key is held down now (no Ctrl or Shift: those set and add), or null.
 func _held_card() -> ArmyCard:
-	if Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT):
+	if Input.is_key_pressed(KEY_CTRL) or HoldKey.shift_held():
 		return null
 	for c in _shown:
 		if c.kind == "group":
@@ -488,7 +488,7 @@ static func detail_label(how: String, key: String) -> String:
 		"set":
 			return "Set to selection" if key == "" else "Ctrl+%s  Set to selection" % key
 		"add":
-			return "Add selection" if key == "" else "Shift+%s  Add selection" % key
+			return "Add selection" if key == "" else HoldKey.words("Shift+%s  Add selection") % key
 	return "Remove selection"
 
 

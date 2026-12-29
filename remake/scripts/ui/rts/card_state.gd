@@ -20,6 +20,10 @@ extends RefCounted
 ## The snapshot of cell `id` of page `page_id`: {state, name, sub, key, digit, count, tip, share, short, picked}.
 static func snapshot(card: CommandCard, page_id: String, id: String) -> Dictionary:
 	var rec := CardPages.cell(page_id, id)
+	# A cell's tip that names Shift names the hold key while one is on (HoldKey).
+	if HoldKey.on():
+		rec = rec.duplicate()
+		rec["tip"] = HoldKey.words(str(rec["tip"]))
 	var row := str(rec.get("row", ""))
 	var d := {"state": "ready", "name": str(rec["name"]), "sub": "", "key": KeyMap.first_key("home", row) if row != "" else "",
 		"digit": "", "count": "", "tip": str(rec["tip"]), "share": 1.0, "short": 0.0, "picked": false}
@@ -30,6 +34,14 @@ static func snapshot(card: CommandCard, page_id: String, id: String) -> Dictiona
 			_build(card, id, d)
 		"base":
 			_base(card, id, d)
+	# In flight the card takes only Research and the hull digits, and only with the command view up
+	# (CommandView.key()): a cell it would not take shows no key.
+	if card.view.flying():
+		var up := card.view.world.mode3()
+		if not (up and page_id == "base" and id == "research"):
+			d["key"] = ""
+		if not up:
+			d["digit"] = ""
 	if str(d["key"]) != "" and str(d["sub"]) != "once built":
 		d["tip"] = "%s (%s)" % [d["tip"], d["key"]]
 	return d

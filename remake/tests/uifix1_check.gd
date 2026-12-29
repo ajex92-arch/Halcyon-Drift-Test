@@ -4,8 +4,9 @@ extends Node
 ## a, i, x, l docked, then launches and runs w and t. A member that may not be there is reached by get, call and
 ## has_method. Each group prints one REACHED line from the match. It writes no user file.
 ## HOW TO RUN IT: godot --headless --path remake --fixed-fps 60 -- --auto --seed=7 --force-hud --test=uifix1_check, with
-## --role=pilot --test-wing, or with --role=admiral --bot=input --no-pilots --no-admiral-ai --map=standard.
-## HOW TO READ THE OUTPUT: "uifix1_check: FAIL <case> <what>", then "uifix1_check: N checks, K failures".
+## --role=pilot --test-wing, or with --role=admiral --bot=input --no-pilots --no-admiral-ai --map=trace.
+## HOW TO READ THE OUTPUT: one line per case, "uifix1_check: PASS <case> | <what>" or "uifix1_check: FAIL <case> <what>",
+## then "uifix1_check: N checks, K failures".
 ## WHO USES IT: main.gd loads it for --test=uifix1_check.
 ## The window size every case is run at.
 const WINDOW := Vector2i(1280, 720)
@@ -51,10 +52,14 @@ func _process(_dt: float) -> void:
 	if world != null and Time.get_ticks_msec() - _t0 > 300000:
 		print("uifix1_check: FAIL timeout")
 		get_tree().quit()
-## Count one case, print its line when it fails, and take its orders out of the queue.
+## Count one case, print its PASS or FAIL line (the first word of `what` is the case's id), and take its
+## orders out of the queue.
 func _expect(ok: bool, what: String) -> void:
 	checks += 1
-	if not ok:
+	if ok:
+		var id := what.get_slice(" ", 0)
+		print("uifix1_check: PASS %s | %s" % [id, what.substr(id.length() + 1)])
+	else:
 		fails += 1
 		print("uifix1_check: FAIL %s" % what)
 	_unqueue(_since)

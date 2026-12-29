@@ -215,7 +215,7 @@ func _ms0() -> Vector2:
 
 ## Where a case's squadron starts: 6,000 units ahead of the bow of team 0's mothership.
 func _at() -> Vector2:
-	return _ms0() + Vector2(AT_DIST, 0.0)
+	return _ms0() + Vector2.from_angle(world.mothership(0).rotation) * AT_DIST
 
 
 ## Take every bought ship out quietly, forget every docked crew and clear the records, so a case starts empty.
@@ -619,12 +619,13 @@ func _case_d13() -> void:
 	_reset()
 	var ms := world.mothership(0)
 	var origin := ms.global_position
-	var sq := _spawn(0, "fighter", 3, origin + Vector2(AT_DIST, 0.0))
-	_set_goal(sq, OrderKinds.DEFEND, "point", Vector2i(origin + Vector2(AT_DIST, 0.0)))
+	var sq := _spawn(0, "fighter", 3, _at())
+	_set_goal(sq, OrderKinds.DEFEND, "point", Vector2i(_at()))
 	await _ticks(5)
 	await _retreat(sq)
 	await _ticks(100)
-	ms.global_position = origin + Vector2(0.0, 3000.0)
+	# (0, -3000): on the drawn map team 0's mothership is by the bottom edge, so +y would leave the map.
+	ms.global_position = origin + Vector2(0.0, -3000.0)
 	var waited := await _wait(func() -> bool: return _aboard(sq) == 3, 30)
 	_took("D13", waited)
 	var ok := _aboard(sq) == 3 and waited >= 0

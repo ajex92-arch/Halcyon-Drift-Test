@@ -10,10 +10,12 @@ extends Node
 ## FAIL) on a game without them. The node cases freeze the match and move one ship by hand.
 ## HOW TO RUN IT, once for each seat: godot --headless --path remake --fixed-fps 60 -- --auto --force-hud --seed=7 --no-pilots
 ##   --no-jungle --no-admiral-ai --test=uifix3a_check, with --role=pilot --test-wing --record, or with --role=admiral
-##   --bot=input --map=standard.
-## OUTPUT: "FAIL <case> <what>" lines, "REACHED <case>" lines, last "uifix3a_check: N checks, K failures".
+##   --bot=input --map=trace.
+## OUTPUT: "FAIL <case> <what>" lines, "PASS <case> | <what>" lines, last "uifix3a_check: N checks, K failures".
 ## WHO USES IT: main.gd loads it (--test=uifix3a_check).
 
+## A shared ore field for a map that has none.
+const SharedSite := preload("res://tests/lib/shared_site.gd")
 ## How many cases the pilot's seat makes.
 const EXPECTED_PILOT := 25
 ## How many cases the Admiral's seat makes.
@@ -109,7 +111,8 @@ func _seat_ready() -> bool:
 func _expect(ok: bool, what: String) -> void:
 	checks += 1
 	if ok:
-		print("uifix3a_check: REACHED " + what)
+		# The label is the text up to its first " (" (the case ID and what it asks); the values follow " | ".
+		print("uifix3a_check: PASS %s | %s" % [what.get_slice(" (", 0), what])
 	else:
 		fails += 1
 		print("uifix3a_check: FAIL " + what)
@@ -688,6 +691,16 @@ func _node_cases() -> void:
 	s.controller = null
 	_stand(s, home)
 	var unseen := func(n: ResourceNode) -> bool: return not world.vision.is_visible(team, n.global_position) and int(n.numbers(team, true).get("drones", 0)) == 0
+	# The drawn map has no shared ore field: one of the team's own fields that it does not see is made one for these cases.
+	var made: ResourceNode = null
+	var was_made := {}
+	if not SharedSite.has_shared(world):
+		for f: ResourceNode in SharedSite.own_fields(world, team):
+			if bool(unseen.call(f)):
+				made = f
+				was_made = SharedSite.make(f)
+				print("uifix3a_check: INFO made shared: %s" % f.node_id)
+				break
 	var shared := _node_of("jungle_shared", unseen)
 	if shared == null or team < 0:
 		print("uifix3a_check: FAIL setup: no unseen shared node (team %d)" % team)
@@ -762,4 +775,6 @@ func _node_cases() -> void:
 		drone.node_id = at
 	_expect(shown == 1, "f3 a drone of ours on the enemy node: a figure (%d)" % shown)
 	theirs.ore = saved
+	if made != null:
+		SharedSite.put_back(made, was_made)
 	Game.fog_off = fog_was

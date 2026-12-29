@@ -76,11 +76,10 @@ extends Control
 ## Game.choose_practice() with the picked choice and then sends the seat as the seat cards do; the two
 ## seat cards call Game.clear_practice() first, so a normal match never inherits an earlier range. The
 ## choice is not remembered, and the buttons wait while a launch option was not understood.
-## Under the COMPUTER row's error line, _build_map() adds the MAP row: two toggle buttons, Standard and Halcyon Trace
-## (MAP_LABELS). A button calls Game.choose_map(), which sets the launch option --map exactly as the launch
-## line does ("trace" for Halcyon Trace; no option for Standard); WorldSetup.build() reads it when the match
-## starts. The row starts on what the launch line gave (Halcyon Trace without --map, as Game.fill_default_map() sets it; Standard with --map=standard). Not remembered: a launch
-## starts on Halcyon Trace by default.
+##
+## With the switch saved_builds on (off by default), the TEAM row ends in the button "Builds", which opens
+## the Saved builds panel (BuildsPanel) over this screen, and the card takes keys: B opens the panel, 1 and
+## 2 take the two seats.
 ##
 ## WHO USES IT: main.gd shows it from scenes/ui/start_screen.tscn and
 ## connects `chosen` to its start(role). The launch line reads
@@ -163,16 +162,14 @@ var _practice_start_buttons := {}
 var _practice_pick := PracticeRange.OTHERS_DEFAULT
 ## The line under the practice row that says what the picked choice means.
 var _practice_blurb: Label = null
-## The MAP row's two choices, by map id (the standard map, then "trace", Halcyon Trace), with the words their
-## buttons show. The map id is the value the launch option --map takes.
-const MAP_LABELS := {"standard": "Standard", "trace": "Halcyon Trace (default)"}
-## The tooltip of each MAP row button, by map id.
-const MAP_TIPS := {
-	"standard": "The standard map. Pick it to play it instead of Halcyon Trace. Not remembered: a launch starts on Halcyon Trace by default.",
-	"trace": "Halcyon Trace, the half-turn map, still being finished. Not remembered: a launch starts on it by default.",
-}
-## The MAP row's buttons, by map id. Made by _build_map().
-var _map_buttons := {}
+## The builds file the Saved builds panel reads (a check names its own).
+var builds_path := BuildsFile.PATH
+## The Saved builds panel while it is open, else null.
+var builds_panel: BuildsPanel = null
+## The TEAM row.
+var _team_row: HBoxContainer = null
+## "Builds", at its right end; null until the switch saved_builds is on.
+var _builds_button: Button = null
 
 
 ## Called once when the node joins the scene: take up the difficulty, the team, the
@@ -198,6 +195,8 @@ func _ready() -> void:
 	_build_team()
 	_build_practice()
 	resized.connect(_layout)
+	# The Scroll is drawn at CARD_SCALE: 27 of its own pixels are the 20 the eye sees.
+	UiKit.mark_more($Scroll, 27.0)
 	_layout()
 
 
@@ -318,8 +317,6 @@ func _build_difficulty() -> void:
 	# its error line wraps, so it joins _wide_texts.
 	_build_computer(col, at + 1)
 	_wide_texts.append(_profile_note)
-	# Step 6: the MAP row (the standard map or the new map) right under the COMPUTER row's error line.
-	_build_map(col, _profile_note.get_index() + 1)
 
 
 ## Add the COMPUTER row to the column `col` at place `at`, and its error line under it: the heading, one
@@ -356,51 +353,6 @@ func _build_computer(col: VBoxContainer, at: int) -> void:
 		at += 1
 	_show_computer()
 	_show_break_turn()
-
-
-## Add the MAP row to the column `col` at place `at`: the heading MAP and one toggle button per choice of
-## MAP_LABELS (the chosen one pressed). A button calls Game.choose_map(), which sets the launch option --map
-## exactly as the launch line does. It uses nothing else of the screen, so a check can build it alone.
-func _build_map(col: VBoxContainer, at: int) -> void:
-	var row := UiKit.hbox(8)
-	var heading := UiKit.label("MAP", 12, Palette.MIST)
-	heading.custom_minimum_size = Vector2(100, 0)
-	heading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(heading)
-	for map_id: String in MAP_LABELS:
-		var mid := map_id
-		var b := UiKit.button(String(MAP_LABELS[mid]), func() -> void: _choose_map(mid))
-		b.toggle_mode = true
-		b.tooltip_text = String(MAP_TIPS[mid])
-		row.add_child(b)
-		_map_buttons[mid] = b
-	col.add_child(row)
-	col.move_child(row, at)
-	_show_map()
-
-
-## The map id the options ask for, as the MAP row shows it: "standard" for no map option (the pick of Standard takes it out), "" or
-## "standard"; a MAP_LABELS id for that id; "other" for any other value (then no button shows pressed).
-static func map_choice(options: Dictionary) -> String:
-	var text: String = str(options.get("map", ""))
-	if text == "" or text == "standard":
-		return "standard"
-	if MAP_LABELS.has(text):
-		return text
-	return "other"
-
-
-## Map `map_id` was picked: use it for the coming match (Game.choose_map()), and show it.
-func _choose_map(map_id: String) -> void:
-	Game.choose_map(map_id)
-	_show_map()
-
-
-## Show the MAP row as Game.options holds it: the chosen map's button pressed (none for another id).
-func _show_map() -> void:
-	var chosen_id: String = map_choice(Game.options)
-	for map_id: String in _map_buttons:
-		(_map_buttons[map_id] as Button).set_pressed_no_signal(map_id == chosen_id)
 
 
 ## The word a profile button shows for the profile `p_name`: its name with a capital ("Standard", "V0", "Weak").
@@ -596,6 +548,7 @@ func _build_team() -> void:
 		var b := _team_button(side)
 		row.add_child(b)
 		_team_buttons[side] = b
+	_team_row = row
 	_show_team()
 
 
@@ -635,6 +588,55 @@ func _show_team() -> void:
 		_team_blurb.text = "The launch option --team was not understood: %s. Pick a team above before you choose a role." % Game.team_error
 	else:
 		_team_blurb.text = String(TEAM_BLURBS[Game.human_team])
+	_show_builds_button()
+
+
+## The button "Builds" at the right end of the TEAM row: made only when the switch saved_builds is on for the
+## chosen team, and shown or hidden as the team changes. The card gets no taller.
+func _show_builds_button() -> void:
+	if _builds_button == null and BuildsFile.on():
+		var gap := Control.new()
+		gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_team_row.add_child(gap)
+		_builds_button = UiKit.button("Builds", _open_builds)
+		_team_row.add_child(_builds_button)
+	if _builds_button != null:
+		_builds_button.visible = BuildsFile.on()
+
+
+## Open the Saved builds panel over the whole screen.
+func _open_builds() -> void:
+	if builds_panel != null or not BuildsFile.on():
+		return
+	builds_panel = BuildsPanel.new()
+	builds_panel.path = builds_path
+	builds_panel.closed.connect(_close_builds)
+	add_child(builds_panel)
+
+
+## Back: the panel is freed, so the next one holds nothing from before.
+func _close_builds() -> void:
+	builds_panel.queue_free()
+	builds_panel = null
+
+
+## The start card's keys, with the switch saved_builds on and the panel shut: B opens it, 1 takes the Admiral's
+## seat and 2 a pilot's (the seat buttons take no focus), unless the seats are off.
+func _unhandled_key_input(event: InputEvent) -> void:
+	var k := event as InputEventKey
+	if k == null or not k.pressed or k.echo or k.alt_pressed or builds_panel != null or not BuildsFile.on():
+		return
+	if BuildsPlan.key_is(k, "builds", "open"):
+		get_viewport().set_input_as_handled()
+		_open_builds()
+		return
+	for role: String in ["admiral", "pilot"]:
+		var pick: Button = get_node("Scroll/Center/Card/Col/Seats/%s/Col/Pick" % role.capitalize())
+		if BuildsPlan.key_is(k, "builds", "seat_" + role) and not pick.disabled:
+			get_viewport().set_input_as_handled()
+			_pick_seat(role)
+			return
 
 
 ## A seat button was pressed: this is a normal match (a range, if one was picked earlier, is off), so

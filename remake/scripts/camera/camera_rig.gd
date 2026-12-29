@@ -477,9 +477,11 @@ func _move(dt: float) -> void:
 	# Step 1: the zoom keys change the goal smoothly while held (by
 	# 1.5 x dt per frame); keep it inside the allowed range, then slide the
 	# real zoom toward it (k = 10).
-	if Input.is_action_pressed("zoom_in"):
+	# (Not while a hold key is down whose speed keys are on these keys: HoldKey.)
+	var zooms := not HoldKey.skips_zoom()
+	if zooms and Input.is_action_pressed("zoom_in"):
 		target_zoom *= 1.0 + 1.5 * dt
-	if Input.is_action_pressed("zoom_out"):
+	if zooms and Input.is_action_pressed("zoom_out"):
 		target_zoom /= 1.0 + 1.5 * dt
 	var lim := zoom_limits()
 	target_zoom = clampf(target_zoom, lim.x, lim.y)

@@ -28,6 +28,9 @@ extends Node
 ##     only get big enough to see in detail when zoomed in this far.
 ##   - far: 12,000 across (the admiral's overview), where every ship is at its
 ##     minimum size.
+## --bombers: instead of the usual pictures, four only, of the Fighter, the Light Bomber, the Bomber and the Heavy Bomber of both
+## teams in one row (bombers_close at 500 world units across, bombers_near, bombers_mid and bombers_play at the views above). The two
+## bomber hulls that are not of Ships.ORDER are made only with this option, so without it the run is as it was.
 ## --bench: instead of pictures, 70 ships and 70 minions per team are spread
 ## over a play-zoom view and the frame time is printed for the three ways of
 ## drawing them: Aurelian only, Cinder alien, Cinder plain (the old
@@ -78,7 +81,8 @@ extends Node
 ##   godot --path remake --resolution 1920x1080 --position 30000,30000 --disable-vsync --audio-driver Dummy -- --all-ai --test=hull_gallery --live --secs=480
 ##   godot --path remake --resolution 1920x1080 --position 30000,30000 --disable-vsync --audio-driver Dummy -- --all-ai --speed=3 --test=hull_gallery --fights --secs=1500 --shots-dir=<folder>
 ##   godot --headless --path remake -- --all-ai --no-pilots --no-jungle --no-admiral-ai --test=hull_gallery --check
-## The first five need a window (no --headless); --position 30000,30000 puts
+##   the first line above with --bombers added (the bomber pictures)
+## The first five and --bombers need a window (no --headless); --position 30000,30000 puts
 ## it far off the screen so nothing pops up (the frames are still drawn and
 ## saved). --shots-dir is the folder for the pictures (default: Godot's user
 ## data folder).
@@ -156,6 +160,7 @@ const LINEUPS := {
 	"mothership": [["mother"]],
 	"mid_ships": [["ship:scout", "ship:fighter", "ship:lance", "ship:bomber", "ship:logistics", "ship:support"], ["ship:flak", "ship:ion"]],
 	"near_ships": [["ship:scout", "ship:fighter", "ship:lance", "ship:bomber", "ship:logistics", "ship:support"]],
+	"bombers": [["ship:fighter", "ship:bomber_light", "ship:bomber", "ship:bomber_heavy"]],
 }
 ## Seconds of waiting after the camera moves, so the flames fill in.
 const SETTLE := 0.5
@@ -177,6 +182,10 @@ const PICTURES := [
 	["near_ships", NEAR_VIEW, "near_ships"], ["units", NEAR_VIEW, "near_units"],
 	["all_ships", FAR_VIEW, "far_ships"], ["units", FAR_VIEW, "far_units"],
 ]
+## The width (world units) of the closest --bombers picture (closer than a pilot can zoom).
+const BOMBERS_CLOSE_VIEW := 500.0
+## The --bombers pictures: [the view's width in world units, file name], each of the lineup "bombers".
+const BOMBER_PICTURES := [[BOMBERS_CLOSE_VIEW, "bombers_close"], [NEAR_VIEW, "bombers_near"], [MID_VIEW, "bombers_mid"], [PLAY_VIEW, "bombers_play"]]
 
 ## The running match (set by setup()).
 var world: World
@@ -297,6 +306,10 @@ func _run() -> void:
 			await GalleryScum.new(self).bench(PLAY_VIEW)
 		else:
 			await GalleryMeasure.new(self).bench(PLAY_VIEW)
+	elif Game.opt("bombers", false):
+		for pic: Array in BOMBER_PICTURES:
+			await _lineup("bombers", float(pic[0]), str(pic[1]))
+		print("hull_gallery: done %d pictures" % count)
 	else:
 		for i in TYPES.size():
 			await _close_up(i)
@@ -324,6 +337,9 @@ func _make_units() -> void:
 		var u: Dictionary = units[t]
 		for hid: String in Ships.ORDER:
 			u["ship:" + hid] = make_ship(t, hid)
+		if Game.opt("bombers", false):
+			for hid: String in ["bomber_light", "bomber_heavy"]:
+				u["ship:" + hid] = make_ship(t, hid)
 		for mt: String in Minions.TYPES:
 			u["minion:" + mt] = world.spawn_minion(t, mt, "mid", home)
 		var drone := world.spawn_mining_drone(t, "")

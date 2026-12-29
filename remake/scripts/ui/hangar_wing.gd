@@ -57,9 +57,22 @@ static func build(h: Hangar) -> void:
 		h._make_card(hull_grid, KEY_HULL + hull, String(Ships.HULLS[hull]["label"]), Ships.blurb(hull), w, func() -> void: buy(h, hid))
 
 
+## Has the number of places changed since build() made the place cards (a Wing Command research finished while the tab
+## was open)? The hangar then builds the tab again.
+static func stale(h: Hangar) -> bool:
+	var n := 0
+	for key: String in h._cards:
+		if key.begins_with(KEY_PLACE):
+			n += 1
+	return n != places(h.world, h.profile)
+
+
 ## Write the lines of card `c` (key `key`) on hangar `h` (see HOW IT WORKS).
 static func refresh_card(h: Hangar, c: CardButton, key: String) -> void:
 	var why := Squads.shop_blocker(h.world, h.profile)
+	# (The Admiral is served no wingman: the command refuses them with these words.)
+	if why == "" and h.profile.role == "admiral":
+		why = Squads.TEXT_ADMIRAL
 	if key.begins_with(KEY_PLACE):
 		_refresh_place(h, c, int(key.substr(KEY_PLACE.length())), why)
 	else:
@@ -72,7 +85,9 @@ static func _refresh_place(h: Hangar, c: CardButton, place: int, why: String) ->
 	var title := "Place %d" % (place + 1)
 	var rec := wingman_at(h.world, h.profile, place)
 	if rec == null:
-		_show(c, title, "Empty", why if why != "" else "Buy a wingman below", true)
+		# (Where a bought wingman was shot down a free Scout comes at the next launch. DRAFT words.)
+		var free_coming := Squads.scout_due(h.world, h.profile, place)
+		_show(c, title, "Empty: a free Scout joins at launch" if free_coming else "Empty", why if why != "" else "Buy a wingman below", true)
 		return
 	var crew := Squads.crew_of(h.world, rec)
 	var docked := crew != null and crew.state == "docked"

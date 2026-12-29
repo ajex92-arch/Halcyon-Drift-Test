@@ -49,6 +49,8 @@ const HELP_SCENE := preload("res://scenes/ui/help_panel.tscn")
 ## The command pause (RT4): true while P, or the strip's pause button, holds the match with no pause menu. The command view stays alive
 ## (selection, card, panel, map clicks, the camera); orders given wait in the queue and run on the first tick after the pause ends.
 var command_paused := false
+## True once the pause of a stopped playback has been taken as the command pause (take_stop_pause()).
+var _stop_pause_taken := false
 ## The Controls page's scene (scenes/ui/controls_page.tscn).
 const CONTROLS_SCENE := preload("res://scenes/ui/controls_page.tscn")
 ## The pause menu's scene.
@@ -308,12 +310,14 @@ func toggle_help() -> void:
 ## showing it reads PAUSED with Resume. Orders given meanwhile are queued by the order queue and run on the first tick
 ## after resume (the map draws them as dotted lines "on resume"). The one exception: while the pause menu (opened by Esc or
 ## its Menu button) holds the game, P ends that pause (toggle_pause_menu), so P never opens the menu. The mouse buttons are
-## read again on resume, as the pause menu does, because a button let go while paused never reached the World.
+## read again on resume, as the pause menu does, because a button let go while paused never reached the World. The pause a
+## stopped playback left is this pause too (take_stop_pause()).
 func toggle_command_pause() -> void:
 	var view := hud.command_view
 	if hud._pause_menu_active():
 		toggle_pause_menu()
 		return
+	take_stop_pause()
 	if command_paused:
 		end_command_pause()
 		return
@@ -322,6 +326,21 @@ func toggle_command_pause() -> void:
 	if view != null:
 		view.strip.paused = true
 		view.refresh()
+
+
+## The pause a stopped playback leaves (OrderQueue.stop_replay_if_due(): the tree paused) is taken as the command pause,
+## once: the strip reads PAUSED with Resume, a pilot's presses are held as after P, and one P ends it. The HUD calls this
+## every frame, toggle_command_pause() before it decides.
+func take_stop_pause() -> void:
+	if _stop_pause_taken or hud.world == null or not hud.world.orders.replay_stopped() or not hud.get_tree().paused:
+		return
+	if hud._pause_menu_active() or hud._note_is_open():
+		return
+	_stop_pause_taken = true
+	command_paused = true
+	if hud.command_view != null:
+		hud.command_view.strip.paused = true
+		hud.command_view.refresh()
 
 
 ## End the command pause (a no-op when it is not on): the match runs again, the strip reads its clock.

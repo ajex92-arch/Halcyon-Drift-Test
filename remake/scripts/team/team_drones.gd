@@ -8,10 +8,14 @@ extends RefCounted
 ## HOW IT WORKS: tick() runs every tick while our mothership is alive. It
 ## does two things:
 ##   - Free drones: while we have fewer than 3 drones (living plus queued;
+##     with the switch "hangar_mends" on an order on hold is not counted;
 ##     Structures.MINING_DRONE "free_floor"), a clock counts down from 20 s
 ##     ("free_every"). When it runs out, the mothership builds a free drone
 ##     that picks its own node, and the clock starts again. With 3 or more
-##     drones, the clock is simply kept full.
+##     drones, the clock is simply kept full. While a drone the deputy ordered
+##     waits behind an item the person ordered, the waiting ones do not count
+##     here, only the living and the one being built: a team without a miner
+##     still gets its free ones.
 ##   - Ordered drones: the admiral orders drones (AdmiralCommand.build_drone),
 ##     which wait in the build list (Production). It pays for the first and
 ##     moves it into TeamState.drone_queue when the drone bay is free; that
@@ -51,9 +55,22 @@ func _init(owner: TeamState) -> void:
 func tick(dt: float) -> void:
 	var world := ts.world
 	var team := ts.team
-	# Step 1: free drones. Count living drones plus the ones in the queue.
-	var count := world.mining_drone_count(team) + ts.drones_queued()
-	if count < int(Structures.MINING_DRONE["free_floor"]):
+	# A count only (no rule reads it): the match seconds in which a drone the deputy ordered waits behind an item the person
+	# ordered while the team has no living miner.
+	if world.tick_count % 60 == 0 and world.mining_drone_count(team) == 0 and ts.production != null and ts.production.drone_behind_own():
+		Game.count_usage("own_drone_wait:team%d" % team)
+	# Step 1: free drones. Count living drones plus the ones in the queue (with "hangar_mends" on, an order on hold is
+	# no drone: only the one being built and the ones waiting); while the deputy's drones wait behind an item of the
+	# person's (Production.drone_behind_own()), only the one being built, not the waiting ones. No item moves.
+	var living := world.mining_drone_count(team)
+	var queued := ts.drones_queued()
+	if Game.variant_for(team, "hangar_mends") == "on":
+		queued = ts.drone_queue.size() + ts.production.waiting_count(Production.DRONE)
+	var count := living + queued
+	var free_floor := int(Structures.MINING_DRONE["free_floor"])
+	if count >= free_floor and living + ts.drone_queue.size() < free_floor and ts.production != null and ts.production.drone_behind_own():
+		count = living + ts.drone_queue.size()
+	if count < free_floor:
 		ts.free_drone_t -= dt
 		# The clock ran out: build one free drone (it picks its own node).
 		if ts.free_drone_t <= 0.0:

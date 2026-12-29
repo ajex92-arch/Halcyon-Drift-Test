@@ -51,5 +51,6 @@ func set_energy_and_shields(ship: Ship) -> void:
 	var gap := ship.global_position.distance_to(foe.global_position) - foe.radius - ship.radius
 	if gap >= reach * NEAR_RANGES and gap <= reach * FAR_RANGES:
 		c.energy_request = Rules.ENERGY_WEAPONS
-		if ship.energy.mode != Rules.ENERGY_WEAPONS:
+		# (A ship with energy pools has no setting, so it obtains no hold.)
+		if ship.pools == null and ship.energy.mode != Rules.ENERGY_WEAPONS:
 			Game.count_usage("routing_holds")

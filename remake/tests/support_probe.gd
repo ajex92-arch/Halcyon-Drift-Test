@@ -22,7 +22,7 @@ extends Node
 ##
 ## HOW TO RUN IT ("godot" is the Godot console program, started from the
 ## folder that holds remake/):
-##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --test=support_probe
+##   godot --headless --path remake --fixed-fps 60 -- --auto --all-ai --no-pilots --no-jungle --no-admiral-ai --map=trace --test=support_probe
 ## --headless runs with no window; --fixed-fps 60 makes every tick (one
 ## small step of game time) exactly 1/60 of a game second. --no-pilots,
 ## --no-jungle and --no-admiral-ai switch off the AI pilots, the jungle
@@ -61,8 +61,10 @@ var mark_t := 0.0
 ## How many checks failed so far.
 var fails := 0
 ## The test spot for the bay (world units; 1 world unit is about one pixel
-## at normal zoom).
-static var P := Vector2(9000, MapLayout.CY)
+## at normal zoom): open ground in team 0's base on the drawn map (Halcyon Trace).
+const P := Vector2(7400.0, 35200.0)
+## A place on the drawn map's mid lane that team 0 does not see (for the ward that must be refused).
+const DARK := Vector2(30000.0, 15165.0)
 
 
 ## main.gd calls this once, right after the World is built. Stop the minion
@@ -77,6 +79,7 @@ func setup(w: World) -> void:
 	ts.treasury = 20000.0
 	ts.repair_bays = true
 	ts.bay_drones = 4
+	print("support_probe: INFO map %s, the spot %s, the game's free point for it %s; the dark place %s, its free point %s" % [str(Game.opt("map")), str(P), str(SquadOrders.free_point(world, Vector2i(P), "fighter", 3)), str(DARK), str(SquadOrders.free_point(world, Vector2i(DARK), "fighter", 1))])
 	# Order a bay to P ("" = the order worked, else the reason it failed).
 	var err := world.command.deploy_bay(0, P)
 	_check("deploy bay", err == "", err)
@@ -84,9 +87,10 @@ func setup(w: World) -> void:
 
 
 ## Print one PASS or FAIL line for the check `name` (`ok` = it passed),
-## with the measured `detail`, and count the failures.
+## with the measured `detail`, and count the failures. In a PASS line " | "
+## stands before the detail.
 func _check(name: String, ok: bool, detail: String = "") -> void:
-	print("%s %s %s" % ["PASS" if ok else "FAIL", name, detail])
+	print("%s %s%s%s" % ["PASS" if ok else "FAIL", name, " | " if ok else " ", detail])
 	if not ok:
 		fails += 1
 
@@ -224,7 +228,7 @@ func _physics_process(dt: float) -> void:
 				ward_point = P + Vector2(800, 600)
 				var err := world.command.place_ward(0, ward_point)
 				_check("place ward where we see", err == "", err)
-				var bad := world.command.place_ward(0, Vector2(30000, MapLayout.CY))
+				var bad := world.command.place_ward(0, DARK)
 				_check("refuse ward in the dark", bad != "", bad)
 				mark_t = t
 				step = 6
