@@ -1,0 +1,107 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+preset: pick = minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote,jungle_scale:on,bounties:on,slipstream:on
+difficulty: none (no human seat), both teams earn x1.00
+admiral switches: team 0 Aurelian profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+admiral switches: team 1 Vhorr profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+features: surrender, ms, minion_cap, bomber_role, slipstream, redeploy, bounties, gear_mk2, jungle_scale, node_persist, admiral_sinks
+match: role=spectator variants={ "retreat": "systems_failure", "escort_wing": "extra", "siege_fix": "off", "breach": "off", "ms_cap": "off", "attrition": "off", "surrender": "vote", "breach_extra": "off", "ms_soft": "off", "waves_late": "off", "lanespawn": "off", "eff": "off", "ms": "nosmall", "minion_cap": "on", "escort_pd": "off", "routing_payoff": "off", "jungle_big": "off", "zoom_max": "off", "bomber_role": "both", "slipstream": "on", "redeploy": "on", "recall": "off", "respawn": "off", "respawn_site": "off", "bay_shop": "off", "respawn_curve": "off", "bayA": "off", "econ": "off", "bounties": "on", "gear_mk2": "on", "buyback": "off", "doctrine": "off", "catchup": "off", "pilot_mining": "off", "ms_spend_weak": "off", "morale": "off", "group_late": "off", "salvage_core": "off", "jungle_scale": "on", "node_persist": "on", "epic": "off", "beacons": "off", "camp4": "off", "feats": "off", "assets": "off", "orders": "off", "fortify": "off", "admiral_smart": "off", "ms_move": "off", "home_vision": "off", "mutiny": "off", "admiral_sinks": "fleet", "fleet_cap": "30", "ai_calib": "off", "ail_c4_flak": "off", "capital_handling": "off", "break_turn": "off", "hangar_ledger": "off", "kept_parts": "off", "parts_wave": "off", "gun_parts": "off", "saved_builds": "off", "hangar_mends": "off", "wing_shop": "off", "wing_cpu": "off", "wing_cpu_f": "table", "wing_cpu_places": "3", "ion_share": "off", "ai_drone_rule": "on", "cpu_templates": "on", "damage_model": "on", "order_hold": "on", "drone_stay": "on", "deputy_hand": "on", "buy_repeat": "on", "deputy_own": "on", "move_free": "way", "move_dot": "on", "move_net": "off", "move_group": "off", "hold_quiet": "on", "abandon_ship": "off", "energy_pools": "off" } rocks=4824 nodes=26 camps=4 route_nodes=329
+build: unknown
+FLEET {"s":1500,"fleet":[0,0]}
+YARD t=1500 team=0 saves for a Destroyer (2200): the treasury 5551
+YARD t=1500 team=0 buys a Destroyer (2200): the treasury 5551 and the income 0 a second pay it within 20 seconds
+BUILD_TORP t=1500 team=1 buys a torpedo turret at cin_mid_inhibitor
+BUILD_TORP t=1500 team=1 buys a torpedo turret at cin_mid_inner
+YARD t=1500 team=1 saves for a Destroyer (2200): the treasury 3603
+YARD t=1500 team=1 buys a Destroyer (2200): the treasury 3603 and the income 0 a second pay it within 20 seconds
+YARD t=1501 team=0 buys Fighter x3 (450): the fleet is 1 of 57 wanted by 25:01, the treasury 3154, 2954 to spare, the income 0 a second
+YARD t=1502 team=0 buys Scout x3 (150): its team sees 32% of the lanes (under 40%) and has no Scout
+YARD t=1503 team=0 buys Fighter x3 (450): the fleet is 7 of 57 wanted by 25:03, the treasury 2560, 2360 to spare, the income 0 a second
+hash t=1505 50 units, 3ca67d37
+hash t=1510 100 units, 38a3029a
+hash t=1515 102 units, 99f57286
+hash t=1520 104 units, c78ade85
+hash t=1525 111 units, 3804f6d9
+hash t=1530 112 units, 7ec77034
+hash t=1535 116 units, be0af8e7
+hash t=1540 124 units, 891b77dc
+YARD t=1543 team=1 holds Mining drone (200): the treasury 56 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+YARD t=1544 team=1 holds Mining drone (200): the treasury 59 and the income 2 a second do not pay it within 20 seconds, so the next item may start
+hash t=1545 172 units, cef360a6
+hash t=1550 174 units, 682a1c06
+hash t=1555 176 units, f2bf49e4
+hash t=1560 176 units, bf7b8fd0
+FLEET {"s":1560,"fleet":[9,0]}
+hash t=1565 177 units, 5af6f574
+hash t=1570 178 units, 21da8057
+hash t=1575 181 units, 30bd0472
+YARD t=1576 team=0 saves for a Destroyer (2200): the treasury 4
+YARD t=1576 team=1 saves for a Destroyer (2200): the treasury 155
+hash t=1580 220 units, 3e9527f6
+hash t=1585 222 units, 1ce0a5ea
+hash t=1590 219 units, cffa8c0c
+YARD t=1591 team=1 goes on with Mining drone (200): the treasury 0 pays it now or nothing else waits
+YARD t=1591 team=1 goes on with Mining drone (200): the treasury 0 pays it now or nothing else waits
+hash t=1595 220 units, 4ef52314
+YARD t=1597 team=1 holds Mining drone (200): the treasury 18 and the income 3 a second do not pay it within 20 seconds, so the next item may start
+hash t=1600 221 units, 89b2365d
+hash t=1605 210 units, 00ad5b0c
+hash t=1610 207 units, a5052fce
+FIELD_JUMP t=1612.0 team=1 jumps to Cinder Mid Inner for the siege on the top lane, saving at least 6000 units of flight
+hash t=1615 244 units, 8be5fec0
+hash t=1620 233 units, 4cb02648
+FLEET {"s":1620,"fleet":[7,1]}
+hash t=1625 228 units, bd11b7e8
+hash t=1630 222 units, e702f9ee
+hash t=1635 210 units, 174aebf7
+hash t=1640 205 units, cc06acf8
+hash t=1645 201 units, 405fed34
+hash t=1650 238 units, 41c3e2b5
+hash t=1655 234 units, 3978dc3f
+YARD t=1656 team=1 goes on with Mining drone (200): the treasury 280 pays it now or nothing else waits
+hash t=1660 233 units, 1d42c50d
+hash t=1665 221 units, c11ac519
+hash t=1670 222 units, b87ab908
+hash t=1675 214 units, e87e2b56
+YARD t=1676 team=0 buys a Destroyer (2200): the treasury 1763 and the income 29 a second pay it within 20 seconds
+hash t=1680 216 units, 144871f1
+FLEET {"s":1680,"fleet":[2,1]}
+FIELD_TRIP t=1612.0 team=1 reason=pilots_down dur=73.0 result=docked hull=battlecruiser resupplies=0
+hash t=1685 250 units, 50340d36
+hash t=1690 246 units, 80842f2e
+hash t=1695 237 units, 022840da
+hash t=1700 231 units, e5361bcc
+YARD t=1703 team=0 buys Ion Frigate x1 (1250): the fleet is 1 of 57 wanted by 28:23, the treasury 617, 617 to spare, the income 47 a second
+hash t=1705 224 units, 2ffd700c
+hash t=1710 224 units, 28d24243
+hash t=1715 222 units, 234d03b6
+hash t=1720 260 units, 6fd09775
+hash t=1725 240 units, eb5447af
+hash t=1730 229 units, 1db29a92
+YARD t=1731 team=0 buys Lance Fighter x3 (900): the fleet is 2 of 57 wanted by 28:51, the treasury 531, 531 to spare, the income 42 a second
+hash t=1735 227 units, e25fabb0
+hash t=1740 221 units, f5e7258d
+t=29:00  sim 414.3 ms/sim-s  worst tick 46.3 ms  units=221 ships=9 minions=130 drones=28 projectiles=99 fps=116
+  Halcyon tr=557 ore=5520 fac=8 tech=56 turrets=9 killed_turrets=2 K/D=2/2 avg_cr=1851 ms=100% sh=100% flying={ "battlecruiser": 1, "bomber_light": 1, "ion": 1, "logistics": 1 }
+  Cinder tr=843 ore=4080 fac=8 tech=56 turrets=7 killed_turrets=0 K/D=0/6 avg_cr=983 ms=98% sh=75% flying={ "battlecruiser": 2, "destroyer": 1, "logistics": 1, "bomber_light": 1 }
+FLEET {"s":1740,"fleet":[0,1]}
+hash t=1745 212 units, d11a5fae
+FIELD_TRIP t=1701.0 team=1 reason=pilots_down dur=47.0 result=docked hull=battlecruiser resupplies=1
+hash t=1750 216 units, 18c5a17c
+hash t=1755 256 units, 275de186
+YARD t=1757 team=1 gives up saving for a Destroyer after 180 seconds: the money goes to the fleet
+YARD t=1757 team=1 buys Fighter x3 (450): the fleet is 1 of 57 wanted by 29:17, the treasury 821, 821 to spare, the income 14 a second
+hash t=1760 243 units, cc62b530
+hash t=1765 233 units, 28337866
+YARD t=1766 team=0 saves for a Battlecruiser (3800): the treasury 561
+YARD t=1766 team=0 picks a Battlecruiser over a Destroyer: 1 enemy Destroyers known against 1 of its own, 2 capital ships bought so far
+hash t=1770 229 units, b02ca159
+hash t=1775 225 units, d6966d03
+YARD t=1779 team=1 buys Fighter x3 (450): the fleet is 4 of 57 wanted by 29:39, the treasury 837, 837 to spare, the income 13 a second
+hash t=1780 219 units, d2eaf508
+hash t=1785 223 units, fb329d19
+hash t=1790 259 units, 801a7e99
+hash t=1795 253 units, 41b6672f
+FIELD_JUMP t=1797.5 team=0 jumps to Mid lane for the siege on the mid lane, saving at least 6000 units of flight
+hash t=1800 254 units, e52f1711
+MEMORY taken 10, dropped by a feed line 0
+DET_HASH END t=1800 254 units, e52f1711
