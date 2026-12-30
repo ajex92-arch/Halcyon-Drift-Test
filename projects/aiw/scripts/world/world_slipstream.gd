@@ -296,6 +296,21 @@ func road_end(t: int, lane: String) -> float:
 	return minf(front - BEHIND_FRONT, float(_middle[t][lane]))
 
 
+## Is `p` on one of team `t`'s own roads: within a lane's reach and short of where the speed ends? JungleRoads asks when
+## it times a way.
+func on_road(t: int, p: Vector2) -> bool:
+	if t < 0 or t > 1:
+		return false
+	for lane: String in MapLayout.LANE_ORDER:
+		var stop := road_end(t, lane)
+		if stop <= 0.0:
+			continue
+		var pr := Util.project_on_polyline(p, _lines[t][lane])
+		if float(pr["dist"]) <= ship_reach(lane) and float(pr["s"]) <= stop:
+			return true
+	return false
+
+
 ## The line of team `t`'s road on `lane`, from its own mothership to where the
 ## speed ends, through the lane's own points. Empty when the lane has no road.
 func road_points(t: int, lane: String) -> PackedVector2Array:

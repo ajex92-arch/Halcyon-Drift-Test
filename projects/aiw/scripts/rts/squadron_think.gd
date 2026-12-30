@@ -23,6 +23,8 @@ extends RefCounted
 ## anchor in 600 ticks) is held where the guide is, one "squadron_blocked" event is filed and it is tried
 ## again every 1,800 ticks; the goal is kept. Under "move_net" a person's Move that comes no nearer is blocked too (_net()). An escort whose charge is gone holds its last spot and goes idle;
 ## one more than 6,000 units from its charge for 1,200 ticks ends its goal where it stands.
+## A person's squadron whose guide has moved 300 or more in those ticks is not called blocked (its road may first lead
+## away); with the switch aiw_noblock "on" a computer's is not either (noblock_rules()), 12 times in a row at most.
 ##
 ## WHO USES IT: Production (tick_team, once a tick per team), SquadronBrain (slot_of, stand_firm facts) and
 ## tests/squad_check.gd.
@@ -53,6 +55,12 @@ static func dot_rules(w: World, team: int) -> bool:
 ## and what a recording made before it plays).
 static func net_rules(w: World, team: int) -> bool:
 	return person_rules(w, team) and Game.variant("move_net") != "off"
+
+
+## The switch aiw_noblock, word "on", read by team: is a computer's squadron whose leader has moved excused from being
+## called blocked, as a person's is? Never for a person's Admiral: that keeps person_rules().
+static func noblock_rules(w: World, team: int) -> bool:
+	return Game.variant_for(team, "aiw_noblock") == "on" and str(w.teams[team].admiral) != "human"
 
 
 ## Did a person give `rec`'s running order, or an order waiting behind it (the mark "person")? The deputy's fleet layer and
@@ -124,6 +132,28 @@ static func point_of(t: Variant) -> Vector2:
 	return Vector2.ZERO
 
 
+## The switch aiw_leash, word "full": does a computer's squadron keep its arrived mark although its leading ship is `d2`
+## from its place (beyond ANCHOR_FAR)? Only while it has an enemy: the last think chose a target and saw no block (both
+## notes of rec.engine are still that think's here), it moves and fights (`stance`, this think's, is not "hold"), it is
+## within its chase limit plus ANCHOR_FAR, its order is no Attack, and no enemy turret has one of its `ships` as target.
+static func _stays_out(w: World, rec: Squad, ships: Array[Ship], stance: int, reach: float, d2: float) -> bool:
+	var team := rec.team
+	if Game.variant_for(team, "aiw_leash") != "full" or str(w.teams[team].admiral) == "human":
+		return false
+	if stance == 0 or d2 > SquadronRules.chase_limit(stance, reach) + SquadronRules.ANCHOR_FAR:
+		return false
+	if int(rec.engine.get("target", 0)) == 0 or bool(rec.engine.get("blocked", false)):
+		return false
+	if str(rec.order.get("kind", "")) == OrderKinds.ATTACK:
+		return false
+	for t: Turret in w.turrets:
+		if t.alive and t.team != team:
+			for s: Ship in ships:
+				if t.target == s:
+					return false
+	return true
+
+
 ## Does squadron `rec` stand under a one-off order that makes its ships stand firm under turret fire (Move, Hold or Stop)?
 static func stands_firm(rec: Squad) -> bool:
 	var kind := str(rec.order.get("kind", ""))
@@ -177,6 +207,7 @@ static func think(w: World, rec: Squad) -> void:
 		e["mode"] = "idle"
 		e.erase("stand_busy")
 		e.erase("net_order")
+		e.erase("held_at")
 		return
 	var guide: Ship = ships[0]
 	_seal(w, rec, guide)
@@ -240,14 +271,26 @@ static func think(w: World, rec: Squad) -> void:
 				e["prog_d"] = d
 				e["prog_anchor"] = anchor
 				e["prog_pos"] = guide.global_position
+				e.erase("excused_run")  # a new way to judge: the excuses of aiw_noblock are counted from none
 			# (A heavy hull may need more than BLOCKED_TICKS to turn round and get under way; under "move_net" it has NET_TICKS.)
 			elif tick - int(e["prog_t"]) >= (SquadronRules.NET_TICKS if guide.size_class >= Rules.SIZE_LARGE and net_rules(w, rec.team) else SquadronRules.BLOCKED_TICKS):
-				# For a person's team a road that first leads away from the point is no block: the leader has to have stayed put too.
+				# For a person's team, and for a computer's with aiw_noblock "on", a road that first leads away from the point
+				# is no block: the leader has to have stayed put too. The computer's excuse runs out (_excuse()).
 				var moved := guide.global_position.distance_to(e.get("prog_pos", guide.global_position) as Vector2)
-				if float(e["prog_d"]) - d < SquadronRules.BLOCKED_GAIN and (not person_rules(w, rec.team) or moved < SquadronRules.BLOCKED_GAIN):
+				var short := float(e["prog_d"]) - d < SquadronRules.BLOCKED_GAIN
+				var excused := false
+				if short and moved >= SquadronRules.BLOCKED_GAIN:
+					excused = person_rules(w, rec.team)
+					if not excused and noblock_rules(w, rec.team):
+						excused = _excuse(w, rec)
+				if not excused:
+					e.erase("excused_run")
+				if short and not excused:
 					e["blocked_until"] = tick + SquadronRules.RETRY_TICKS
 					e["blocked_at"] = guide.global_position
 					_file_blocked(w, rec, guide)
+					if moved >= SquadronRules.BLOCKED_GAIN:
+						w.teams[rec.team].blocked_moving_n += 1
 					blocked = true
 					anchor = guide.global_position
 					anchored = true
@@ -259,7 +302,7 @@ static func think(w: World, rec: Squad) -> void:
 		if not blocked:
 			# (Far off is measured from the guide's own place: a Battlecruiser's in Loose lies more than ANCHOR_FAR out.)
 			var d2 := guide.global_position.distance_to(_own_place(e, anchor) if parked else anchor)
-			if anchored and d2 > SquadronRules.ANCHOR_FAR:
+			if anchored and d2 > SquadronRules.ANCHOR_FAR and not _stays_out(w, rec, ships, stance, reach, d2):
 				anchored = false
 			elif not anchored and d2 <= SquadronRules.ANCHOR_NEAR:
 				anchored = true
@@ -273,6 +316,7 @@ static func think(w: World, rec: Squad) -> void:
 	e["mode"] = mode
 	e["anchor"] = anchor
 	e["blocked"] = blocked
+	_count_held(w, rec, blocked)
 	e["charge"] = int(j["charge"])
 	e["pocket"] = bool(j["pocket"])
 	e["cone"] = float(j["cone"])
@@ -465,6 +509,36 @@ static func _file_blocked(w: World, rec: Squad, guide: Ship) -> void:
 		data["note"] = blocked_note(w, rec)
 		data["tip"] = "It cannot reach the point. " + ("It goes on to its next order." if goes else "It holds and tries again.")
 	w.events_rts.push({"kind": "squadron_blocked", "team": rec.team, "pos": RtsEvents.point_of(guide.global_position), "uid": 0, "data": data})
+	w.teams[rec.team].blocked_n += 1  # a count for the match's closing line, read by no rule
+
+
+## May aiw_noblock excuse `rec` once more? Yes until it has had BLOCKED_EXCUSES in a row; the run is kept in the engine
+## note "excused_run" (think() erases it) and counted for the closing line (TeamState.excused_n and excused_most).
+static func _excuse(w: World, rec: Squad) -> bool:
+	var run := int(rec.engine.get("excused_run", 0))
+	if run >= SquadronRules.BLOCKED_EXCUSES:
+		return false
+	rec.engine["excused_run"] = run + 1
+	var ts := w.teams[rec.team]
+	ts.excused_n += 1
+	ts.excused_most = maxi(ts.excused_most, run + 1)
+	return true
+
+
+## Count for the closing line (TeamState.blocked_ticks and blocked_ids; no rule reads them) the time since the last think
+## if that think left `rec` held as blocked, whether or not its ships are fighting, and note whether this one does
+## ("held_at"). A think comes every THINK_EVERY ticks at the latest, so no longer stretch is taken: an older note is from a
+## squadron that was not thinking.
+static func _count_held(w: World, rec: Squad, held: bool) -> void:
+	var e := rec.engine
+	var ts := w.teams[rec.team]
+	if e.has("held_at"):
+		ts.blocked_ticks += mini(w.tick_count - int(e["held_at"]), SquadronRules.THINK_EVERY)
+	if held:
+		e["held_at"] = w.tick_count
+		ts.blocked_ids[rec.id] = true
+	else:
+		e.erase("held_at")
 
 
 ## The line of a "blocked" alert row: the ships' name, and how many when more than one.
@@ -688,16 +762,6 @@ static func _say_lost(w: World, rec: Squad) -> void:
 	OrderApply.file_event(w, Order.make(OrderKinds.ATTACK, rec.team, Rules.ADMIRAL_SEAT, true, {}, ids, "unit", target), "gone", "apply", {"lost": true, "own_end": true})
 
 
-## A Retreat that has just come off the waiting list starts as a plain one does, for a team under person_rules(): the old
-## route is forgotten and one "squadron_retreating" event is filed. Any other standing order or team: nothing.
-static func start_listed_retreat(w: World, rec: Squad) -> void:
-	if str(rec.order.get("kind", "")) != OrderKinds.RETREAT or not person_rules(w, rec.team):
-		return
-	DockRefit.forget_route(rec)
-	if w.events_rts != null:
-		w.events_rts.push({"kind": "squadron_retreating", "team": rec.team, "uid": 0, "data": {"squad": rec.id}})
-
-
 ## Start the first waiting order of `rec`'s list as the standing order, with the tick of now (so the next think sees a new order).
 ## An Attack entry whose unit is dead or gone is dropped (one "order_refused" event is filed, as the order queue files one, marked
 ## "own_end": not the human's input, Absence) and the next entry is tried in the same call.
@@ -712,7 +776,6 @@ static func _pop_entry(w: World, rec: Squad) -> void:
 				continue
 		next["tick"] = w.tick_count
 		rec.order = next
-		start_listed_retreat(w, rec)
 		return
 
 
@@ -737,9 +800,6 @@ static func _resolve(w: World, rec: Squad, guide: Ship) -> Dictionary:
 		OrderKinds.MOVE:
 			j["mode"] = "move"
 			j["anchor"] = point_of(rec.order.get("target"))
-			# A Move given to a group (MovePlaces) parks facing the group's direction, not the way each squadron came in.
-			if rec.order.has("face"):
-				j["heading"] = float(rec.order["face"])
 			return j
 		OrderKinds.HOLD:
 			j["mode"] = "hold"
@@ -955,9 +1015,19 @@ static func _offset(e: Dictionary, idx: int) -> Vector2:
 	return offs[mini(idx, 2)]
 
 
+## Does a squadron of `team` on Defend or Hold shoot enemy mining drones too: the variant "drone_hunt" not "off" for a
+## person's team (a recording made before the rule plays it off), "ai_hunt_drones" "on" for a computer's.
+static func drone_rules(w: World, team: int) -> bool:
+	if str(w.teams[team].admiral) == "human":
+		return Game.variant("drone_hunt") != "off"
+	return Game.variant_for(team, "ai_hunt_drones") == "on"
+
+
 ## The one target of this think: the order's unit for an Attack; else none under hold fire; else the target kept from the
 ## last think while it is still alive, seen and within `keep` of `scan_at`; else a new pick within `radius` of `scan_at` as
 ## the fire stance allows (at will: the nearest enemy; return fire: whoever hurt a member or the charge lately). Null for none.
+## Under drone_rules() a squadron on Defend or Hold, at will, takes a mining drone when there is no ship or minion to take
+## (_drone()), and a drone held from the last think is looked at afresh every time, so that anything else in reach comes first.
 static func _pick(w: World, rec: Squad, ships: Array[Ship], j: Dictionary, scan_at: Vector2, radius: float, keep: float) -> Unit:
 	var team := rec.team
 	var e := rec.engine
@@ -969,7 +1039,8 @@ static func _pick(w: World, rec: Squad, ships: Array[Ship], j: Dictionary, scan_
 	if fire == 2:
 		return null
 	var cur := w.orders.unit_by_uid(int(e.get("target", 0)))
-	if cur != null and cur.alive and cur.team == Rules.enemy_of(team) and cur.visible_to(team) and scan_at.distance_to(cur.global_position) <= keep:
+	var drones := drone_rules(w, team)
+	if cur != null and cur.alive and cur.team == Rules.enemy_of(team) and cur.visible_to(team) and scan_at.distance_to(cur.global_position) <= keep and not (drones and cur.kind == Unit.K_MINING_DRONE):
 		return cur
 	var sources: Array = []
 	for s: Ship in ships:
@@ -990,7 +1061,86 @@ static func _pick(w: World, rec: Squad, ships: Array[Ship], j: Dictionary, scan_
 		if t1 != null and scan_at.distance_to(t1.global_position) <= keep:
 			return t1
 		return null
-	return nearest_enemy(w, team, scan_at, radius)
+	var found := nearest_enemy(w, team, scan_at, radius)
+	if found == null and drones and (str(j["mode"]) == "defend" or str(j["mode"]) == "hold"):
+		found = _drone(w, rec, ships, cur, int(j["stance"]), scan_at, radius)
+		# A leader out on a drone may be off the guarded point and look past it: whoever is near that point comes first.
+		if found != null:
+			var guard := nearest_enemy(w, team, e["anchor"], SquadronRules.scan_radius(int(j["stance"]), float(e["reach"])))
+			if guard != null:
+				return guard
+	return found
+
+
+## The enemy mining drone a squadron on Defend or Hold takes, or null: seen, within `radius` of `scan_at` and near the
+## squadron's anchor, no farther than the squadron looks in its move stance `stance`, nor than SquadronRules.ANCHOR_FAR
+## (a leader farther off than that is on its way again). A strike craft flies to its target; a ship of medium size or
+## larger holds its station while it fires, which may lie well off the anchor, so it takes none that the guns which can
+## hurt a drone do not reach from there, and none with no such gun. A drone under enemy guns is left (_under_guns()).
+## The drone held from the last think (`cur`) stays; else the nearest one that any of the squadron's `ships` has a clear
+## line to, past the rocks (at a field of ore the leader alone often sees only some of the drones at its rocks).
+static func _drone(w: World, rec: Squad, ships: Array[Ship], cur: Unit, stance: int, scan_at: Vector2, radius: float) -> Unit:
+	var guide: Ship = ships[0]
+	var team := rec.team
+	var anchor: Vector2 = rec.engine["anchor"]
+	var far := minf(SquadronRules.scan_radius(stance, float(rec.engine["reach"])), SquadronRules.ANCHOR_FAR)
+	var station := anchor
+	var gun := INF
+	if guide.size_class >= Rules.SIZE_MEDIUM:
+		station = slot_of(w, rec, guide)
+		gun = 0.0
+		for m: WeaponMount in guide.mounts:
+			# (An ion gun does a drone, which has no shield, no harm.)
+			if m.mount_type != WeaponMount.AUTO and str(m.def.get("kind", "")) != "ion":
+				gun = maxf(gun, m.reach * guide.range_mult)
+	if cur != null and cur.alive and cur.kind == Unit.K_MINING_DRONE and cur.team == Rules.enemy_of(team) and cur.visible_to(team) \
+			and scan_at.distance_to(cur.global_position) <= radius and anchor.distance_to(cur.global_position) <= far \
+			and station.distance_to(cur.global_position) <= gun and not _under_guns(w, team, cur.global_position, anchor):
+		# A ship that holds its station looks for the rock again, as its guns do not: after three thinks in a row with no
+		# clear line it lets go.
+		var blind := 0
+		if guide.size_class >= Rules.SIZE_MEDIUM and not _clear_line(w, ships, cur.global_position):
+			blind = int(rec.engine.get("blind", 0)) + 1
+		rec.engine["blind"] = blind
+		if blind < 3:
+			return cur
+	rec.engine.erase("blind")
+	var best: Unit = null
+	var best_d := radius
+	_scratch.clear()
+	for u: Variant in w.unit_hash.query(scan_at, radius, _scratch):
+		if u == null or not is_instance_valid(u):
+			continue
+		var unit := u as Unit
+		if not unit.alive or unit.kind != Unit.K_MINING_DRONE or unit.team != Rules.enemy_of(team) or not unit.visible_to(team):
+			continue
+		var d := scan_at.distance_to(unit.global_position)
+		if d <= best_d and anchor.distance_to(unit.global_position) <= far and station.distance_to(unit.global_position) <= gun \
+				and _clear_line(w, ships, unit.global_position) and not _under_guns(w, team, unit.global_position, anchor):
+			best_d = d
+			best = unit
+	return best
+
+
+## Does any of `ships` have a straight line to `p` that no rock stops?
+static func _clear_line(w: World, ships: Array[Ship], p: Vector2) -> bool:
+	return ships.any(func(s: Ship) -> bool: return w.asteroids.segment_hit(s.global_position, p, 0.0).is_empty())
+
+
+## Does a gun of an enemy turret or of the enemy mothership that `team` knows of reach `p`, one that does not reach the
+## guarded point `anchor` too? A drone there is left alone: shooting it would draw the ships under those guns.
+static func _under_guns(w: World, team: int, p: Vector2, anchor: Vector2) -> bool:
+	var ts: TeamState = w.teams[team]
+	var ms := w.mothership(Rules.enemy_of(team))
+	if ms != null and ms.alive:
+		var far := Weapons.reach(Weapons.get_def("ms_ion"))
+		if ts.known_ems_hull_dist(p) < far and ts.known_ems_hull_dist(anchor) >= far:
+			return true
+	for t: Turret in w.turrets:
+		if t.alive and t.team == Rules.enemy_of(team) and t.is_built() and (t.seen_mask & (1 << team)) != 0 \
+				and p.distance_to(t.global_position) < t.reach() and anchor.distance_to(t.global_position) >= t.reach():
+			return true
+	return false
 
 ## The nearest visible enemy ship or minion within `radius` of `center`, or null. The spatial hash is filled once a tick, so a unit
 ## in it may have been freed since: each is checked before it is used.

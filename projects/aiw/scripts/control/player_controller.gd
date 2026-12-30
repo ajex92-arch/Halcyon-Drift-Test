@@ -26,9 +26,6 @@ extends RefCounted
 ##     side that is already focused goes back to balanced.
 ##   1-4: energy routing (weapons, shields, thrusters, balanced); not while the X wheel is held, and not in mode 3 (the keys are the
 ##     command card's hull digits there; a click on the energy readout still works).
-##     With energy pools (ship.pools) there is no routing: 1, 2 and 3 PICK guns, shields or engines (energy_pick), E raises
-##     and Q lowers the picked one's priority (they are no slide keys then, KeyMap.set_pools), 4 overcharges the picked one (or stops it),
-##     and a click on a pool of the readout picks it and raises (left) or lowers (right) its priority.
 ##   In mode 3 (the command view or board open) the aim holds like it does for the wheel, and clicks fire nothing.
 ##   R: repair kit (in mode 3 the key is the command card's Research key; a click on the kit slot still works). F: dock. V: flight assist on/off.
 ## An Admiral who flies in mode 3 (the command view or the Admiral board open) does not steer: at the end
@@ -76,10 +73,6 @@ var _abandon_key := false
 ## Set by the deputy's driver around its call of update() while the computer flies this ship (deputy.gd). V's pop-up
 ## stays away then with the command view or board open, as nothing the keys do reaches the ship.
 var brain_flies := false
-## With energy pools: the system the player has picked (EnergyPoolRules.GUNS, SHIELDS or ENGINES), Guns at each launch. The
-## readout and the ring show it; the simulation never reads it. It is recorded (ShipControls.pick_request) for a replay's
-## screen.
-var energy_pick := 0
 
 
 ## World makes this and passes itself in.
@@ -119,15 +112,6 @@ func update(ship: Ship, _dt: float) -> void:
 	# A replay of a recorded match flies the ship from the recording: the controls the player's
 	# ship used on this tick go in as they were, and no key or mouse is read.
 	if world.orders.replay_controls(ship):
-		# A recording's priorities and overcharge mean nothing to a ship without pools, and are not written again. A Vent
-		# stays: a battery ship vents too.
-		if ship.pools == null:
-			ship.controls.priority_request = -1
-			ship.controls.pick_request = -1
-			ship.controls.over_request = -1
-		# The player's pick, for the screen: _pool_step(), which set it, is not run here.
-		if ship.controls.pick_request >= 0:
-			energy_pick = mini(ship.controls.pick_request, 2)
 		ship.controls.drift = drift_keys(ship.controls)
 		ship.kick_keys = ship.f_line and not ship.controls.coasting  # as recorded, whatever the watcher has open
 		world.orders.record_controls(ship)
@@ -201,12 +185,9 @@ func update(ship: Ship, _dt: float) -> void:
 	# digits queue the hulls on the command card then) but a click on the energy readout still works.
 	var energy_keys := [["energy_weapons", Rules.ENERGY_WEAPONS], ["energy_shields", Rules.ENERGY_SHIELDS],
 		["energy_thrusters", Rules.ENERGY_THRUSTERS], ["energy_balanced", Rules.ENERGY_BALANCED]]
-	if ship.pools != null:
-		_pool_step(ship, energy_keys)
-	else:
-		for ek: Array in energy_keys:
-			if world.speed.just_pressed(ek[0]) and not world.wheel_hold and not _key_yields(world, ek[0]):
-				c.energy_request = int(ek[1])
+	for ek: Array in energy_keys:
+		if world.speed.just_pressed(ek[0]) and not world.wheel_hold and not _key_yields(world, ek[0]):
+			c.energy_request = int(ek[1])
 	# Step 8: repair kit (R). In mode 3 the key yields (R and the digits are the command card's keys then: Research, the hulls); a click
 	# on the kit slot still works.
 	if world.speed.just_pressed("use_kit") and not _key_yields(world, "use_kit"):
@@ -214,9 +195,6 @@ func update(ship: Ship, _dt: float) -> void:
 	# Step 8b: vent the energy (Z; Shift+Z in key layout C).
 	if world.speed.just_pressed("vent"):
 		c.vent = true
-		# With the energy pools a Vent press is written on the priorities' word, so it carries the present priorities too.
-		if ship.pools != null and c.priority_request < 0:
-			c.priority_request = ship.pools.priority_word()
 	# Step 9: dock (F). Ignored for half a second after launch, because the
 	# same F press that launched the ship from the hangar must not dock it
 	# again straight away.
@@ -252,44 +230,6 @@ func update(ship: Ship, _dt: float) -> void:
 	# this tick, when they differ from the last line (OrderQueue.record_controls). Nothing here
 	# changes the controls or the match.
 	world.orders.record_controls(ship)
-
-
-## Step 7 with energy pools. Keys 1, 2 and 3 (the first three of `energy_keys`) pick a system; then E and Q (pool_up,
-## pool_down) raise and lower the picked one; then a click on a pool of the readout picks it and raises or lowers its
-## priority by one (it works in mode 3 too). Every pick and change of the tick goes into ONE request, the wanted end state
-## of all three, written even when nothing changes: it shows the player is there. Key 4, or a click on the readout's
-## overcharge button, overcharges the picked system, or stops when it is the one that is overcharged.
-func _pool_step(ship: Ship, energy_keys: Array) -> void:
-	var c := ship.controls
-	var want := c.priority_request if c.priority_request >= 0 else ship.pools.priority_word()
-	var asked := false
-	for i in 3:
-		if _pool_key(String(energy_keys[i][0])):
-			energy_pick = i
-			asked = true
-	for step: Array in [["pool_up", 1], ["pool_down", -1]]:
-		if _pool_key(String(step[0])):
-			want = EnergyPools.word_step(want, energy_pick, int(step[1]))
-			asked = true
-	for i in 3:
-		for step: Array in [["pool_raise_%d" % i, 1], ["pool_lower_%d" % i, -1]]:
-			if world.speed.clicked(String(step[0])):
-				energy_pick = i
-				want = EnergyPools.word_step(want, i, int(step[1]))
-				asked = true
-	if asked:
-		c.priority_request = want
-		c.pick_request = energy_pick
-	if _pool_key(String(energy_keys[3][0])) or world.speed.clicked("overcharge"):
-		c.over_request = 0 if ship.pools.over == energy_pick else energy_pick + 1
-
-
-## Was the pools' key `action` pressed for the ship this tick? Not while the X wheel is held, and not when the press went
-## to the command card (mode 3 at the press: one press is one action). A world with no pools' keys has no pool_up.
-func _pool_key(action: String) -> bool:
-	if not InputMap.has_action(action) or not world.speed.just_pressed(action) or world.wheel_hold:
-		return false
-	return not (world.speed.key_tapped(action) and world.speed.card_had(action, world.mode3()))
 
 
 ## With damage_model on: is a bolt gun or the torpedo rack of `ship` out, or still waiting for a new press?

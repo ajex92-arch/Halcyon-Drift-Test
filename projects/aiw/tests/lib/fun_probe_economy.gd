@@ -528,7 +528,7 @@ func _hull_gap(open: Array, cash: float) -> int:
 ## The jungle pilot's corvette while it is short of it (pilot_shopping.gd _corvette_first(), read here): the shop's
 ## list holds it only once it can pay. Its hull id, else "". `wl` is the wish list as the shop gives it.
 func _short_of_corvette(brain: PilotAI, p: PilotProfile, ts: TeamState, wl: Array) -> String:
-	if wl != Ships.HULL_PREF[brain.temperament] or not JungleBigFeature.new_map_levels() or p.role != "jungle":
+	if wl != Ships.HULL_PREF[brain.temperament] or not JungleBigFeature.new_map_levels() or p.role != "jungle" or PilotGoals.fifth_word(p) != "off":
 		return ""
 	var hull := PilotShopping.jungle_corvette(ts)
 	if hull == "" or hull == p.hull_id or p.monster_kills < CORVETTE_KILLS:
@@ -822,7 +822,7 @@ func results(world: World, pilots: Array, skills: Array, late_min: float) -> Dic
 	# team-minute.
 	var inc := float(inc_late[0]) + float(inc_late[1])
 	var spent := float(spent_late[0]) + float(spent_late[1])
-	return {
+	var out := {
 		"money_30": money_30,
 		"money_end": money(world),
 		"earned_by_reason": reasons,
@@ -838,3 +838,9 @@ func results(world: World, pilots: Array, skills: Array, late_min: float) -> Dic
 		"admiral_decisions_late": decisions_late,
 		"admiral_decisions_per_min_late": FunStats.snap(FunStats.ratio(float(decisions_late), 2.0 * late_min), 0.001),
 	}
+	# The switches' numbers, each as [team 0, team 1], only while one of the switch's numbers is not its default.
+	var first := world.teams[0].part_report()
+	var second := world.teams[1].part_report()
+	for key: String in first:
+		out[key] = [first[key], second[key]]
+	return out

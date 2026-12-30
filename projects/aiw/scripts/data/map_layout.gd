@@ -116,6 +116,9 @@ const LANE_ORDER := ["top", "mid", "bot"]
 ## "outer", an "inner" and an "inhibitor" for each team on each lane) are made by
 ## lane_sites(). There is no turret site in the middle of a lane.
 static var NODES: Array = _plan.nodes
+## Team 0's small ore fields beside its mothership (MapPlan.home_fields; none on the standard map). MapBuilderNodes
+## builds them, for both teams, only with the tuned number "home_fields" on.
+static var HOME_FIELDS: Array = _plan.home_fields
 ## The size of a node's area (world units): its ore rocks lie inside this
 ## circle, normal asteroids are kept out of it, and the turret slots sit
 ## just outside it (140 further out).
@@ -150,6 +153,9 @@ static var CAMPS_CENTRE: Array = _plan.camps_centre
 ## off this list is never read. Same fields as CAMPS; the type is the
 ## existing medium camp, the carrier.
 static var CAMPS_EXTRA: Array = _plan.camps_extra
+## The extra jungle roads of the map file (MapPlan.roads), each {"id", "points"}; their half-turn partners are made
+## with them by MapBuilderRoute.with_roads().
+static var ROADS: Array = _plan.roads
 ## Asteroids are kept at least this far (world units) from each camp's
 ## spot (MapBuilderJungle).
 const CAMP_CLEAR_RADIUS := 650.0
@@ -289,9 +295,11 @@ static func use_plan(plan: MapPlan) -> void:
 	BASE_CLEAR_RADIUS = plan.base_clear_radius
 	LANES = plan.lanes
 	NODES = plan.nodes
+	HOME_FIELDS = plan.home_fields
 	CAMPS = plan.camps
 	CAMPS_CENTRE = plan.camps_centre
 	CAMPS_EXTRA = plan.camps_extra
+	ROADS = plan.roads
 	ENTRANCES = plan.entrances
 	SYMMETRY = plan.symmetry
 	LANE_PARTNER = plan.lane_partner
@@ -441,6 +449,16 @@ static func lane_sites() -> Array:
 	return out
 
 
+## The two turret spots of a pair (TurretData.PAIR) for the third turret whose single spot is `today`, on lane
+## `lane`: square to the lane line through the point of the line nearest `today`, PAIR_OFFSET off it on each side,
+## or PAIR_WALL_ROOM inside the wall where the lane is narrower. Slot 0 is on `today`'s side of the line.
+static func pair_spots(lane: String, today: Vector2) -> PackedVector2Array:
+	var on: Vector2 = Util.project_on_polyline(today, PackedVector2Array(LANES[lane]["points"]))["point"]
+	var n := (today - on).normalized()
+	var off := minf(TurretData.PAIR_OFFSET, float(LANES[lane]["half"]) - TurretData.PAIR_WALL_ROOM)
+	return PackedVector2Array([on + n * off, on - n * off])
+
+
 ## Where team `team`'s defense post on lane `lane` stands and its minions
 ## launch, as a dictionary: "pos" (the post's centre, on the same side of the
 ## lane's centre line as the lane's inhibitor turret, PostData.BACK along the
@@ -505,9 +523,10 @@ static func plan_nodes() -> Array:
 
 ## Does a node of kind `kind` belong to one team (only that team may build
 ## there, and the map maker writes it once for each team)? True for the lane
-## turret sites and the team's own jungle nodes; false for the shared nodes.
+## turret sites, the team's own jungle nodes and its home fields ("home"); false
+## for the shared nodes.
 static func is_team_kind(kind: String) -> bool:
-	return kind in LANE_SITE_KINDS or kind == "jungle_team"
+	return kind in LANE_SITE_KINDS or kind == "jungle_team" or kind == "home"
 
 
 ## Is `kind` one of the lane turret sites ("outer", "inner" or "inhibitor")?
@@ -548,3 +567,11 @@ static func lane_points(lane: String, team: int) -> PackedVector2Array:
 	if team == Rules.CINDER:
 		pts.reverse()
 	return pts
+
+
+## The arrow along lane `lane` toward the enemy's end, for `team`, at the point of the line nearest to `at` (the heading
+## of a lane turret with the tuned number "turret_face").
+static func lane_dir(lane: String, team: int, at: Vector2) -> Vector2:
+	var pts := lane_points(lane, team)
+	var s0 := float(Util.project_on_polyline(at, pts)["s"])
+	return (Util.polyline_at(pts, s0 + 1.0) - Util.polyline_at(pts, s0 - 1.0)).normalized()

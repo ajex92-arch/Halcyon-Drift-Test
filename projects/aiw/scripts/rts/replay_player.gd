@@ -126,12 +126,17 @@ func check_header(w: World) -> bool:
 	var live_head := _head_of(live)
 	var log_head: Dictionary = data["head"]
 	var old_log := int(data.get("version", 1)) < 2
-	# A log that names no parts switch was made before it, or with none typed: a typed --parts is not held against it.
-	if not ("," + str(log_head.get("opts", ""))).contains(",parts:"):
+	# A log that names no parts switch, or no tuned numbers, was made before them or with none typed: a typed --parts or
+	# --tune is not held against it (said in one line for --tune, which then changes the match it plays).
+	for word: String in ["parts:", "tune:"]:
+		if ("," + str(log_head.get("opts", ""))).contains("," + word):
+			continue
 		var kept := PackedStringArray()
 		for item in str(live_head.get("opts", "")).split(",", false):
-			if not item.begins_with("parts:"):
+			if not item.begins_with(word):
 				kept.append(item)
+			elif word == "tune:":
+				print("replay: the recording names no tuned numbers: the --tune of this run is not held against it")
 		live_head["opts"] = ",".join(kept) if not kept.is_empty() else "none"
 	var diffs := PackedStringArray()
 	for key in live_head:

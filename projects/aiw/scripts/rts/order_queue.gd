@@ -118,6 +118,9 @@ func configure() -> void:
 				player.until = ReplayOptions.parse_until(until as String)
 				if player.until < 0.0:
 					print("replay: --replay-until %s is not a time (seconds or m:ss); it is ignored" % str(until))
+		else:
+			# (A file that cannot be read any more: this match is live and the run's next matches forget the recording.)
+			Game.forget_replay()
 	if log != null or replay != null:
 		_listen()
 
@@ -277,11 +280,11 @@ func run_due() -> void:
 	if tc % HASH_EVERY == 0 and (log != null or replay != null):
 		if log != null:
 			log.hash_line(tc)
-		# (Once a playback of the human has stopped, the person's own play is not held against the recording.)
-		if replay != null and not _replay_stopped:
+		if replay != null:
 			replay.compare(tc, OrderLog.fingerprint_pair(world))
-	# After the stop no line of the recording is played; the orders given from then on run as in a live match.
-	if playing_back():
+	if replaying and _replay_stopped:
+		return
+	if replaying:
 		for o: Dictionary in replay.due(tc):
 			count_submitted(o)
 			if o.has("refused"):
@@ -305,12 +308,9 @@ func run_due() -> void:
 ## recording? World asks at the top of a tick, before the clock moves, so the match stays on the
 ## last recorded tick. If so it stops: it says where, prints its closing lines (close()) and, in a
 ## run with no window, ends the program; in a window the game is paused so that the last picture
-## stays, and the recording is let go: the run's next match does not read it (Game.forget_replay()).
-## Returns true that one time (World takes no tick then), false otherwise. After it no line of
-## the recording is played and nothing is compared with it (run_due): the person who plays on is a
-## player again (playing_back()), and one press of P ends this pause (HudPanels.toggle_command_pause()).
-## `as_window` takes the window's way in a run with no window too (a check).
-func stop_replay_if_due(as_window: bool = false) -> bool:
+## stays. Returns true that one time (World takes no tick then), false otherwise; no order is played
+## after it (run_due).
+func stop_replay_if_due() -> bool:
 	if not replaying or _replay_stopped:
 		return false
 	var tc := world.tick_count
@@ -324,13 +324,11 @@ func stop_replay_if_due(as_window: bool = false) -> bool:
 	_replay_stopped = true
 	print("replay: stopped %s" % why)
 	close(world)
-	if DisplayServer.get_name() == "headless" and not as_window:
+	if DisplayServer.get_name() == "headless":
 		world.get_tree().quit()
 	else:
 		world.get_tree().paused = true
 		Events.toast.emit("Replay stopped %s" % why)
-		# The recording has been played: Restart match, Quit to start and New match are live matches.
-		Game.forget_replay()
 	return true
 
 

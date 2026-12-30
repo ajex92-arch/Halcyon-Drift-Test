@@ -170,10 +170,10 @@ static func key_stop(s: Ship, action: String) -> Vector2:
 		var a := 0.0
 		if pushing:
 			if action == "thrust_back":
-				a = s.f_reverse + (ShipLineFlight.brake_push(s, t, v.dot(f)) * s.engine_gain() if s.f_line else 0.0)
+				a = s.f_reverse + (ShipLineFlight.brake_push(s, t, v.dot(f)) if s.f_line else 0.0)
 			elif action == "thrust_forward":
 				var share := minf(1.0, s.throttle + t / s.f_spool) if s.f_spool > 0.0 else 1.0
-				a = share * (ShipLineFlight.ahead_push(s, t) if s.f_line else s.f_accel) * s.push_factor() * s.engine_gain()
+				a = share * (ShipLineFlight.ahead_push(s, t) if s.f_line else s.f_accel)
 			else:
 				a = s.f_strafe
 		var before := v

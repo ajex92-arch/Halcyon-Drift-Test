@@ -362,7 +362,7 @@ func _drift_wanted(ship: Ship, err: float, why: bool) -> bool:
 	# A pilot under the middle skill books its next asking time before the start conditions are read.
 	if brain.skill < drift_mid_skill:
 		_drift_ask = now + drift_slow_gap
-	if not why or not _drift_able(ship) or ship.engine_energy().value < float(row.get("drift_drain", 0.0)) + drift_reserve or _path_hot(ship):
+	if not why or not _drift_able(ship) or ship.energy.value < float(row.get("drift_drain", 0.0)) + drift_reserve or _path_hot(ship):
 		return false
 	_drift_for = brain.target.get_instance_id()
 	_drift_from = now
@@ -374,7 +374,7 @@ func _drift_wanted(ship: Ship, err: float, why: bool) -> bool:
 func _drift_able(ship: Ship) -> bool:
 	var target := ai.target
 	var seen := target != null and target.visible_to(ship.team)
-	return seen and ship.can_boost and not ship.systems_off() and not ship.run_locked() and ship.engine_energy().value > ShipFlight.DRIFT_MIN_ENERGY and ship.velocity.length() >= ShipFlight.drift_floor(ship)
+	return seen and ship.can_boost and not ship.systems_off() and not ship.run_locked() and ship.energy.value > ShipFlight.DRIFT_MIN_ENERGY and ship.velocity.length() >= ShipFlight.drift_floor(ship)
 
 
 ## Every tick: fight the target, or fly to the goal.
@@ -403,7 +403,9 @@ func steer(ship: Ship) -> void:
 	# ships), or the target is still far away. A ship that is flying an escape
 	# or a retrace (PilotEscape) flies it first.
 	# (A big ship with every aimed gun out leaves too: it would close in with nothing to shoot with.)
-	var leaving := brain.state == "retreat" or (brain.fallback_t > 0.0 and (ship.is_small() or brain.no_gun))
+	# (aiw_ground's word run leaves the same way. A pilot called home against a minion wave flies on past its target until
+	# it has reached the fight.)
+	var leaving := brain.state == "retreat" or brain.ground_run or (brain.fallback_t > 0.0 and (ship.is_small() or brain.no_gun)) or ts.waves.coming(brain.profile)
 	if brain.target != null and brain.state != "home" and not leaving and not target_far(ship) and not brain.flight.escape.is_active():
 		fight(ship)
 	else:
@@ -1091,8 +1093,7 @@ func fight(ship: Ship) -> void:
 			if d > reach * 0.9:
 				# Out of reach: full ahead (boost when far and lined up).
 				c.forward = 1.0
-				# With energy pools the closing boost keeps a share of the main pool back, for the guns' refill, and none starts in a Vent.
-				c.boost = d > reach * 1.8 and ang_err < 0.25 and not PilotFlight.vent_bars_boost(ship) and (ship.pools == null or ship.main_energy().fraction() > float(PilotEnergyRules.POOLS["close_main"]))
+				c.boost = d > reach * 1.8 and ang_err < 0.25
 				c.strafe = 0.0
 			elif d < desired * 0.6:
 				# Too close: back off while sliding.
@@ -1120,10 +1121,10 @@ func fight(ship: Ship) -> void:
 			# range rules, the fire line and the special rules above. A small craft that is behind us, within
 			# 1.2 times our reach, with its nose on us, starts a break when none is running and the cooldown is
 			# over; for BREAK_SECS the face point is across the line to it on the side picked at the start,
-			# at full thrust and boost (a Fighter may drift instead, below; in a Vent too: the getaway is paid from the engines' pool), with no fire and no special (never the Snap turn).
+			# at full thrust and boost (a Fighter may drift instead, below), with no fire and no special (never the Snap turn).
 			var now := brain.world.time
 			var to_t := tp - ship.global_position
-			if (now >= _break_until and now >= _break_cool_until and not hidden
+			if (not brain.wave_hold and now >= _break_until and now >= _break_cool_until and not hidden
 					and ship.is_small() and target is Ship and (target as Ship).is_small()
 					and d <= reach * BREAK_REACH
 					and absf(Util.ang_diff(ship.rotation, to_t.angle())) > BREAK_BEHIND
@@ -1134,7 +1135,7 @@ func fight(ship: Ship) -> void:
 				_break_cool_until = _break_until + BREAK_COOLDOWN
 			# How far the nose is from the face point: the aim point's error from above, unless a break moves the face point.
 			var nose_err := ang_err
-			if now < _break_until:
+			if now < _break_until and not brain.wave_hold:
 				c.face_point = ship.global_position + Vector2.from_angle(to_t.angle() + _break_side * PI * 0.5) * BREAK_AIM
 				c.forward = 1.0
 				c.strafe = 0.0
@@ -1153,6 +1154,17 @@ func fight(ship: Ship) -> void:
 				c.forward = 0.0
 				c.strafe = 0.0
 				c.boost = false
+	# aiw_hunt's word b: pressed by a wave, a small gun ship keeps its nose and its fire on the target and pushes its
+	# sticks toward the goal (PilotGoals.think_lane() set it nearer home), with no boost and no drift.
+	if brain.wave_hold and ship.is_small() and not Ships.has_role(ship.hull_id, "torpedo"):
+		var back := (brain.goal - ship.global_position).normalized()
+		# (aiw_keep's brake: against our own motion, easing off below 60, so a ship at rest is not taken for pinned.)
+		if brain.keep_brake:
+			back = (-ship.velocity / 60.0).limit_length(1.0)
+		c.forward = back.dot(Vector2.from_angle(ship.rotation))
+		c.strafe = back.dot(Util.port_of(ship.rotation))
+		c.boost = false
+		c.drift = false
 	# No shots into the rock between us and a hidden target (and no focus
 	# shot spent on it).
 	if hidden:

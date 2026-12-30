@@ -161,8 +161,6 @@ var out_latch := false
 var beam_on := 0.0
 ## Burst beams: seconds left of the rest between bursts.
 var beam_off := 0.0
-## Burst beams: how much faster that rest runs (overcharged guns; Ship._weapons() sets it). Never the burst's damage.
-var rest_mult := 1.0
 ## The share of full work this gun's crew does (1.0 = full, and for every gun with no crew): it lengthens a gun's
 ## reload and a burst beam's rest, never the damage of a shot or of a beam.
 var work := 1.0
@@ -669,7 +667,7 @@ func _update_beam(dt: float, fire: bool, dmg_mult: float, length: float, energy:
 	var off_time: float = float(def.get("off", 0.0))
 	beam_firing = false
 	if beam_off > 0.0:
-		beam_off -= dt * rest_mult
+		beam_off -= dt
 	var bonus := next_mult
 	if on_time > 0.0:
 		# Burst beams (ion): a trigger pull commits to a full burst, and a

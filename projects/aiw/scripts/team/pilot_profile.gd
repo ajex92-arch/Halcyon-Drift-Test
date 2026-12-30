@@ -355,9 +355,7 @@ func module_blocker(id: String) -> String:
 	return shop.module_blocker(id)
 
 
-## Fit module `id`, or sell it back for 40% if it is already fitted (the shop's
-## own rule: with the switch hangar_ledger on, the person's hangar sells through
-## the ledger in HumanCmd instead).
+## Fit module `id`, or sell it back for 40% if it is already fitted.
 ## Returns "" or why not. The real code is PilotProfileShop.toggle_module().
 func toggle_module(id: String) -> String:
 	return shop.toggle_module(id)

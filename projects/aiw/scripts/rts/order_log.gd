@@ -19,7 +19,7 @@ extends RefCounted
 ##   A match played on a map other than the standard one also has map=<id> (the --map launch option) after screen=
 ##   and before practice= and fp0=; a standard match's header has no such word, so it is the text it always was.
 ##   o <apply_tick> <team> <seat> <h|a|t> <id> <KIND> <json> <ok or reason code>   (see Order)
-##   c <tick> <seat> <aim> <face> <forward> <strafe> <flags> <focus> <energy> [p<n> [v]]   a human pilot's flight controls
+##   c <tick> <seat> <aim> <face> <forward> <strafe> <flags> <focus> <energy>   a human pilot's flight controls
 ##   b <tick> <seat> <command> <json arguments> <ok or refused>   a command the human gave on a screen
 ##   f <tick> <team> <op> <word> <word>   a decision of the computer Admiral about its own ship (AdmiralField)
 ##   i <tick> <team> <seat> <KIND> <reason code>   a person's order that was refused as it was given
@@ -99,12 +99,12 @@ static func make_header(w: World) -> String:
 		"wings=%s" % Squads.wings_text(), "cwings=%d" % Squads.cwings_flag(),
 		"play=%s" % play_word(), "opts=%s" % opts_word(), "screen=%s" % screen_word(),
 	]))
-	# The map: named only for a match played on a map other than the standard one, so a standard match's header is the
-	# text it always was. The word is the id of the map that is played (WorldSetup.read_map_option()), never the text of
-	# the option: an id that cannot be used plays the drawn map, and the header names that one.
-	var choice := WorldSetup.read_map_option(Game.opt("map"))
-	if choice["plan"] != null:
-		parts.append("map=%s" % str(choice["id"]))
+	# The map: named only for a match played on a map other than the standard one (the launch option --map), so a
+	# standard match's header is the text it always was. An option that asks for the standard map, or names a map
+	# that cannot be loaded, plays the standard map and adds no word.
+	var map_id: Variant = Game.opt("map")
+	if WorldSetup.read_map_option(map_id)["plan"] != null:
+		parts.append("map=%s" % str(map_id))
 	# A practice range is marked from its first tick: who else is on the map (the switches' presses are
 	# the log's own PRACTICE order lines). A normal match's header has no such word.
 	if w.practice:
@@ -144,12 +144,32 @@ static func play_word() -> String:
 		int(Game.damage_modifiers_removed), int(Game.big_hull_flight)]
 
 
+## The --tune numbers as the header's one item "tune:name:value;name:value" (";" between pairs, because opts= is
+## split at commas): the pairs in Game.TUNE_NAMES order, a pair at its default left out, "" when none is left. The
+## value is written as it was typed, so a replay reads the very same number.
+static func tune_item() -> String:
+	var typed := {}
+	for pair: String in str(Game.opt("tune", "")).split(",", false):
+		var kv := pair.split(":")
+		if kv.size() == 2:
+			typed[kv[0]] = kv[1]
+	var out := PackedStringArray()
+	for name: String in Game.TUNE_NAMES:
+		if Game.tune_pairs.has(name) and float(Game.tune_pairs[name]) != float(Game.TUNE_DEFAULTS[name]):
+			out.append("%s:%s" % [name, str(typed.get(name, Game.tune_pairs[name]))])
+	return "tune:" + ";".join(out) if not out.is_empty() else ""
+
+
 ## The header's opts= word: the test options that change the simulation and that were given
 ## (ReplayOptions.SIM_OPTIONS), "name" or "name:value", or "none".
 static func opts_word() -> String:
 	var items := PackedStringArray()
 	for key: String in ReplayOptions.SIM_OPTIONS:
 		var v: Variant = Game.opt(key)
+		if key == "tune":
+			if tune_item() != "":
+				items.append(tune_item())
+			continue
 		if key == "parts":
 			# The ships' parts switch is written whenever it was typed, off as well as on: "off", "0"
 			# and "false" all mean off, and the line below would drop two of them.

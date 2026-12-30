@@ -137,23 +137,17 @@ func refresh() -> void:
 		_place_text("dock", "Launch", "Launch from the dock (%s)" % key_f if not admiral else "Launch with the hangar's Launch button (%s with the hangar open)" % key_f, false, admiral or looking)
 	else:
 		_place_text("dock", "Dock", "Dock at the mothership (%s). It lights up when you are close enough." % key_f, in_range, ship == null or looking)
-	_place_text("hangar", "Hangar", "Open the hangar" + _bracket("hangar"), false, looking)
+	_place_text("hangar", "Hangar", "Open the hangar (%s)" % KeyMapText.key_of("hangar"), false, looking)
 	if admiral:
 		_place_text("seat", "Board", "Admiral board (%s)" % KeyMapText.key_of("admiral_board"), false, looking)
-		_place_text("view", "Camera", "Camera: free or follow your ship" + _bracket("center_camera"), not w.camera.free, looking)
+		_place_text("view", "Camera", "Camera: free or follow your ship (%s)" % KeyMapText.key_of("center_camera"), not w.camera.free, looking)
 	else:
 		_place_text("seat", "Scores", "Hold %s for scores" % KeyMapText.key_of("admiral_board"), false, true)
 		_place_text("view", "Centre", "Keep the camera on your ship; click again to let go (%s)" % KeyMapText.key_of("center_on_ship"), w.camera.centre_latched, looking)
 	_place_text("assist", "Assist", "Flight assist on or off (%s)" % KeyMapText.key_of("assist_toggle"), false, ship == null or looking)
-	_place_text("help", "Help", "Help" + _bracket("help"), false, looking)
+	_place_text("help", "Help", "Help (%s)" % KeyMapText.key_of("help"), false, looking)
 	var menu_tip := "Bring the pause menu back (Esc)" if looking else "Pause menu: speed, full screen, controls (%s)" % KeyMapText.key_of("pause")
 	_place_text("menu", "Menu", menu_tip, false, false)
-
-
-## " (B)": the key that does `action` right now, for a tooltip; "" when none does.
-func _bracket(action: String) -> String:
-	var key := KeyMapText.key_for(action, hud)
-	return " (%s)" % key if key != "" else ""
 
 
 ## Set one button: its words, tooltip, lit look and whether it does nothing (disabled).

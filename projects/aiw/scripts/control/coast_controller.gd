@@ -126,6 +126,5 @@ static func brake_accel(ship: Ship) -> float:
 	var against := -ship.velocity / speed
 	var fwd := against.dot(Vector2.from_angle(ship.rotation))
 	var side := against.dot(Util.port_of(ship.rotation))
-	# (The push ahead is weaker for a ship with energy pools whose engines ran short.)
-	var accel := (ship.f_accel * ship.push_factor() if fwd > 0.0 else ship.f_brake) * fwd * fwd + ship.f_strafe * side * side
+	var accel := (ship.f_accel if fwd > 0.0 else ship.f_brake) * fwd * fwd + ship.f_strafe * side * side
 	return maxf(accel, 1.0)

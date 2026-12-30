@@ -149,16 +149,16 @@ const SETTINGS := {
 	DRONE: {"node": ["str", [], true]},
 	MODULE: {}, RESEARCH: {},
 	TURRET: {"ttype": ["enum", ["pd", "torp"], true]},
-	POST: {}, BAY: {},
-	# "by": who placed the ward, named only for the automatic spending, so that a replay keeps it. No "by" = the Admiral.
-	WARD: {"by": ["enum", [Ward.BY_AUTO], false]},
+	POST: {}, BAY: {}, WARD: {},
 	WAYPOINT: {"siege": ["enum", [0, 1], true]},
 	MOTHERSHIP_MOVE: {},
 	SIEGE: {"phase": ["enum", ["gather", "assault", ""], true]},
 	GAME_SPEED: {"hundredths": ["enum", [50, 75, 100, 150, 200], true]},
 	PAUSE: {},
 	ESCORT: {"role": ["enum", ["follow", "defend"], false]},
-	ATTACK: {"unpark": ["enum", [1], false]},
+	# ("unpark": the fleet layer's unpark step. "turret": its squadrons at an enemy turret, the switch aiw_siegehelp.
+	# Never both, value_check.)
+	ATTACK: {"unpark": ["enum", [1], false], "turret": ["enum", [1], false]},
 	HOLD: {"heading": ["int", [0, 359], false]},
 	MOVE: {"mass": ["enum", [0, 1], false]}, GUARD: {},
 	SET_FORMATION: {"formation": ["enum", [0, 1, 2, 3], true]},
@@ -352,6 +352,8 @@ static func value_check(o: Dictionary) -> String:
 		if bool((rows[key] as Array)[2]) and not settings.has(key):
 			return bad
 	if kind == SET_STANCE and not settings.has("fire") and not settings.has("move"):
+		return TEXT_VALUE
+	if kind == ATTACK and settings.has("turret") and settings.has("unpark"):
 		return TEXT_VALUE
 	if kind == FIRST_ORDER and not _first_shape_ok(settings):
 		return TEXT_VALUE

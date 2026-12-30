@@ -268,7 +268,7 @@ static func add_pilot_value(p: PilotProfile, row: Array) -> void:
 		row[0] += float(Ships.HULLS[p.hull_id]["price"])
 		var mods: Array = s.modules if s != null else p.modules
 		for m: String in mods:
-			row[1] += Parts.price_for(m, p.hull_id)
+			row[1] += Modules.price_for(m, p.hull_id)
 	row[2] += _gear_value(p)
 
 

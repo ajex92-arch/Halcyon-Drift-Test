@@ -313,8 +313,8 @@ func destination(brain: PilotAI) -> Vector2:
 	# Step 2: the base is under attack.
 	if ts.defending(world.time) and ts.defend_point != Vector2.INF:
 		return ts.defend_point
-	# Step 3: a jungler goes to the nearest live camp (its own side first).
-	if p.role == "jungle":
+	# Step 3: a jungler goes to the nearest live camp (its own side first); not one that aiw_fifth "lane" has on a lane.
+	if p.role == "jungle" and not PilotGoals.fifth_on_lane(p, world.time):
 		var best := Vector2.INF
 		var best_d := INF
 		for c: Unit in world.jungle_director.live_camps():

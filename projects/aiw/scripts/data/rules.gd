@@ -504,6 +504,36 @@ const BAY_BOUNTY := 200.0
 const BAY_TREASURY := 250.0
 ## Credits for the enemy pilot who makes the killing blow on a mining drone.
 const MINING_DRONE_BOUNTY := 35.0
+## Three switches, each off by default, and their numbers (all tuned: TUNABLES, --tune). The kill pay: what a bought
+## ship's kill pays its Admiral's funds, times what a pilot would have got (0 = off).
+const ADMIRAL_KILL_PAY := 0.0
+## Above 0: no cap on mining drones, and each takes one fleet place (0 = the cap of 14, no place).
+const DRONE_FLEET := 0.0
+## The computer Admiral's own most drones, read only with DRONE_FLEET on.
+const AI_DRONE_CAP := 14.0
+## Above 0: two small "home" ore fields by each mothership, on a map that writes them (the new map).
+const HOME_FIELDS := 0.0
+## The most free drones at home field A and at home field B; a drone a person sends has no limit.
+const HOME_A_ROOM := 3.0
+## The same for field B.
+const HOME_B_ROOM := 2.0
+## Ore the whole of field A grows back each second.
+const HOME_A_REFILL := 8.0
+## The same for field B.
+const HOME_B_REFILL := 6.0
+## Ore in one whole home field when full.
+const HOME_STOCK := 1200.0
+## Times a drone's cutting speed at a home field.
+const HOME_CUT := 0.066
+## A drone flies straight between a home field and its drop-off point when it is within this far (world units) of
+## the point.
+const HOME_STRAIGHT := 3000.0
+## The tuned numbers of each switch: a match output key of a switch is written only when one of them is not its default.
+const KILL_PAY_NAMES := ["admiral_kill_pay"]
+## The names of the drone switch.
+const DRONE_NAMES := ["drone_price", "drone_fleet", "ai_drone_cap"]
+## The names of the home fields.
+const HOME_NAMES := ["home_fields", "home_a_room", "home_b_room", "home_a_refill", "home_b_refill", "home_stock", "home_cut"]
 ## Credits for the pilot who makes the killing blow on a ward.
 const WARD_BOUNTY := 30.0
 ## Credits for the enemy pilot who makes the killing blow on a repair drone
@@ -650,8 +680,8 @@ const MOVE_DOT_MAX_EXTRA := 15000.0
 ## module (scripts/features/) installs it whenever its value is not the
 ## default here (FeatureRegistry); every default keeps the old rules (the
 ## launch name --preset=none) but damage_model's and order_hold's, "on" since 2026-12-23, and cpu_templates', move_free's,
-## move_dot's and drone_stay's, "on" since 2026-12-24, and deputy_hand's and buy_repeat's, "on" since 2026-12-25. The standard rules are the pairs of CouncilPresets "pick" on top of these
-## defaults.
+## move_dot's and drone_stay's, "on" since 2026-12-24, deputy_hand's, "on" since 2026-12-25, and drone_hunt's, "on" since
+## 2026-12-26. The standard rules are the pairs of CouncilPresets "pick" on top of these defaults.
 const VARIANT_DEFAULTS := {
 	## C11: what a mothership does the first time its hull drops to 35%
 	## (see MothershipRetreat): "systems_failure" | "none" | "last_stand"
@@ -869,18 +899,18 @@ const VARIANT_DEFAULTS := {
 	"break_turn": "off",
 	## CS2, the ledger in the hangar (Ledger's door functions buy_part, part_sell_value and undo_newest): "off" (today's
 	## game: the hangar buys and sells as before) | "on" (from CS2 S5: a part bought while docked sells back for all it
-	## paid until the launch, for Rules.SELL_BACK of it after, and can be undone). Read by HumanCmd (the person's hangar
-	## commands, by team), the hangar's words (HangarParts, Hangar) and the packet's sold row (tests/ai_packet.gd); no
-	## feature module.
+	## paid until the launch, for Rules.SELL_BACK of it after, and can be undone). Nothing reads it before CS2 S5; no feature module.
 	"hangar_ledger": "off",
-	## CS4a-S, the ten new parts on sale to a person (Parts.WAVE, Parts.for_sale_to): "off" (today's game) | "on" (the Parts tab
-	## shows their cards, the shop sells them to a person, never to a computer pilot). Asked by team (Game.variant_for), so a
-	## per-team option can switch one team's person. No feature module; no preset turns it on. --variant=parts_wave:on.
-	"parts_wave": "off",
 	## The wing shop (stage 4 part 2, slice 2): "off" (today's game: no Wing tab, and the commands buy_wing and sell_wing
 	## refuse) | "on" (the hangar's Wing tab shows and a pilot buys and sells a wingman). Read by team (Squads.shop_on,
 	## Game.variant_for). No feature module. Set by --variant=wing_shop:on; the match header carries it.
 	"wing_shop": "off",
+	## The camp fight (WingmanAI._camp_fight): "on" (the default: a wingman of a wing that follows or covers flies the wing's
+	## own shape and shoots at the camp and its Scum Fighters, a torpedo ship only at the camp, only after the pilot's own hit
+	## on them and only when it has no enemy to shoot) | "off" (the game before it: a wing waits in the jungle column while
+	## its pilot fights a Scum camp). Read by team
+	## (Game.variant_for). No feature module. Set by --variant=wing_camp:off; the match header carries it.
+	"wing_camp": "on",
 	## The computer Admiral's drone rule (AdmiralDroneRule, called from AdmiralAI.tick): "on" | "off". "on" (the
 	## default) makes the computer Admiral send its free
 	## mining drones to the ore nodes it may mine, each node up to its limit (the second number of the node's X/Y figure),
@@ -915,18 +945,35 @@ const VARIANT_DEFAULTS := {
 	## not name it). It changes nothing for a computer's team. Read by MiningDrone. No feature module. A recording
 	## plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
 	"drone_stay": "on",
+	## A squadron on Defend or Hold shoots enemy mining drones: "on" (the standard rule since 2026-12-26: in the team of a
+	## human Admiral a squadron at fire at will takes a seen enemy mining drone near its place when no ship or minion is in
+	## reach) | "off" (the rules before it: ships and minions only). It changes nothing for a computer's team. Read by
+	## SquadronThink.drone_rules(). No feature module. A recording plays the rule it was made with
+	## (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"drone_hunt": "on",
+	## The same for a computer's team: "off" (the standard rule) | "on". Read by team (Game.variant_for), so one side can be
+	## measured with --variant-team0. No feature module. A recording plays the rule it was made with
+	## (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"ai_hunt_drones": "off",
+	## The safe way of a person's mining drones: "off" (the game before it) | "on" (the default: in the
+	## team of a human Admiral a drone without an order works only a field whose road has no enemy the team knows of, waits
+	## beside the mothership while there is none, and may turn once on the way out) | "all" (trials: a computer's team
+	## too). Read by team (Game.variant_for) through DroneSafe. No feature module. A recording plays the rule it was made
+	## with (Game._apply_recorded_model()); one whose header does not name it plays "off".
+	"drone_safe": "on",
 	## A ship the deputy launched comes back to the hand: "on" (the standard rule since 2026-12-25: a ship the deputy
 	## launches for a human Admiral is theirs again on their first flying control, in flight; with the command view or board
 	## open nothing their keys do reaches a ship the deputy flies; V with both closed is a flying control) | "off" (the game
 	## before it: the launched ship has the computer's brain alone). Read by Deputy. No feature module. A recording plays
 	## the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
 	"deputy_hand": "on",
-	## A person's Repeat (from a build row's button or from a buy) stays on through a plain buy, whose item is built
-	## once, and cancelling a hull's last ship item takes it off: "on" (the standard rule since 2026-12-25) | "off" (the
-	## buy switches it off, the rules of a recording that does not name it). It changes nothing for a computer's team.
-	## Read by ProductionOrders.handle_produce() and handle_cancel(). No feature module. A recording plays the rule it
-	## was made with (Game._apply_recorded_model()); one whose header does not name it plays "off".
-	"buy_repeat": "on",
+	## Roads through the drawn map's jungle: "on" (the map's "roads" are added to a second road map, World.map.route_ships,
+	## that ships ask; a road over them is taken when it is flown sooner. Today they are two roads and their half-turn
+	## partners, for strike craft and corvettes; the default) | "off" (the one road map, as before). Read by
+	## team. Drones, wards, repair bays and the fields' labels keep the first road map either way. No feature module. A
+	## recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it plays
+	## "off".
+	"jungle_roads": "on",
 	## A person's order keeps out of rocks: "on" (since 2026-12-24: the point of a person's Move, Hold or Defend in a rock
 	## goes to a free place near it) | "off" (the rules before it). Only with "order_hold" on, only for a person's team. Read by
 	## SquadronThink.move_rules(). No feature module. A recording plays the rule it was made with
@@ -945,21 +992,164 @@ const VARIANT_DEFAULTS := {
 	## module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name it
 	## plays "off".
 	"move_net": "off",
-	## One order for several squadrons gives each its own point: "off" (the default: built, not yet in the standard rules)
-	## | "on" (a person's one Move to a point that two or more squadrons take gives each its own place round it, spaced by
-	## their shapes, and Fighters park facing the group's direction; corvettes and Destroyers never come to rest, so they show none). Only with "order_hold" on, only for a person's team. Read by MovePlaces.preview(). No feature
-	## module. A recording plays the rule it was made with (Game._apply_recorded_model()); one whose header does not name
-	## it plays "off".
-	"move_group": "off",
 	## Abandon ship (ShipWreck): "off" | "on" (with damage_model on, a Frigate, Destroyer or Battlecruiser carries one
 	## escape Scout: J, and three seconds later the captain leaves in it; the empty ship is a wreck that explodes and pays).
 	## Read by team (Game.variant_for) at launch. No feature module.
 	"abandon_ship": "off",
-	## The energy pools (build 1): "off" (today's one battery and its four routing settings) | "on" (EnergyPools: a
-	## reactor, a main pool and one pool each for guns, shields and engines; sizes in EnergyPoolRules). Read by team
-	## (Game.variant_for) at launch. No feature module.
-	"energy_pools": "off",
+	## The rule of the waves (WaveRule): a computer pilot does not fly at an enemy ship when a minion wave heavier than
+	## its own side's stands there or round itself. "off" (the game before it) | "a" (from a weight of 3) | "a5" (from 5) |
+	## "s" (a, but never where our ships outnumber theirs by 2 or more) | "c" (a, a ship in gun reach too, never a nearly
+	## dead one) | "b" (the default: a, and it gives ground while it is pressed). Read by team (Game.variant_for) once a lane
+	## think. No feature module. The words are checked (AIW_WORDS).
+	"aiw_hunt": "b",
+	## Giving ground in time (GroundRule): when a computer pilot gives ground, nose and guns on the enemy, engines away,
+	## toward home. "off" (the default) | "d" (enemies two to one and shields below full) | "w" (a heavy enemy wave at
+	## its place in the first 30 s after its launch) | "dw" (either) | "dwm" (dw, or at any time 5 enemy minions within
+	## 900 and alone: no minion of ours there, no ship of ours within 1,500, no turret of ours in reach) | "run" (dw,
+	## flown there nose first) | "n35", "n45" (no new rule: the soft retreat begins at that share of hull and shields). Read by team (Game.variant_for) once a
+	## think. No feature module. The words are checked (AIW_WORDS).
+	"aiw_ground": "off",
+	## Where a computer pilot waits, and when it launches. "off" (the default) | "st" (its post stays on our side of an
+	## enemy wave of weight 2 or more, or of any seen enemy minion while we have none out on the lane; a person's waypoint
+	## still wins) | "t" (st, and it does not launch alone into a wave at the bow when a mate is due: 10 s at most, once a
+	## docking). Read by team (Game.variant_for). No feature module. The words are checked (AIW_WORDS).
+	"aiw_post": "off",
+	## The computer Admiral's early ships (AdmiralProduction, step 7): "off" (the game before it) | "one" (the default: a
+	## Fighter squadron right after the Research Module, and the Scouts wait for the second squadron) | "s3" (the same, then one after
+	## every third step of the plan, after every step while a middle lane turret is missing, with the Fighter repeat
+	## off) | "s2" (the same with every second step). Each runs until 10:00 and changes nothing for a person's team.
+	## Read by team (Game.variant_for). No feature module.
+	"aiw_fleet": "one",
+	## Somebody comes home (TeamWaveCall): "off" (today's game) | "near" (when a wave of enemy minions that we do not hold
+	## stands at our mothership, two to four computer pilots gather behind the hull and fight it together; a pilot far from
+	## it is called when its flight home takes at most 30 seconds) | "far" (the same with 70 seconds). Read by team
+	## (Game.variant_for), never FeatureRegistry.is_on_for(). No feature module.
+	"aiw_home": "off",
+	## A group out of a besieged bow (GroundRule.dock_tick()): "off" (today's game) | "g3" (while enemy minions or ships
+	## stand before the launch point, the computer's docked pilots wait until three are ready and launch together, 20 s
+	## at most) | "g4" (four) | "clear" (they wait until the bow is clear). It goes before the bell of aiw_home and the
+	## wait of aiw_post's "t"; a jump to a bay or turret goes before it. Read by team (Game.variant_for). No feature
+	## module. The words are checked (AIW_WORDS).
+	"aiw_dock": "off",
+	## Out of the mothership's guns (KeepRule): a computer pilot's strike craft that may not shoot the enemy mothership.
+	## "off" (today's game) | "st" (its station stops short of the guns' ring, and it hunts and pushes nothing in there) |
+	## "k" (st, and it takes no target there that it would have to fly to, stands off from one, and flies out when it is
+	## inside) | "k2" (k with the smaller ring of the heavy battery). Never under a person's order. Read by team
+	## (Game.variant_for). No feature module. The words are checked (AIW_WORDS).
+	"aiw_keep": "off",
+	## The computer Admiral and its mining drones: "off" (today's game) | "p" (the pause: once drone_pause_losses
+	## drones are lost within drone_pause_window_s it orders no paid drone until drone_pause_quiet_s after that was
+	## last true; the orders not paid yet are cancelled, the free drones still come) | "c" (the cover, AdmiralProduction)
+	## | "pc" (both, each by its own sign). Nothing for a person's team. Read by team (Game.variant_for). No feature
+	## module. The words are checked (AIW_WORDS).
+	"aiw_drone": "off",
+	## The middle keeps its pilots (TeamMidCall): "off" (today's game) | "front" (while our middle wave stands under 45
+	## percent of its lane, the two middle pilots do not follow the computer Admiral's waypoint to another lane) | "save"
+	## (for 120 s after a middle turret of ours has fallen, with one still left, before 20:00 and our hull whole, the
+	## middle pilots and the jungle pilot hold at the next one, whatever the computer's waypoint says). A person's
+	## waypoint and a person's order win. Read by team (Game.variant_for), never FeatureRegistry.is_on_for(). No
+	## feature module. The words are checked (AIW_WORDS).
+	"aiw_mid": "off",
+	## How far from its place a bought squadron fights: "off" (today's game: the arrived mark falls when its leading ship
+	## is more than 900 from the place) | "full" (a computer's squadron keeps the mark while it has an enemy, out to its
+	## chase limit plus 900; not on an Attack, not in the move stance "hold", not while an enemy turret has one of its ships
+	## as target). Never for a person's Admiral, with a Deputy too. Read by team (Game.variant_for). No feature module. The
+	## words are checked (AIW_WORDS).
+	"aiw_leash": "off",
+	## A hurt wingman flies home by itself (WingmanAI), a person's own wing too: "off" (the game before it) | "home" (the
+	## default: under WingmanAI.HURT_HOME of its hull it flies home until it is mended; "Cover me", "Attack my target", "Guard that ship"
+	## and "Hold here" keep it out unless every engine is out). Read by the wingman's team (Game.variant_for) once a think,
+	## and by the HUD and the Help for what a person sees. No feature module. The words are checked (AIW_WORDS).
+	"aiw_wing": "home",
+	## The computer Admiral's squadrons get to where they are sent: "off" (today's game) | "help" (help, and the
+	## squadron that fills in for dead pilots, go only where they can be in time and stay until they have been there) |
+	## "push" (a fleet that has gone past a lane's middle together does not turn back because a newcomer is still on its
+	## way) | "both". Nothing for a person's team, with a Deputy too. Read by team (AdmiralFleet.arrive_word), never
+	## FeatureRegistry.is_on_for(). No feature module. The words are checked (AIW_WORDS).
+	"aiw_arrive": "off",
+	## The computer Admiral's fleet guards the middle while that is being lost: "off" (today's game) | "mid" (after a
+	## turret there falls or fell under half its hull, and while its road to the mothership lies open) | "turret" (after a
+	## turret only). Nothing for a person's team, with a Deputy too. Read by team (TeamView.rule_word), once a think, never
+	## FeatureRegistry.is_on_for(). No feature module. The words are checked (AIW_WORDS).
+	"aiw_lane": "off",
+	## The computer Admiral and a turret site of its middle that the enemy's waves have passed: "off" (today's game: the
+	## turret is bought back) | "front" (not bought back while they have passed it) | "ship" (the same, and a Fighter
+	## squadron is ordered in its place). The side lanes as today. "never" (a measuring word): no lane turret is bought back
+	## at all, on any lane, wave or no wave, and no squadron is ordered for it. Nothing for a person's team, with a Deputy
+	## too. Read by team (TeamView.rule_word), once a think, never FeatureRegistry.is_on_for(). No feature module. The
+	## words are checked (AIW_WORDS).
+	"aiw_rebuy": "off",
+	## AI week: may a computer pilot's way home end at a repair bay before its ship is fit? "off" (today's: the stop
+	## ends as soon as nothing is under half, and the ship flies on to the mothership) | "stay" (a stop that would end
+	## only for that goes on while the ship still needs mending, is inside the bay's range with a drone for it, has
+	## not been hit by an enemy for RepairData.BAY_CALM_S, and until PilotGoals.BAY_STAY_S after the word first kept
+	## it; the way to a bay for a holed ship that will have been calm that long on arrival counts the seals at the calm bay's rate). Not for a
+	## wingman, a bought ship's stand-in or a frigate. Read by team (Game.variant_for). No feature module.
+	"aiw_bay": "off",
+	## The computer Admiral's fleet finishes a mothership whose lane is open (no finished enemy lane turret on it that
+	## the team knows of): "off" (today's game) | "hit" (the yard buys Bombers, the fleet goes to that lane and gathers
+	## before the mothership, and once enough are together there it attacks). Nothing for a person's team, with a Deputy
+	## too. Read by team (TeamView.rule_word), never FeatureRegistry.is_on_for(). No feature module. The words are
+	## checked (AIW_WORDS). Its numbers are the finish_ rows of AdmiralProfileData.
+	"aiw_finish": "off",
+	## A computer's squadron whose road first leads away from its point is not "blocked": "off" (the old rule: a squadron
+	## that is no SquadronRules.BLOCKED_GAIN nearer in a straight line after BLOCKED_TICKS is held for RETRY_TICKS) | "on"
+	## (the default: held only if its leading ship has not moved BLOCKED_GAIN in that time either, as a person's squadron
+	## already is under order_hold; SquadronRules.BLOCKED_EXCUSES times in a row at most, then held once as with "off").
+	## Nothing while a person is Admiral, with a Deputy too. A recording that does not name it plays "off". Read by team
+	## (SquadronThink.noblock_rules), never FeatureRegistry.is_on_for(). No feature module. The words are checked
+	## (AIW_WORDS).
+	"aiw_noblock": "on",
+	## On an exact tie of the computer Admiral's goal lane: "off" (the first of top, middle, bottom) | "mid" (the default:
+	## the first of middle, top, bottom, LaneInfluence.TIE_MID, as the profile row fleet_tie_mid does for one profile).
+	## Never while a person is Admiral, whoever leads the fleet at the moment, a Deputy included. A recording that does not name it
+	## plays "off". Read by team (Game.variant_for), never FeatureRegistry.is_on_for(). No feature module. The words are
+	## checked (AIW_WORDS).
+	"aiw_tie": "mid",
+	## What the computer's jungle pilot does: "off" (today's: camps, and a corvette once it can) | "ship" (no corvette
+	## first, the whole match) | "lane" (that, a lancer's ships, and from 10:00 the middle lane instead of the camps)
+	## | "hunt" (no corvette, and from 10:00 it hunts enemy pilots between camps, JungleScaleFeature, with the jungle_scale
+	## switch on). Never a person's pilot or a crew's. Read by team (PilotGoals.fifth_word), never FeatureRegistry.is_on_for(). No
+	## feature module. The words are checked (AIW_WORDS).
+	"aiw_fifth": "off",
+	## May the computer's jungle pilot fly home for gear from far out? "off" (today's: a trip home for gear alone only
+	## from within 9,000 of the mothership) | "far" (also from farther out, while it stands between two camps: its camp
+	## fallen or none, no wave call or middle hold, not on a lane by aiw_fifth; the bank rule is today's). Never a
+	## person's pilot, a wingman or a crew. Read by team (Game.variant_for). No feature module. The words are checked
+	## (AIW_WORDS).
+	"aiw_shop": "off",
+	## Do a computer Admiral's bought squadrons answer a minion wave at its mothership? "off" (today's) | "home" (while
+	## 8 or more enemy minions that the team sees, 6 more than its own, stand within the base alarm's radius, half of the
+	## free squadrons in reach of the wave, at least one, meet it: AdmiralReactions._wave_act, WaveBell). Never a person's
+	## Admiral, with a Deputy too; only while the profile's react_under_attack is on. A recording that does not name it
+	## plays "off". Read by team (Game.variant_for). No feature module. The words are checked (AIW_WORDS).
+	"aiw_fleetwave": "off",
+	## Do a computer's ships answer a hit on a lane's defense post or home turret? "off" (today's) | "on" (while an enemy
+	## hit it less than 3 s ago, the computer pilots of that lane within 9,000 and one bought squadron of a computer Admiral
+	## go there: PilotSenses.threatened_place, PilotGoals._pick_station, AdmiralReactions._post_act). Never a person's ship,
+	## order or squadron. A recording that does not name it plays "off". Read by team (Game.variant_for). No feature module.
+	## The words are checked (AIW_WORDS).
+	"aiw_postcall": "off",
+	## Do a computer Admiral's squadrons that stand together shoot the enemy turret our minions are at? "off" (today's) |
+	## "on" (the goal lane's first enemy turret, seen, with 3 or more of our minions in its range and 4,000 or more from the
+	## enemy mothership's hull gets one Attack order from 2 or more squadrons within 4,000 of it; they go back when no
+	## minion of ours is left in its range, or the hull is within 4,000 of it: AdmiralFleet.siege_turret). Never a
+	## person's Admiral, with a Deputy too; only while the profile's fleet_play is on. A recording that does not name it
+	## plays "off". Read by team (Game.variant_for). No feature module. The words are checked (AIW_WORDS).
+	"aiw_siegehelp": "off",
 }
+
+
+## The words a rule of the computer's takes (a row of VARIANT_DEFAULTS): Game refuses any other word, so a misspelt
+## one never plays as "off". Each such rule adds its row here: there is one AIW_WORDS and one word test in Game.
+const AIW_WORDS := {"aiw_hunt": ["off", "a", "a5", "s", "c", "b"], "aiw_ground": ["off", "d", "w", "dw", "dwm", "run", "n35", "n45"],
+	"aiw_post": ["off", "st", "t"], "aiw_fleet": ["off", "one", "s3", "s2"], "aiw_home": ["off", "near", "far"],
+	"aiw_dock": ["off", "g3", "g4", "clear"], "aiw_keep": ["off", "st", "k", "k2"], "aiw_drone": ["off", "p", "c", "pc"],
+	"aiw_mid": ["off", "front", "save"], "aiw_leash": ["off", "full"], "aiw_wing": ["off", "home"],
+	"aiw_arrive": ["off", "help", "push", "both"], "aiw_lane": ["off", "mid", "turret"],
+	"aiw_rebuy": ["off", "front", "ship", "never"], "aiw_bay": ["off", "stay"], "aiw_finish": ["off", "hit"], "aiw_noblock": ["off", "on"], "aiw_tie": ["off", "mid"],
+	"aiw_fifth": ["off", "ship", "lane", "hunt"], "aiw_shop": ["off", "far"], "aiw_fleetwave": ["off", "home"], "aiw_postcall": ["off", "on"],
+	"aiw_siegehelp": ["off", "on"]}
 
 
 ## Turn any size class into a list position 0..3 (small, medium, large,
@@ -1028,12 +1218,38 @@ const TUNABLES := {
 	"derelict_assist_window": "seconds of recent damage that count for a derelict kill (30; Economy)",
 	"derelict_last_hit_bonus": "extra share of a derelict's reward for the pilot who made the last hit (Jungle.LAST_HIT_BONUS, 0.25; Economy)",
 	"insurance_base": "share of a destroyed ship's value paid back to its pilot, on top of insurance gear (0.0; Economy)",
+	# Kill pay for the funds, drones in the fleet and the home fields (the constants above).
+	"admiral_kill_pay": "times what a pilot would get that a bought ship's kill pays its Admiral's funds; 0 = nothing (ADMIRAL_KILL_PAY; Economy)",
+	"drone_price": "credits for one mining drone (Structures.MINING_DRONE \"cost\", 200; Production)",
+	"drone_fleet": "above 0: no cap on drones, each takes one fleet place (DRONE_FLEET, 0; Capacity)",
+	"ai_drone_cap": "the computer Admiral's most drones, read only with drone_fleet on (AI_DRONE_CAP, 14; AdmiralAI)",
+	"home_fields": "above 0: two small ore fields by each mothership (HOME_FIELDS, 0; MapBuilderNodes)",
+	"home_a_room": "most free drones at home field A (HOME_A_ROOM, 3; WorldMining)",
+	"home_b_room": "most free drones at home field B (HOME_B_ROOM, 2; WorldMining)",
+	"home_a_refill": "ore home field A grows back a second (HOME_A_REFILL, 8; ResourceNode)",
+	"home_b_refill": "ore home field B grows back a second (HOME_B_REFILL, 6; ResourceNode)",
+	"home_stock": "ore in a full home field (HOME_STOCK, 1200; ResourceNode)",
+	"home_cut": "times a drone's cutting speed at a home field (HOME_CUT, 0.066; ResourceNode)",
 	# Respawn wait (MatchRules.respawn_time).
 	"respawn_base": "respawn wait in seconds at the start of the match (RESPAWN_BASE, 6; MatchRules)",
 	"respawn_per_minute": "extra respawn wait in seconds per minute of match time (RESPAWN_PER_MINUTE, 0.9; MatchRules)",
 	"respawn_max": "the longest respawn wait in seconds, before gear (RESPAWN_MAX, 50; MatchRules)",
 	# Turrets.
 	"turret_hull": "multiplier on the full hull of both turret types; a rebuilt turret's mend in points stays (1.0; Turret.full_hull())",
+	"turret_hull_outer": "multiplier on the full hull of a turret at an outer lane site, the designer's first (TurretData.SITE_HULL; Turret.hull_factor())",
+	"turret_hull_inner": "the same at an inner lane site, the designer's middle one (TurretData.SITE_HULL)",
+	"turret_hull_inhibitor": "the same at an inhibitor lane site, the designer's third one (TurretData.SITE_HULL)",
+	"turret_hull_back": "multiplier on the full hull of a turret bought back, on every node, instead of its site's; above 0 only (TurretData.BACK_HULL)",
+	"turret_hull_twin": "multiplier on the full hull of each turret of a pair, on top of its site's or the back number; above 0 only (TurretData.TWIN_HULL)",
+	"turret_pair": "above 0, the inhibitor lane sites have a pair of turrets, one on each side of the lane line; 0 = off (TurretData.PAIR)",
+	"turret_face": "above 0, a turret on a lane site faces along its lane toward the enemy's end; 0 = off (TurretData.FACE)",
+	"turret_rate_outer": "multiplier on the rate of fire of a turret at an outer lane site (TurretData.SITE_RATE; Turret.rate_factor())",
+	"turret_rate_inner": "the same at an inner lane site, the designer's middle one (TurretData.SITE_RATE)",
+	"turret_rate_inhibitor": "the same at an inhibitor lane site, the designer's third one (TurretData.SITE_RATE)",
+	"turret_rate_back": "multiplier on the rate of fire of a turret bought back, instead of its site's; above 0 only (TurretData.BACK_RATE)",
+	"turret_kit": "strength of a lane turret's batteries at the inner and inhibitor sites: 0 = none, above 0 (at most 1) they are built and it is their damage factor (TurretData.KIT, SITE_KIT)",
+	"turret_size_inner": "radius factor of a turret at an inner lane site, the designer's middle one; above 0 only (TurretData.SITE_SIZE; Turret.site_size())",
+	"turret_size_inhibitor": "the same at an inhibitor lane site, the designer's third one (TurretData.SITE_SIZE)",
 	"rebuild_lock": "seconds an ore node stays locked for building after a turret there is destroyed (TurretData.REBUILD_LOCK, 60; Turret.on_killed)",
 	# The AI admiral's sieges (AdmiralSiege) and their meeting points (TeamSiege).
 	"siege_start": "match time in seconds before which the AI declares no siege (AdmiralSiege.START_TIME, 1200)",
@@ -1086,6 +1302,30 @@ static func tune(name: String, default_value: Variant) -> Variant:
 	if t.is_empty():
 		return default_value
 	return t.get(name, default_value)
+
+
+## Is the kill pay on, and how much of a pilot's pay does it give (0 = off)?
+static func kill_pay() -> float:
+	return float(tune("admiral_kill_pay", ADMIRAL_KILL_PAY))
+
+
+## Is the drone switch on (no cap, a fleet place for each drone)?
+static func drone_fleet() -> bool:
+	return float(tune("drone_fleet", DRONE_FLEET)) > 0.0
+
+
+## The price of one mining drone in credits.
+static func drone_price() -> float:
+	return float(tune("drone_price", Structures.MINING_DRONE["cost"]))
+
+
+## Is one of the tuned numbers `names` (each in Game.TUNE_NAMES) not at its default in this match?
+static func part_changed(names: Array) -> bool:
+	for n: String in names:
+		var d := float(Game.TUNE_DEFAULTS[n])
+		if float(tune(n, d)) != d:
+			return true
+	return false
 
 
 ## Match time (seconds) from which the motherships may move:

@@ -22,6 +22,8 @@ extends RefCounted
 ## (turret_under_attack, allies_near, minions_tanking) and PilotTargeting
 ## (odds_at, enemy_turret_at, minions_near, minions_tanking,
 ## minions_at_hull). PilotAI._turret_under_attack() forwards here.
+## The static functions of the rule aiw_postcall (which post or home turret calls
+## for help, and where help goes) serve PilotGoals, AdmiralReactions and the probe.
 ##
 ## Words used here:
 ##   tanking  our minions stand inside an enemy turret's range, so the
@@ -143,15 +145,15 @@ func minions_at_hull(ms: Mothership, team: int, r: float) -> int:
 ## turret that nothing is tanking? True when every built enemy turret that has
 ## the post inside its reach is tanked by our minions (minions_tanking()), or, for
 ## a big ship (`big`: a large or capital hull), when every such turret is a
-## point-defense one (they hardly hurt big hulls). A post no turret guards is
-## always safe.
+## point-defense one with its one gun (they hardly hurt big hulls; one with
+## batteries does). A post no turret guards is always safe.
 func post_safe(post: Unit, team: int, big: bool) -> bool:
 	for t: Turret in ai.world.turrets:
 		if not t.alive or t.team == team or t.team == Rules.NEUTRAL or not t.is_built():
 			continue
 		if post.global_position.distance_to(t.global_position) >= t.range_r:
 			continue
-		if big and t.ttype == "pd":
+		if big and t.ttype == "pd" and t.mounts.size() == 1:
 			continue
 		if not minions_tanking(t, team):
 			return false
@@ -168,13 +170,17 @@ func turret_targeting(ship: Ship) -> Turret:
 
 
 ## A built enemy turret (not ours, not neutral) whose range covers point p,
-## plus `margin` extra world units, or null.
+## plus `margin` extra world units, or null. With pairs of turrets (the switch TurretData.PAIR) more than one may
+## cover p: then one that our minions do not tank is given first, when there is one.
 func enemy_turret_at(p: Vector2, team: int, margin: float) -> Turret:
 	var brain := ai
+	var tanked: Turret = null
 	for t: Turret in brain.world.turrets:
 		if t.alive and t.team != team and t.team != Rules.NEUTRAL and t.is_built() and p.distance_to(t.global_position) < t.range_r + margin:
-			return t
-	return null
+			if not TurretData.pair_on() or not minions_tanking(t, team):
+				return t
+			tanked = t
+	return tanked
 
 
 ## One of our turrets on `lane` that an enemy PILOT is attacking, or null:
@@ -194,3 +200,54 @@ func turret_under_attack(team: int, lane: String) -> Turret:
 				if u.kind == Unit.K_SHIP and u.team != team and u.alive:
 					return t
 	return null
+
+
+# --- a post or home turret under attack (the switch aiw_postcall) ------------------------------
+
+## A building calls for help for this long after an enemy's hit [match seconds].
+const POST_HIT_S := 3.0
+## Help goes this far from the building, toward our end of the lane.
+const POST_BACK := 300.0
+
+
+## Is our building `b` (a post or a turret) alive and hit by an enemy less than POST_HIT_S ago? False for one that has
+## died or was freed. Minions and neutrals count; a crash and our own side do not (Unit.last_enemy_hit_time).
+static func place_hit(b: Variant, now: float) -> bool:
+	return b != null and is_instance_valid(b) and (b as Unit).alive and now - (b as Unit).last_enemy_hit_time < POST_HIT_S
+
+
+## The place of `team` on `lane` that calls for help, or null: its finished defense post if it was hit just now, else a
+## finished turret of it on the lane's home site ("inhibitor") that was. This is the rule's one test; it reads only our
+## own buildings, so no enemy's place, seen or unseen.
+static func threatened_place(world: World, team: int, lane: String) -> Unit:
+	var post: Variant = world.defense_posts.site_of(team, lane).post
+	if place_hit(post, world.time) and (post as DefensePost).is_built():
+		return post as Unit
+	for t: Turret in world.turrets:
+		if t.team == team and t.node != null and t.node.lane == lane and t.node.node_kind == "inhibitor" and t.is_built() and place_hit(t, world.time):
+			return t
+	return null
+
+
+## Where help for `place` goes on the lane line `pts` (from our end): POST_BACK from it toward our end, along the lane
+## for a turret of a pair (it stands by the wall), and then out of our own turrets and posts for a hull of `radius`.
+static func post_point(world: World, place: Unit, pts: PackedVector2Array, radius: float) -> Vector2:
+	var at := place.global_position
+	var home := Util.polyline_at(pts, 0.0)
+	var p := at + (home - at).normalized() * POST_BACK
+	var turret := place as Turret
+	if turret != null and turret.node.is_pair():
+		var s := float(Util.project_on_polyline(at, pts)["s"])
+		p = at + Util.polyline_at(pts, s - POST_BACK) - Util.polyline_at(pts, s)
+	# (The distance of PilotGoals._clear_of, turrets first; a point on a building's centre leaves toward our end.)
+	var buildings: Array = []
+	buildings.append_array(world.turrets)
+	buildings.append_array(world.posts)
+	for b: Unit in buildings:
+		if b.team != place.team or not b.alive:
+			continue
+		var clear: float = b.radius + radius + 160.0
+		var away := p - b.global_position
+		if away.length() < clear:
+			p = b.global_position + (away.normalized() if away.length() > 0.0 else (home - b.global_position).normalized()) * clear
+	return p

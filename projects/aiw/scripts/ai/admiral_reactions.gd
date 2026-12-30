@@ -10,7 +10,9 @@ extends RefCounted
 ##
 ## HOW IT WORKS: once a think, before step 1 of AdmiralAI's list, think() reads this team's new records from the
 ## match's event stream (World.events_rts) with a cursor of its own, counts them (a record the stream dropped before
-## it could be read goes into `missed`), and then lets each reaction whose switch is on act. A reaction never runs
+## it could be read goes into `missed`), and then lets each reaction whose switch is on act; the fleet's answer to a
+## minion wave (the rule aiw_fleetwave, "off" by default) acts behind the base alarm's.
+## The answer to a hit post or home turret (the rule aiw_postcall, "off" by default) acts behind that one. A reaction never runs
 ## inside the event push: it runs at the next think, up to a second late, so it is part of the Admiral's own turn and
 ## draws no random number. Squadrons are always taken in id order. Every order goes through send(), the order queue's
 ## same-tick door from the Admiral's seat, exactly like the Admiral's other orders, so the match log's "a" lines and
@@ -61,6 +63,44 @@ var _lost_armed := false
 var _filler_id := 0
 var _filler_point := Vector2.ZERO
 var _filler_t := 0.0
+## The rule aiw_arrive, word help (AdmiralFleet.arrive_word), for that squadron: the match seconds of its first sending and
+## of its arrival (-1.0 for not yet), the point first named and the lane it was sent for.
+var _filler_since := -1.0
+var _filler_there := -1.0
+var _filler_first := Vector2.ZERO
+var _filler_lane := ""
+## The guard of the middle (aiw_lane) is open, as the fleet layer's last think left it: no new fill-in is sent.
+var guard_mid := false
+## The rule aiw_finish: the fleet layer's own list of its assault (squad id -> released or not), as its last think left
+## it (AdmiralFleet hands it over once; always empty with the word off). No fill-in takes a squadron of it.
+var assault := {}
+## The match second of the first think in which a test of that rule answered other than today's (-1.0 for never).
+var arrive_first_s := -1.0
+## The rule aiw_fleetwave: true for the match's own Admiral. Its Moves then wait for wave_send(), which AdmiralAI calls
+## after the siege step, so that a siege declared in the same think wins over the wave call. Elsewhere think() sends them.
+var wave_late := false
+## The squadrons held at a wave: squad id -> {"point": the Vector2 it was last sent to, "t": the match second}.
+var _wave := {}
+## The Moves of that rule not yet sent: squad id -> {"p": Vector2, "take": bool, "chose", "over", "why"}.
+var _wave_due := {}
+## The bell (null while the rule is off).
+var _bell: WaveBell
+## The match second of the bell's last look.
+var _bell_t := -INF
+## The match second of the rule's last think (-1.0 for none).
+var _wave_t := -1.0
+## Squadron-seconds held so far.
+var _wave_held_s := 0.0
+## The number that could be held (R) at the last taking.
+var _wave_r := 0
+## The rule aiw_postcall holds a squadron until its place has been calm this long [match seconds] (the wave bell's number).
+const POST_CALM_S := 5.0
+## The squadron held at a hit post or home turret, at most one: squad id -> {"place": the building, "lane", "what": "post"
+## or "turret", "point": where its Move goes, "calm": the match second of the first calm think (-1.0 for none)}.
+var _post := {}
+## The Move of that rule not yet sent (it waits for post_send(), behind the siege step): squad id -> {"p", "take", "chose",
+## "over", "why", "info": the entry of _post it belongs to}.
+var _post_due := {}
 
 
 ## Make the reactions of team `t` in world `w`. AdmiralAI makes this once.
@@ -96,8 +136,13 @@ func think(ts: TeamState) -> void:
 		_cap_act(ts)
 	if prof.on("react_under_attack") or deputy_leads:
 		_attack_act(ts)
+	_wave_act(ts)
+	_post_act(ts)
 	if prof.on("react_ship_lost"):
 		_lost_act()
+	if not wave_late:
+		wave_send(ts)
+		post_send(ts)
 
 
 ## The new records of our stream since the last read, oldest first; the cursor moves to the end of them.
@@ -350,6 +395,355 @@ func _name_of(rec: Squad) -> String:
 	return "the %s x%d" % [str(Ships.HULLS[rec.hull_id]["label"]), _ships_of(rec).size()]
 
 
+# --- a minion wave at our mothership (the switch aiw_fleetwave) -------------------------------------------------------------------
+#
+# A computer Admiral only, with react_under_attack on and the word "home". While the bell (WaveBell) rings, the nearest
+# free bought squadrons within the pilots' reach of TeamDefense.meet_point() of the wave get a Move there and are held:
+# half of those that could be, at least one. They are sent again under the call home's two numbers, and go back to their
+# rally points once the bell stops. The base alarm and our own siege empty the list with no order, as does a person in the
+# Admiral's seat. It never touches the defend point, the siege, a pilot or the player's feed.
+
+## Is squadron `id` held at a wave, or about to get the Move that takes or releases it? The fleet layer and the fill-in
+## leave such a squadron alone.
+func wave_holds(id: int) -> bool:
+	return _wave.has(id) or _wave_due.has(id)
+
+
+## The held squadrons that have a ship alive, in id order.
+func wave_squads() -> Array[Squad]:
+	var out: Array[Squad] = []
+	for rec: Squad in _own_squads():
+		if _wave.has(rec.id):
+			out.append(rec)
+	return out
+
+
+## The fleet layer has sent a held squadron home to dock: it is let go.
+func wave_let_go(id: int) -> void:
+	_wave_due.erase(id)
+	if _wave.erase(id):
+		_wave_note("released squadron %d to go home and refill" % id)
+
+
+## One think of the rule, after the call home and before the fill-in.
+func _wave_act(ts: TeamState) -> void:
+	var now := world.time
+	if _wave_t >= 0.0 and not _wave.is_empty():
+		_wave_held_s += float(_wave.size()) * (now - _wave_t)
+		counters["wave_call_s"] = snappedf(_wave_held_s, 0.1)
+	_wave_t = now
+	var person := str(ts.admiral) == "human"
+	if Game.variant_for(team, "aiw_fleetwave") != "home" or person or not prof.on("react_under_attack"):
+		if not _wave.is_empty():
+			_wave_empty("person" if person else "switch")
+		_bell = null
+		_bell_t = -INF
+		return
+	if _bell == null:
+		_bell = WaveBell.new(ts)
+	# (One look a second: a think comes once a second, give or take a tick's rounding.)
+	if now - _bell_t >= 0.99:
+		_bell_t = now
+		var rang := _bell.ringing
+		_bell.look(ts)
+		if _bell.ringing and not rang:
+			_bump("wave_bells_own")
+	for id: int in _wave.keys():
+		var held: Squad = world.squads.get(id) as Squad
+		if held == null or _ships_of(held).is_empty():
+			_wave.erase(id)
+			_wave_note("released squadron %d, which has no ship left" % id)
+		elif str(held.order.get("kind", "")) == OrderKinds.RETREAT:
+			_wave.erase(id)
+			_wave_note("released squadron %d, which is going home" % id)
+	if ts.defending(now) or ts.siege_lane != "":
+		var why := "alarm" if ts.defending(now) else "siege"
+		if _bell.ringing:
+			_bump("wave_gate_" + why)
+		if not _wave.is_empty():
+			_wave_empty(why)
+		return
+	if not _bell.ringing:
+		_wave_release()
+		return
+	var point := TeamDefense.meet_point(_bell.middle(), lanes.view.own_ms())
+	_wave_resend(point, now)
+	_wave_take(point, now)
+
+
+## Each held squadron is sent again when the point has moved far enough, at most once in the gap (the call home's numbers).
+func _wave_resend(point: Vector2, now: float) -> void:
+	var ids: Array = _wave.keys()
+	ids.sort()
+	for id: int in ids:
+		var info: Dictionary = _wave[id]
+		if point.distance_to(info["point"] as Vector2) <= prof.f("react_resend_dist") or now - float(info["t"]) < prof.f("react_resend_gap_s"):
+			continue
+		info["t"] = now
+		var rec: Squad = world.squads.get(id) as Squad
+		_wave_due[id] = {"p": point, "take": false, "chose": "sends %s to meet the wave again" % _name_of(rec), "over": "leaving it where it is",
+				"why": "the wave has moved more than %d since the last order" % roundi(prof.f("react_resend_dist"))}
+
+
+## Why squadron `rec` may not be taken for the point `point` ("" when it may).
+func _wave_gate(rec: Squad, point: Vector2) -> String:
+	if rec.id == _filler_id:
+		return "filler"
+	if assault.has(rec.id):
+		return "assault"
+	if str(rec.order.get("kind", "")) == OrderKinds.RETREAT:
+		return "retreat"
+	var ships := _ships_of(rec)
+	if _centre_of(ships).distance_to(point) >= _reach_of(ships):
+		return "reach"
+	return ""
+
+
+## Take the nearest free squadrons until half of those that could be held are held, at least one.
+func _wave_take(point: Vector2, now: float) -> void:
+	var near: Array = []
+	for rec: Squad in _own_squads():
+		if _wave.has(rec.id):
+			continue
+		var gate := _wave_gate(rec, point)
+		if gate != "":
+			_bump("wave_gate_" + gate)
+			continue
+		near.append([_centre_of(_ships_of(rec)).distance_to(point), rec.id, rec])
+	near.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+	var r := _wave.size() + near.size()
+	@warning_ignore("integer_division")
+	var most := maxi(1, r / 2)
+	for row: Array in near:
+		var rec: Squad = row[2]
+		if _wave.size() >= most:
+			_bump("wave_gate_cap")
+			continue
+		_wave_r = r
+		_wave[rec.id] = {"point": point, "t": now}
+		_wave_due[rec.id] = {"p": point, "take": true, "chose": "sends %s to meet the wave at the mothership" % _name_of(rec), "over": "leaving it where it is",
+				"why": "%d enemy minions against %d of ours within %d of the mothership" % [_bell.e(), _bell.o(), roundi(_bell.radius())]}
+
+
+## The bell has stopped: each held squadron goes back to its own rally point and is let go.
+func _wave_release() -> void:
+	var ids: Array = _wave.keys()
+	ids.sort()
+	for id: int in ids:
+		var rec: Squad = world.squads.get(id) as Squad
+		_wave.erase(id)
+		_wave_due[id] = {"p": Vector2(rec.rally), "take": false, "chose": "sends %s back to its rally point" % _name_of(rec), "over": "leaving it at the base",
+				"why": "the wave is held"}
+		_wave_note("released squadron %d, the wave is held" % id)
+
+
+## Let every held squadron go with no order, and say why ("alarm", "siege", "person" or "switch").
+func _wave_empty(why: String) -> void:
+	var ids: Array = _wave.keys()
+	ids.sort()
+	_wave.clear()
+	_wave_due.clear()
+	_wave_note("emptied its wave list (%s): squadron %s" % [why, ", ".join(PackedStringArray(ids.map(func(i: int) -> String: return str(i))))])
+
+
+## The rule's own line in the decision log: what happened, then the bell's numbers, R and the number held.
+func _wave_note(what: String) -> void:
+	var e := 0 if _bell == null else _bell.e()
+	var o := 0 if _bell == null else _bell.o()
+	var radius := 0.0 if _bell == null else _bell.radius()
+	AdmiralLog.of(world).note(team, "react.wave", "%s: E %d, O %d, radius %d, R %d, held %d" % [what, e, o, roundi(radius), _wave_r, _wave.size()])
+
+
+## Send the rule's Moves of this think. A siege declared since (the match's own Admiral calls this after its siege step)
+## empties the list instead, with no order.
+func wave_send(ts: TeamState) -> void:
+	if ts.siege_lane != "" and not (_wave.is_empty() and _wave_due.is_empty()):
+		if _bell != null and _bell.ringing:
+			_bump("wave_gate_siege")
+		_wave_empty("siege")
+		return
+	if _wave_due.is_empty():
+		return
+	var ids: Array = _wave_due.keys()
+	ids.sort()
+	for id: int in ids:
+		var due: Dictionary = _wave_due[id]
+		var rec: Squad = world.squads.get(id) as Squad
+		var sent := rec != null and _move(rec, due["p"] as Vector2, "react.wave", due["chose"], due["over"], due["why"])
+		if not _wave.has(id):
+			continue
+		if due["take"]:
+			if sent:
+				_bump("wave_calls")
+				_wave_note("took squadron %d against the wave" % id)
+			else:
+				_wave.erase(id)
+				_bump("wave_gate_refused")
+		elif sent:
+			_wave[id]["point"] = due["p"]
+	_wave_due.clear()
+
+
+# --- a post or home turret under attack (the switch aiw_postcall) -----------------------------------------------------------------
+#
+# A computer Admiral only, with react_under_attack on and the word "on". While a lane's defense post or home turret is hit
+# (PilotSenses.threatened_place), the nearest free bought squadron within the pilots' reach of the pilots' point gets one
+# Move there and is held, at most one a team. It goes back to its rally point once that building has been calm (or dead) for
+# POST_CALM_S. The base alarm, our own siege, a person in the Admiral's seat and the wave bell taking it empty the list with
+# no order. Its Move waits for post_send(), so that a siege declared in the same think wins.
+
+## Is squadron `id` held at a post or home turret, or about to get the Move that takes or releases it? The fleet layer,
+## the fill-in and the push count leave such a squadron alone.
+func post_holds(id: int) -> bool:
+	return _post.has(id) or _post_due.has(id)
+
+
+## The held squadron, if it has a ship alive (a list of one or none).
+func post_held_squads() -> Array[Squad]:
+	var out: Array[Squad] = []
+	for rec: Squad in _own_squads():
+		if _post.has(rec.id):
+			out.append(rec)
+	return out
+
+
+## The fleet layer has sent the held squadron home: it is let go.
+func post_let_go(id: int) -> void:
+	_post_due.erase(id)
+	if _post.has(id):
+		var info: Dictionary = _post[id]
+		_post.erase(id)
+		_post_note("released", id, info, "it goes home")
+
+
+## One think of the rule, after the wave call and before the fill-in.
+func _post_act(ts: TeamState) -> void:
+	var now := world.time
+	var person := str(ts.admiral) == "human" or deputy_leads
+	if Game.variant_for(team, "aiw_postcall") != "on" or person or not prof.on("react_under_attack"):
+		_post_empty("a person has the Admiral's seat" if person else "the rule is off")
+		return
+	for id: int in _post.keys():
+		var held: Squad = world.squads.get(id) as Squad
+		var gone := ""
+		if held == null or _ships_of(held).is_empty():
+			gone = "it has no ship left"
+		elif str(held.order.get("kind", "")) == OrderKinds.RETREAT:
+			gone = "it is going home"
+		if gone != "":
+			var was: Dictionary = _post[id]
+			_post.erase(id)
+			_post_note("released", id, was, gone)
+		elif wave_holds(id):
+			_post_empty("the wave bell takes it")
+	if ts.defending(now) or ts.siege_lane != "":
+		_post_empty("the base alarm" if ts.defending(now) else "our siege")
+		return
+	for id: int in _post.keys():
+		var info: Dictionary = _post[id]
+		if PilotSenses.place_hit(info["place"], now):
+			info["calm"] = -1.0
+		elif float(info["calm"]) < 0.0:
+			info["calm"] = now
+		elif now - float(info["calm"]) >= POST_CALM_S - 0.01:
+			var rec: Squad = world.squads.get(id) as Squad
+			_post.erase(id)
+			_post_due[id] = {"p": Vector2(rec.rally), "take": false, "info": info, "chose": "sends %s back to its rally point" % _name_of(rec),
+					"over": "leaving it where it is", "why": "the %s of the %s lane is calm" % [info["what"], info["lane"]]}
+	_post_take()
+
+
+## The threatened places of our lanes, a post before a turret, then lane order: [{"lane", "place"}].
+func _post_places() -> Array:
+	var posts: Array = []
+	var turrets: Array = []
+	for lane: String in MapLayout.LANE_ORDER:
+		var place := PilotSenses.threatened_place(world, team, lane)
+		if place != null:
+			(posts if place is DefensePost else turrets).append({"lane": lane, "place": place})
+	return posts + turrets
+
+
+## With none held: the nearest free squadron in reach of the first threatened place that has one (the lower id on a tie).
+func _post_take() -> void:
+	if not _post.is_empty() or not _post_due.is_empty():
+		return
+	var places := _post_places()
+	if places.is_empty():
+		return
+	for row: Dictionary in places:
+		var place: Unit = row["place"]
+		var lane := str(row["lane"])
+		var pts := MapLayout.lane_points(lane, team)
+		var best: Squad = null
+		var best_d := INF
+		var best_p := Vector2.ZERO
+		for rec: Squad in _own_squads():
+			if rec.id == _filler_id or _called.has(rec.id) or wave_holds(rec.id) or assault.has(rec.id) \
+					or str(rec.order.get("kind", "")) == OrderKinds.RETREAT:
+				continue
+			var ships := _ships_of(rec)
+			var radius := 0.0
+			for s: Ship in ships:
+				radius = maxf(radius, s.radius)
+			var point := PilotSenses.post_point(world, place, pts, radius)
+			var d := _centre_of(ships).distance_to(point)
+			if d < _reach_of(ships) and d < best_d:
+				best = rec
+				best_d = d
+				best_p = point
+		if best == null:
+			continue
+		var what := "post" if place is DefensePost else "turret"
+		var info := {"place": place, "lane": lane, "what": what, "point": best_p, "calm": -1.0}
+		_post[best.id] = info
+		_post_due[best.id] = {"p": best_p, "take": true, "info": info, "chose": "sends %s to the %s of the %s lane" % [_name_of(best), what, lane],
+				"over": "leaving it where it is", "why": "our %s lane's %s is under attack" % [lane, what]}
+		return
+	_bump("post_squad_none")
+
+
+## Let the held squadron go with no order, and say why.
+func _post_empty(why: String) -> void:
+	for id: int in _post.keys():
+		_post_note("emptied its list of", id, _post[id], why)
+	_post.clear()
+	_post_due.clear()
+
+
+## The rule's own line in the decision log: the word, what happened, the squadron, the lane, the place, the distance and why.
+func _post_note(what: String, id: int, info: Dictionary, why: String) -> void:
+	var rec: Squad = world.squads.get(id) as Squad
+	var place: Variant = info["place"]
+	var d := -1
+	if rec != null and not _ships_of(rec).is_empty() and place != null and is_instance_valid(place):
+		d = roundi(_centre_of(_ships_of(rec)).distance_to((place as Node2D).global_position))
+	AdmiralLog.of(world).note(team, "react.postcall", "on: %s squadron %d, %s lane, %s, distance %d: %s" % [what, id, info["lane"], info["what"], d, why])
+
+
+## Send the rule's Move of this think. A siege declared since (the match's own Admiral calls this after its siege step)
+## empties the list instead, with no order.
+func post_send(ts: TeamState) -> void:
+	if ts.siege_lane != "":
+		_post_empty("our siege")
+		return
+	var ids: Array = _post_due.keys()
+	ids.sort()
+	for id: int in ids:
+		var due: Dictionary = _post_due[id]
+		var rec: Squad = world.squads.get(id) as Squad
+		var sent := rec != null and _move(rec, due["p"] as Vector2, "react.postcall", due["chose"], due["over"], due["why"])
+		if not due["take"]:
+			_post_note("released", id, due["info"], due["why"])
+		elif sent:
+			_bump("post_squads")
+			_post_note("took", id, due["info"], due["why"])
+		else:
+			_post.erase(id)
+	_post_due.clear()
+
+
 # --- pilots lost (note A4, a squadron fills in) --------------------------------------------------------------------------------
 
 ## After a pilot's ship was lost, while field_min_down (2) or more of our pilots are dead (on any lanes; the Admiral's own
@@ -357,51 +751,131 @@ func _name_of(rec: Squad) -> String:
 ## dead pilot's lane (the lowest seat's, AdmiralField.cover_lane; the point a lane rally uses). It goes back to its rally
 ## when fewer are dead. One squadron fills in at a time; it is sent again under the defence's re-send rule when the front
 ## moves.
+## With the word help of aiw_arrive: only a squadron that can be there in time is sent; it keeps the lane it was sent for,
+## its point follows that front only near the point first named; it is let go once it has been there (or after a minute on
+## the way: AdmiralFleet.still_held) with no Move to its rally; after that minute, with two or more still dead on another
+## lane first, the choice is made anew.
 func _lost_act() -> void:
 	var now := world.time
 	if _filler_id != 0:
 		var held: Squad = world.squads.get(_filler_id) as Squad
-		if held == null or _ships_of(held).is_empty() or _called.has(_filler_id):
+		if held == null or _ships_of(held).is_empty() or _called.has(_filler_id) or wave_holds(_filler_id) or post_holds(_filler_id):
 			_filler_id = 0
 	if not _lost_armed and _filler_id == 0:
 		return
 	var down := field.pilots_down()
+	var word := AdmiralFleet.arrive_word(world, team)
+	var arrive := word == "help" or word == "both"
+	# (Is the squadron out still held? Its arrival is noted here.)
+	var kept := arrive and _filler_id != 0 and _filler_held(now)
 	if down < prof.i("field_min_down"):
 		_lost_armed = false
-		_release_filler()
-		return
+		if not kept:
+			# (In a base alarm the fleet layer orders nobody: then the squadron goes to its rally, as without the rule.)
+			_release_filler(arrive and not world.teams[team].defending(now))
+			return
+		_bump("fill_kept")
+		_differs(now)
 	var lane := field.cover_lane()
+	if arrive and _filler_id != 0:
+		if down >= prof.i("field_min_down") and now - _filler_since >= AdmiralFleet.HELP_MAX_S and lane != _filler_lane:
+			# Its minute is over and its lane may be fine: let go, and the choice is made anew.
+			_filler_id = 0
+			_differs(now)
+		else:
+			if lane != _filler_lane:
+				_differs(now)
+			lane = _filler_lane
 	var point := Vector2(lanes.front_point(lane))
+	if arrive:
+		point = _out_of_reach(point)
 	if _filler_id == 0:
+		# aiw_lane: while the guard of the middle is open nobody is sent to fill in (_lost_armed stays: one may go later).
+		if guard_mid:
+			return
 		var best: Squad = null
 		var best_d := INF
+		var nearest: Squad = null  # today's choice
+		var nearest_d := INF
 		for rec: Squad in _own_squads():
-			if _called.has(rec.id):
+			# (aiw_finish: nor one that is attacking the mothership or waiting to: the next nearest goes. aiw_fleetwave: nor
+			# one held at a wave, a post or a home turret.)
+			if _called.has(rec.id) or assault.has(rec.id) or wave_holds(rec.id) or post_holds(rec.id):
 				continue
-			var d := _centre_of(_ships_of(rec)).distance_to(point)
-			if d < best_d:
+			var centre := _centre_of(_ships_of(rec))
+			var d := centre.distance_to(point)
+			if d < nearest_d:
+				nearest_d = d
+				nearest = rec
+			if d < best_d and (not arrive or AdmiralFleet.in_time(rec, centre, point)):
 				best_d = d
 				best = rec
+		if arrive and best != nearest:
+			_differs(now)
+			if best == null:
+				_bump("fill_too_far")
 		if best != null and _move(best, point, "react.lost", "sends %s to the %s lane to fill in" % [_name_of(best), lane], "keeping it where it is",
 				"%d of our pilots are down, so the nearest squadron holds the lane of the first of them" % down):
 			_filler_id = best.id
 			_filler_point = point
 			_filler_t = now
-	elif point.distance_to(_filler_point) > prof.f("react_resend_dist") and now - _filler_t >= prof.f("react_resend_gap_s"):
-		var rec2: Squad = world.squads.get(_filler_id) as Squad
-		_filler_t = now
-		if _move(rec2, point, "react.lost", "sends %s to the front of the %s lane again" % [_name_of(rec2), lane], "keeping it where it is",
-				"the front has moved more than %d since the last order" % roundi(prof.f("react_resend_dist"))):
-			_filler_point = point
+			_filler_since = now
+			_filler_there = -1.0
+			_filler_first = point
+			_filler_lane = lane
+	else:
+		# (The place is held only while the squadron is kept: after that it follows the front as without the rule.)
+		if kept and point.distance_to(_filler_first) > AdmiralFleet.HELP_FOLLOW:
+			if point.distance_to(_filler_point) > prof.f("react_resend_dist"):
+				_differs(now)
+			point = _filler_point
+		if point.distance_to(_filler_point) > prof.f("react_resend_dist") and now - _filler_t >= prof.f("react_resend_gap_s"):
+			var rec2: Squad = world.squads.get(_filler_id) as Squad
+			_filler_t = now
+			if _move(rec2, point, "react.lost", "sends %s to the front of the %s lane again" % [_name_of(rec2), lane], "keeping it where it is",
+					"the front has moved more than %d since the last order" % roundi(prof.f("react_resend_dist"))):
+				_filler_point = point
 
 
-## Fewer pilots are down: the squadron that filled in goes back to its rally point.
-func _release_filler() -> void:
+## The guard of the middle (aiw_lane) is open: a squadron that fills in, on any lane, is let go with no Move and joins
+## the fleet. AdmiralFleet calls this at the start of its play, with or without a word of aiw_arrive.
+func let_filler_go() -> void:
+	_filler_id = 0
+
+
+## The point `p` out of every uncovered enemy turret's reach, as the fleet puts the place of its helpers.
+func _out_of_reach(p: Vector2) -> Vector2:
+	var minions: Array = []
+	for m in lanes.view.own_minions():
+		minions.append((m as Node2D).global_position)
+	return AdmiralPosture.clear_of_reach(p, lanes.view.enemy_turret_points(), minions, prof.f("fleet_turret_reach"), MapLayout.mothership_pos(team))
+
+
+## The word help of aiw_arrive: note the arrival of the squadron that fills in and say whether it is still held.
+func _filler_held(now: float) -> bool:
+	var rec: Squad = world.squads.get(_filler_id) as Squad
+	if _filler_there < 0.0 and _centre_of(_ships_of(rec)).distance_to(_filler_point) <= prof.f("react_resend_dist"):
+		_filler_there = now
+	return AdmiralFleet.still_held(_filler_since, _filler_there, now)
+
+
+## A test of aiw_arrive has answered other than today's rule.
+func _differs(now: float) -> void:
+	if arrive_first_s < 0.0:
+		arrive_first_s = now
+
+
+## Fewer pilots are down: the squadron that filled in goes back to its rally point; with `quiet` (the word help of
+## aiw_arrive) it is only let go, and the fleet layer gives the next order.
+func _release_filler(quiet: bool = false) -> void:
 	if _filler_id == 0:
 		return
 	var rec: Squad = world.squads.get(_filler_id) as Squad
 	_filler_id = 0
-	if rec != null and not _ships_of(rec).is_empty() and not _called.has(rec.id):
+	if quiet:
+		_differs(world.time)
+		return
+	if rec != null and not _ships_of(rec).is_empty() and not _called.has(rec.id) and not wave_holds(rec.id) and not post_holds(rec.id):
 		_move(rec, Vector2(rec.rally), "react.lost", "sends %s back to its rally point" % _name_of(rec), "leaving it on the lane", "fewer than %d of our pilots are down" % prof.i("field_min_down"))
 
 
@@ -440,6 +914,7 @@ func send(which: String, kind: String, settings: Dictionary, subjects: Array, ta
 func stats() -> Dictionary:
 	var out := counters.duplicate()
 	out["thinks"] = thinks
+	out["arrive_first_s"] = arrive_first_s
 	out["missed"] = missed
 	out["float_thinks"] = float_thinks
 	out["float_ore_sum"] = roundi(float_ore_sum)

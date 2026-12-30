@@ -148,12 +148,19 @@ var stations: Array = []
 ## "ore_moves" (only if the file has it: [[Vector2 old, Vector2 new]]) and
 ## "via" (only if the file has it: [Vector2], the points its road passes through).
 var nodes: Array = []
+## Team 0's small ore fields beside its mothership, as the optional "home_fields" writes them (at most two, field A
+## first), as [{"id", "name", "pos", "rocks": [{"pos", "r"}]}]. Built for both teams, and only with the tuned number
+## "home_fields" on.
+var home_fields: Array = []
 ## Aurelian's monster camps, as [{"id", "type", "pos", "quad"}].
 var camps: Array = []
 ## The camps on the centre line, same shape.
 var camps_centre: Array = []
 ## The extra camps of the "camp4" variant, same shape.
 var camps_extra: Array = []
+## The extra roads of the file's "roads" (empty when it has none), each as {"id": String, "points": Array of Vector2};
+## the half-turn partner of each is made with it. Only the ships' road map holds them (switch "jungle_roads").
+var roads: Array = []
 ## The jungle entrances, as [{"quad", "lane", "inside"}] (the two points are
 ## Vector2s), plus "partner_closed": true for an entrance whose file entry says its
 ## partner is shut by a drawn rock, so no partner entrance is made for it, and
@@ -266,6 +273,8 @@ func _read(d: Dictionary) -> void:
 		_read_sites_and_stations(d)
 	if _why == "":
 		_read_nodes(d)
+	if _why == "":
+		_read_home_fields(d)
 	if _why == "":
 		_read_camps(d)
 	if _why == "":
@@ -509,6 +518,37 @@ func _read_nodes(d: Dictionary) -> void:
 		nodes.append(node)
 
 
+## The optional "home_fields": at most two records with "id" (a node id), "name", "pos" and "rocks", a list of
+## [x, y, radius] of whole numbers (the field's ore rocks, written out: no random draw).
+func _read_home_fields(d: Dictionary) -> void:
+	if not d.has("home_fields"):
+		return
+	var list := _get_arr(d, "home_fields", "plan")
+	if _why == "" and list.size() > 2:
+		_fail("home_fields lists more than 2 fields")
+	for i in list.size():
+		var where := "home_fields[%d]" % i
+		var n := _as_dict(list[i], where)
+		var nid := _id(n, "node", where)
+		var nm := _get_str(n, "name", where)
+		var pos := _get_point(n, "pos", where)
+		var raw := _get_arr(n, "rocks", where)
+		if _why == "" and raw.is_empty():
+			_fail("%s has no rocks" % where)
+		var found: Array = []
+		for k in raw.size():
+			var at := "%s.rocks[%d]" % [where, k]
+			var e := _as_arr(raw[k], at)
+			if _why == "" and (e.size() != 3 or not _is_num(e[2]) or int(e[2]) <= 0):
+				_fail("%s is not [x, y, radius]" % at)
+			if _why != "":
+				return
+			found.append({"pos": _to_point([e[0], e[1]], at), "r": float(int(e[2]))})
+		if _why != "":
+			return
+		home_fields.append({"id": nid, "name": nm, "pos": pos, "rocks": found})
+
+
 ## The optional "ore_moves" of the node record `where` (of kind `kind`): a list of
 ## [ox, oy, nx, ny] (whole numbers, the old and the new point of one ore rock),
 ## returned as [[Vector2 old, Vector2 new]]. Refused (`_fail`, naming the node)
@@ -570,6 +610,11 @@ func _read_camps(d: Dictionary) -> void:
 		camps_centre = _read_camp_list(d, "camps_centre")
 	if _why == "":
 		camps_extra = _read_camp_list(d, "camps_extra")
+	for road: Dictionary in d.get("roads", []):
+		var points: Array = []
+		for p: Array in road["points"]:
+			points.append(Vector2(float(p[0]), float(p[1])))
+		roads.append({"id": str(road["id"]), "points": points})
 
 
 ## One camp list under `key`, as [{"id", "type", "pos", "quad"}].

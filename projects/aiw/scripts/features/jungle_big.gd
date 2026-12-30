@@ -133,6 +133,26 @@ static func new_map_levels() -> bool:
 ## `see` is PilotAI.sight_pad(): it is handed on to RouteGraph.path_level(), and of two roads the one whose last dot sees
 ## the goal so is taken (_seeing()).
 static func plan_route(route: RouteGraph, ship: Ship, from: Vector2, to: Vector2, strict := true, banned := PackedInt32Array(), lv := -1, see := -1.0) -> PackedVector2Array:
+	var usual := _plan_on(route, ship, from, to, strict, banned, lv, see)
+	# Switch "jungle_roads": a strike craft or a corvette may be flown sooner over the second road map (JungleRoads).
+	var ask: int = lv if lv >= 0 else PilotAI.level_of(ship)
+	var road := usual
+	if ship.world != null and route == ship.world.map.route and JungleRoads.worth_asking(ship, usual, from, to, ask):
+		var usual_no_entry := route.no_entry
+		var second := JungleRoads.team_map(ship.world, ship.team)
+		road = JungleRoads.choose(ship, usual, _plan_on(second, ship, from, to, strict, banned, lv, see), from, to)
+		# A road whose last dot sees the goal is not traded for one that does not (the ships' map may have no seeing road
+		# of its own within Rules.MOVE_DOT_MAX_EXTRA): a ship stopped on its last leg would press the same rock again.
+		if road != usual and route.sees_end(usual, see) and not second.sees_end(road, see):
+			road = usual
+		route.no_entry = usual_no_entry and second.no_entry
+	if JungleRoads.watch.is_valid():
+		JungleRoads.watch.call(ship, road, from, to, "")
+	return road
+
+
+## plan_route() over the one road map `route`.
+static func _plan_on(route: RouteGraph, ship: Ship, from: Vector2, to: Vector2, strict: bool, banned: PackedInt32Array, lv: int, see: float) -> PackedVector2Array:
 	var radius := ship.radius if strict else 0.0
 	# Step 0: the new map. A pilot's ship asks the road map at its size level: lv when it is 0 or more, else the ship's own
 	# (PilotAI.level_of). Level 0 may use every road. A bigger ship takes the lane-only road or the road its level may use,

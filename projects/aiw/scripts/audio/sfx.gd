@@ -86,6 +86,10 @@ const SQUAD_WARN_PEAK := 0.037
 const SQUAD_WARN_LEN := 0.30
 ## The cue name of the dry field alert's sound (AlertRules sends it): two soft sine notes, one after the other.
 const DRONE_WAIT := "drone_wait"
+## The cue name of the sound as a hurt wingman leaves for repairs (WingStrip sends it): two soft sine notes falling.
+const WING_REPAIR := "wing_repair"
+## The loudness of each of its two notes (GUESS: under the warning's).
+const WING_REPAIR_PEAK := 0.025
 ## The cue name of the sound for your own shot that the shields took all of (a short glassy tick).
 const SHOT_SHIELD := "shot_shield"
 ## The cue name of the sound for your own shot that damaged the enemy's hull (a dull thunk).
@@ -203,9 +207,11 @@ func _ready() -> void:
 	for n: Array in SQUAD_WARN_NOTES:
 		warn_layers.append(SfxSynth.delayed(SfxSynth.tone(float(n[0]), float(n[1]), "sine", SQUAD_WARN_PEAK, 0.0), float(n[2])))
 	_streams[SQUAD_WARN] = SfxSynth.bake(SQUAD_WARN_LEN, warn_layers)
-	# The dry field alert (GUESS: two notes, a lower then a higher one, as loud as the warning above). Tones only and baked
-	# last, so every older stream keeps its bytes.
+	# The dry field alert (GUESS: two notes, a lower then a higher one, as loud as the warning above). Tones only, baked
+	# after every sound above, so every older stream keeps its bytes.
 	_streams[DRONE_WAIT] = SfxSynth.bake(0.22, [SfxSynth.tone(392.0, 0.08, "sine", SQUAD_WARN_PEAK, 0.0), SfxSynth.delayed(SfxSynth.tone(523.0, 0.1, "sine", SQUAD_WARN_PEAK, 0.0), 0.11)])
+	# A wingman leaving for repairs (GUESS: two soft notes falling, 587 then 440 Hz). Tones only and baked last.
+	_streams[WING_REPAIR] = SfxSynth.bake(0.2, [SfxSynth.tone(587.0, 0.07, "sine", WING_REPAIR_PEAK, 0.0), SfxSynth.delayed(SfxSynth.tone(440.0, 0.07, "sine", WING_REPAIR_PEAK, 0.0), 0.09)])
 	# Step 3: listen for cues, spoken calls, hits and kills from the simulation.
 	Events.cue.connect(_on_cue)
 	Events.callout.connect(_on_callout)

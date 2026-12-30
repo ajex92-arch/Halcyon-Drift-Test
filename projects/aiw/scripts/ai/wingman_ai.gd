@@ -5,8 +5,12 @@ extends PilotAI
 ## takes its orders from the wing's record instead of choosing a lane job. It keeps its place in the
 ## shape around the leader, fights what the fire setting lets it, and flies home when the leader is
 ## shot down or docks. With damage_model on it also flies home while every engine is out, and picks no
-## target while every aimed gun is out (HurtRule). Two test options (--ai-set) add to this: wing_home_hull
-## sends a badly hurt one home, wing_chase says how far it may chase.
+## target while every aimed gun is out (HurtRule). With the switch aiw_wing on "home" a hurt one flies home
+## by itself (under HURT_HOME of its hull, until HURT_BACK), unless "Cover me", "Attack my target", "Guard
+## that ship" or "Hold here" keeps it out. One that is already flying home hurt because the leader was shot
+## down or docked flies on after the leader launches again, until it has docked: only one of those four orders
+## given after that, or being mended, turns it round. Two test options (--ai-set) add to this: wing_home_hull
+## sends a badly hurt one home at its own share and wins over the switch, wing_chase says how far it may chase.
 ##
 ## HOW IT WORKS: it thinks four times a second (every 15 ticks, the first time at the tick that is its
 ## unit id modulo 15) and steers every second tick (every tick during a Bomber's torpedo run). A
@@ -17,7 +21,9 @@ extends PilotAI
 ## target (PilotCombat.fight) or flies to the place: very far or past a rock by the route finder
 ## (PilotFlight.travel), near by the velocity rule (the leader's velocity plus a pull toward the
 ## place). The leader is never slowed: a slower hull trails behind. In the asteroid jungle the shape
-## is the tight column. A wingman that is going home uses the AI pilots' own going-home code.
+## is the tight column. With the wing_camp switch on, a wing whose pilot is shooting a Scum camp flies
+## its own shape and shoots at the camp too (_camp_fight()). A wingman that is going home uses the AI
+## pilots' own going-home code.
 ##
 ## WHO USES IT: Squads.launch_wingman() makes one for each wingman that launches and puts it in the
 ## ship's `controller`; the ship calls update() every tick. It is never in World.pilot_ai, so the
@@ -26,6 +32,12 @@ extends PilotAI
 
 ## The pilot skill of every wingman: the skill whose aim equals today's Snub-Fighter.
 const WING_SKILL := 0.77
+## With the switch aiw_wing on "home" a wingman with less than this share of its hull (0 to 1, Ship.hull_frac()) is hurt.
+const HURT_HOME := 0.75
+## ... and a hurt one is mended from this share on (or from HURT_HOME's test value when that is higher).
+const HURT_BACK := 0.85
+## The value of repair_tick when no flight home for repairs is remembered (no order carries this tick).
+const NO_REPAIR := -2
 ## Ticks between two thinks (four a second).
 const THINK_EVERY := 15
 ## A wingman steers on every this-many'th tick.
@@ -34,7 +46,7 @@ const STEER_EVERY := 2
 const ORBIT_FLIP_TICKS := 150
 ## A prime that spreads the orbit flips of different wingmen apart.
 const ORBIT_SPREAD := 37
-## Boost only with at least this fraction of the battery (with energy pools PilotFlight.boost_energy() asks the main pool).
+## Boost only with at least this fraction of the battery.
 const BOOST_ENERGY := 0.5
 ## The longest straight line to the place that is checked for rocks (world units). A wingman farther away than this is
 ## treated as having a rock in the way, so it flies the route.
@@ -50,6 +62,8 @@ const ROUTE_SKIP_LOOK := 6
 const ROUTE_START_TURN := 1.0
 ## A route's point this close to the wingman counts as reached (PilotFlight.travel() reaches a waypoint within 350, less in the jungle).
 const ROUTE_REACH := 350.0
+## A camp fight (the wing_camp switch) needs a live camp at most this far (world units, centre to centre) from the leader.
+const CAMP_NEAR := 1200.0
 
 ## This wingman's record in World.squads (null until it starts).
 var rec: Squad = null
@@ -75,12 +89,25 @@ var hold_heading := 0.0
 var cone := 70.0
 ## True while every aimed gun of the ship is out (damage_model on, see _gunless()): it picks no target.
 var gunless := false
-## True from a think with the hull under wing_home_hull until it is mended (see _low_hull()).
+## True from a think with the hull under wing_home_hull, or under HURT_HOME with the switch, until it is mended (see
+## _low_hull()).
 var low_home := false
+## The standing order's tick at which it flew home hurt because its leader was gone, or NO_REPAIR. While that order
+## stands and the wingman is still hurt, no order keeps it out: it flies on until it has docked (a launch makes a new
+## brain).
+var repair_tick := NO_REPAIR
+## True while the switch aiw_wing says "home" for the wing's team, read once a think.
+var word_home := false
+## True while the wingman stands counted as home for its hull (see _count_flights()).
+var counted_low := false
+## True while it stands counted as kept out by an order.
+var counted_held := false
 ## True when a rock lies across the straight line to the place (checked at each think; a place farther than DIRECT_MAX counts as blocked).
 var rock_between := false
 ## The point the route is flown to while a route is flown (see ROUTE_GOAL_STEP), or INF when no route is being flown.
 var route_goal := Vector2.INF
+## Switch "jungle_roads": the match time before which an empty road to about the same goal is not asked again.
+var _empty_until := 0.0
 ## A list the spatial hash fills (kept so no list is made each time).
 var scratch: Array = []
 ## The tick of the standing order, the fire stance and the formation at the last think (a change makes the
@@ -90,6 +117,13 @@ var seen_order_tick := -1
 var seen_fire := 0
 ## The formation at the last think.
 var seen_formation := 0
+## The camp the wing fights at this think (see _camp_fight()), or null.
+var fight_camp: Derelict = null
+## Camp uid -> [the leader's newest hit on that camp or one of its Scum Fighters (match time), the uids of the camp and of
+## its fighters seen so far (uid -> true)].
+var camp_hits := {}
+## True while the target is a camp or a Scum Fighter taken in a camp fight (for the counters).
+var on_camp := false
 
 
 ## Make the brain for crew profile `p`. The parent makes the parts and draws one random number for its
@@ -182,22 +216,37 @@ func _think(ship: Ship) -> void:
 	var hurt := HurtRule.on(ship) and HurtRule.engines_out(ship)
 	if hurt and mode != "home":
 		_count("wing home")
-	# With the test option wing_home_hull a badly hurt one goes home in the same way.
+	# With the switch aiw_wing or the test option a badly hurt one goes home in the same way, unless an order keeps it
+	# out ("held": it flies back to its order from any distance, so it is no stray either).
+	word_home = Game.variant_for(profile.team, "aiw_wing") == "home"
 	var low := _low_hull(ship)
+	var leader_gone := leader == null or lp == null or lp.state != "flying"
+	# (A hurt one that flies home because its leader is gone goes on home after the leader launches again, until it
+	# has docked: only an order given after that, or being mended, turns it round.)
+	if not low or seen_order_tick != repair_tick:
+		repair_tick = NO_REPAIR
+	if word_home and low and leader_gone:
+		repair_tick = seen_order_tick
+	var held := word_home and low and _order_holds() and repair_tick == NO_REPAIR
 	var strag := SquadEngine.straggler_ticks(int(rec.engine.get("strag", 0)), 0.0 if anchored or hurt or low else dist_leader, THINK_EVERY)
 	rec.engine["strag"] = strag
 	if SquadEngine.is_straggler(strag):
 		rec.engine["strayed"] = true
 	elif dist_leader < SquadEngine.STRAGGLER_DIST * 0.5:
 		rec.engine.erase("strayed")
-	var leader_gone := leader == null or lp == null or lp.state != "flying"
 	if leader_gone:
 		# That sortie is over: a wingman that strayed from it follows again in the next.
 		rec.engine.erase("strayed")
 		rec.engine.erase("strag")
-	if leader_gone or hurt or low or bool(rec.engine.get("strayed", false)):
+	var strayed := bool(rec.engine.get("strayed", false))
+	_count_flights(held, hurt or leader_gone or strayed)
+	if leader_gone or hurt or (low and not held) or strayed:
 		if leader_gone:
 			Squads.note_home(w, lead)
+		elif word_home and str(rec.order.get("kind", "")) == OrderKinds.ATTACK:
+			# (A wing that flies home does not read its order: the attack is asked here, so that it lapses as ever when its
+			# target is dead, past the leash or unseen too long. The answer is not used.)
+			_attack_target(ship)
 		_think_home(ship)
 		return
 	# Step 2: the standing order gives the mode; the shape and the spacing come from the leader.
@@ -206,8 +255,17 @@ func _think(ship: Ship) -> void:
 	jungle = SquadEngine.in_jungle(w, leader.global_position)
 	shape = SquadEngine.effective_formation(rec.formation, jungle)
 	_read_order(ship)
+	# In a camp fight (the wing_camp switch) the wing flies its own chosen shape and leash, not the jungle column.
+	fight_camp = _camp_fight(ship)
+	jungle = jungle and fight_camp == null
+	shape = SquadEngine.effective_formation(rec.formation, jungle)
 	# Step 3: what to shoot, then the facts for the strip.
 	var t := _choose_target(ship)
+	# The two camp fight counters: it took a camp or a Scum Fighter after having neither, or left one for an enemy.
+	var camp_now := fight_camp != null and t != null and t.team == Rules.NEUTRAL
+	if camp_now != on_camp and t != null:
+		Game.count_usage("camp_wing_join" if camp_now else "camp_wing_yield")
+	on_camp = camp_now
 	target = t
 	lock_target = t
 	goal = _slot(ship)
@@ -230,6 +288,8 @@ func _think(ship: Ship) -> void:
 func _think_home(ship: Ship) -> void:
 	mode = "home"
 	state = "home"
+	on_camp = false
+	fight_camp = null  # (the order key's rings show the wing's own shape while it fights a camp: not for one going home)
 	target = null
 	lock_target = null
 	intent = ""
@@ -308,6 +368,10 @@ func _read_regroup() -> void:
 ## leash of its order is given up for a while.
 func _choose_target(ship: Ship) -> Unit:
 	var fire := rec.fire_stance
+	# Only _attack_target() ends an attack. Under "hold fire" nothing below asks it, and the order would keep a hurt
+	# one out for ever: with the switch on it is asked here, and its answer is not used.
+	if fire == 2 and mode == "attack" and word_home:
+		_attack_target(ship)
 	if fire == 2 or mode == "regroup" or mode == "home":
 		return null
 	var t: Unit = null
@@ -332,11 +396,17 @@ func _choose_target(ship: Ship) -> Unit:
 			t = WingTargets.pick(self, ship, fire, SquadEngine.PICK_RADIUS, [leader, ship])
 			if t != null and slot.distance_to(t.global_position) > SquadEngine.PICK_RADIUS:
 				t = null
+	# A camp fight's target comes only when the order's own pick gave nobody, so an enemy that it returns beats the camp. So
+	# does an enemy that shoots at the pilot, however far from the wingman, if it is near enough to its place (and not given up).
+	if t == null and fight_camp != null:
+		t = WingTargets.attackers(world, ship.team, [leader], leader.global_position)
+		if t == null or slot.distance_to(t.global_position) > SquadEngine.PICK_RADIUS or (t.get_instance_id() == skip_id and world.time < skip_until):
+			t = _camp_target(ship, slot)
 	# (Asked after the order was read: an attack on a target that is gone still ends.)
 	if _gunless(ship) or t == null:
 		return null
 	# A target past the leash is given up for a while; one in the lane the ward is firing along is not shot.
-	if mode != "attack" and ship.global_position.distance_to(_leash_point(slot)) > _leash_length():
+	if mode != "attack" and _past_leash(ship, slot, t):
 		_skip(t)
 		return null
 	if mode == "guard" and _in_ward_lane(t):
@@ -344,18 +414,103 @@ func _choose_target(ship: Ship) -> Unit:
 	return t
 
 
-## Is `ship` so hurt that it flies home (--ai-set=wing_home_hull, TEST ONLY; without it never)? It turns true under
-## that share of hull and false again from 0.85, where a computer pilot's retreat ends, or from the share if higher.
+## The camp the wing fights now, or null. All of this holds:the wing_camp switch is on for the wing's team; the wing follows
+## or covers and does not hold fire; a live camp lies within CAMP_NEAR of the leader; the leader's own hit on that camp or on
+## one of its Scum Fighters is at most SquadEngine.RETURN_FIRE_SECS old; and under "return fire" the camp or its fighters have
+## also hit the leader or a wingman in that time. Of two such camps, the one the leader hit last. A dead fighter leaves
+## World.monsters with its damage log, so the kept time is what still counts it (a fighter hit and killed between two thinks
+## is not seen). The wingmen never pull a camp: without the leader's own hit there is none. A wingman that flies home hurt
+## is never asked: _think() sends it home before it looks for a camp.
+func _camp_fight(ship: Ship) -> Derelict:
+	if Game.variant_for(ship.team, "wing_camp") != "on" or rec.fire_stance == 2 or (mode != "follow" and mode != "cover"):
+		return null
+	var near := {}
+	for m: Unit in world.monsters:
+		var c: Variant = (m as SnubFighter).carrier if m is SnubFighter else m
+		if not is_instance_valid(c) or not c.alive:
+			continue
+		var seen: Array = camp_hits.get_or_add(c.uid, [-INF, {}])
+		seen[1][m.uid] = true
+		if m.damage_log.has(leader.uid):
+			seen[0] = maxf(seen[0], float(m.damage_log[leader.uid][1]))
+		if m == c and leader.global_position.distance_to(m.global_position) <= CAMP_NEAR:
+			near[m] = seen
+	var best: Derelict = null
+	var best_t := world.time - SquadEngine.RETURN_FIRE_SECS
+	for camp: Derelict in near:
+		if float(near[camp][0]) >= best_t and (rec.fire_stance == 0 or _hit_wing(near[camp][1])):
+			best = camp
+			best_t = float(near[camp][0])
+	return best
+
+
+## Has one of the units `uids` (a camp and its fighters) hit the leader or a wingman of the wing in the last
+## SquadEngine.RETURN_FIRE_SECS seconds (what "return fire" asks of a camp)?
+func _hit_wing(uids: Dictionary) -> bool:
+	for sib: Squad in Squads.wing_records(world, lead.wing_id):
+		for uid: int in [leader.uid] + Array(sib.member_uids):
+			var s: Variant = world.by_uid.get(uid)
+			for k: int in uids:
+				if is_instance_valid(s) and s.damage_log.has(k) and world.time - float(s.damage_log[k][1]) <= SquadEngine.RETURN_FIRE_SECS:
+					return true
+	return false
+
+
+## What a wingman shoots in a camp fight when its order's own pick gives nobody: the nearest visible Scum Fighter of the camp
+## that is within SquadEngine.PICK_RADIUS of the wingman's place and no farther from the camp's home than the camp's leash,
+## else the camp itself. A torpedo ship passes the fighters by (its torpedoes miss them, and each new one would cancel its
+## run): it takes the camp. A target given up on (skip_id) is passed over.
+func _camp_target(ship: Ship, slot: Vector2) -> Unit:
+	var best: Unit = null
+	var best_d := INF
+	for m: Unit in world.monsters:
+		var fighter := m.alive and m is SnubFighter and not Ships.has_role(ship.hull_id, "torpedo") and (m as SnubFighter).carrier == fight_camp and m.visible_to(ship.team) and slot.distance_to(m.global_position) <= SquadEngine.PICK_RADIUS and fight_camp.home.distance_to(m.global_position) <= float(fight_camp.cdef["leash"])
+		# (The camp scores far beyond any fighter.)
+		var d := ship.global_position.distance_to(m.global_position) if fighter else 1.0e9
+		if (fighter or m == fight_camp) and d < best_d and not (skip_id == m.get_instance_id() and world.time < skip_until):
+			best = m
+			best_d = d
+	return best
+
+
+## Is `ship` so hurt that it flies home? The share is --ai-set=wing_home_hull's (TEST ONLY), else HURT_HOME with the
+## switch aiw_wing on "home", else there is none. It turns true under that share of hull and false again from HURT_BACK,
+## where a computer pilot's retreat ends, or from the share if higher.
 func _low_hull(ship: Ship) -> bool:
-	var under := AiSet.value(profile.team, "wing_home_hull", 0.0)
+	var under := AiSet.value(profile.team, "wing_home_hull", HURT_HOME if word_home else 0.0)
 	if under <= 0.0:
 		return false
 	var share := ship.hull_frac()
 	if share < under:
 		low_home = true
-	if share >= maxf(under, 0.85):
+	if share >= maxf(under, HURT_BACK):
 		low_home = false
 	return low_home
+
+
+## Does the wing's standing order keep a hurt wingman out: "Attack my target", "Guard that ship", "Hold here" or "Cover
+## me"? ("Form on me" and "Regroup" do not.)
+func _order_holds() -> bool:
+	match str(rec.order.get("kind", OrderKinds.ESCORT)):
+		OrderKinds.ATTACK, OrderKinds.GUARD, OrderKinds.HOLD:
+			return true
+		OrderKinds.ESCORT:
+			return str((rec.order.get("settings", {}) as Dictionary).get("role", "follow")) == "defend"
+	return false
+
+
+## Two counts for the match's output (Game.usage, the team's number at the end of the key), each counted as it begins:
+## "wings_low_t" a wingman is home for its hull, "wings_held_t" an order keeps a hurt one out (`held`, and nothing else
+## sends it home: `sent_home`).
+func _count_flights(held: bool, sent_home: bool) -> void:
+	var low_now := low_home and not held
+	if low_now and not counted_low:
+		Game.count_usage("wings_low_t%d" % profile.team)
+	counted_low = low_now
+	var held_now := held and not sent_home
+	if held_now and not counted_held:
+		Game.count_usage("wings_held_t%d" % profile.team)
+	counted_held = held_now
 
 
 ## Is every aimed gun of `ship` out (damage_model on)? Sets `gunless` and counts "wing no gun" as it begins.
@@ -417,6 +572,17 @@ func _leash_length() -> float:
 		"hold":
 			return SquadEngine.HOLD_LEASH * times
 	return SquadEngine.leash(shape, jungle) * times
+
+
+## Is `ship`, whose place is `slot`, past its leash, so that it gives its target `t` up? It is outside the leash of its mode
+## (_leash_point(), _leash_length()) and, in a camp fight, also farther than CAMP_NEAR from the fight's camp: the fight only
+## adds the camp's circle. In a camp fight the camp and its Scum Fighters (the only neutrals a wingman takes) are never given
+## up for distance: a camp stands still, and the fight ends by itself. (A camp that died since the last think may be freed:
+## there is no fight then.)
+func _past_leash(ship: Ship, slot: Vector2, t: Unit) -> bool:
+	if ship.global_position.distance_to(_leash_point(slot)) <= _leash_length() or (is_instance_valid(fight_camp) and t.team == Rules.NEUTRAL):
+		return false
+	return not is_instance_valid(fight_camp) or ship.global_position.distance_to(fight_camp.global_position) > CAMP_NEAR * AiSet.value(profile.team, "wing_chase", 1.0)
 
 
 ## Is unit `u` still there (not freed, not dead)?
@@ -484,7 +650,7 @@ func _steer(ship: Ship) -> void:
 		target = null
 	var slot := _slot(ship)
 	var fighting := target != null and not combat.target_far(ship)
-	if fighting and mode != "attack" and ship.global_position.distance_to(_leash_point(slot)) > _leash_length():
+	if fighting and mode != "attack" and _past_leash(ship, slot, target):
 		_skip(target)
 		target = null
 		lock_target = null
@@ -535,7 +701,7 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 		c.face_point = p + Vector2.from_angle(_place_heading()) * 400.0
 	c.aim_point = c.face_point
 	var far_enough := d > 2.0 * SquadEngine.IN_SLOT if mode == "regroup" else SquadEngine.may_boost(d, spacing_s, true, true)
-	c.boost = (closing or (far_enough and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and PilotFlight.boost_energy(ship, BOOST_ENERGY)
+	c.boost = (closing or (far_enough and not jungle and ship.can_boost and world.map.in_open_lane(p) and world.map.in_open_lane(slot))) and ship.energy.fraction() > BOOST_ENERGY
 	flight.avoid_rocks(ship)
 
 
@@ -547,6 +713,12 @@ func _fly_to(ship: Ship, slot: Vector2) -> void:
 func _plan_route(ship: Ship, to: Vector2) -> void:
 	if path_goal != Vector2.INF and path_goal.distance_to(to) <= 600.0 and not path.is_empty():
 		return
+	# Switch "jungle_roads": the dots this ship stalled at are left out, as PilotFlight.travel() leaves them out, and an
+	# empty road is asked again only after REPLAN_WAIT.
+	var roads := JungleRoads.on_for(world, ship.team)
+	if roads and path.is_empty() and path_goal != Vector2.INF and path_goal.distance_to(to) <= 600.0 and world.time < _empty_until:
+		return
+	var bans := flight._banned_dots() if roads else PackedInt32Array()
 	var p := ship.global_position
 	# A route being flown goes on through the waypoint the ship is heading for (when that waypoint is nearer the new goal than the
 	# ship is and the line to it is clear): the new route is planned from there, so the ship does not turn back to the route
@@ -554,7 +726,7 @@ func _plan_route(ship: Ship, to: Vector2) -> void:
 	if path_goal != Vector2.INF and path_goal.distance_to(to) <= 2.0 * ROUTE_GOAL_STEP and not path.is_empty() and path_i < path.size() - 1:
 		var wp := path[path_i]
 		if wp.distance_to(to) < p.distance_to(to) and world.asteroids.segment_hit(p, wp, ship.radius + 8.0).is_empty():
-			var rest := JungleBigFeature.plan_route(world.map.route, ship, wp, to, true, PackedInt32Array(), route_level(ship), sight_pad(ship, to))
+			var rest := JungleBigFeature.plan_route(world.map.route, ship, wp, to, true, bans, route_level(ship), sight_pad(ship, to))
 			if not rest.is_empty():
 				var joined := PackedVector2Array([wp])
 				joined.append_array(rest)
@@ -562,7 +734,12 @@ func _plan_route(ship: Ship, to: Vector2) -> void:
 				path_goal = to
 				path_i = 0
 				return
-	path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, PackedInt32Array(), route_level(ship), sight_pad(ship, to))
+	path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, bans, route_level(ship), sight_pad(ship, to))
+	# The bans cut every road: without them.
+	if path.is_empty() and not bans.is_empty():
+		path = JungleBigFeature.plan_route(world.map.route, ship, p, to, true, PackedInt32Array(), route_level(ship), sight_pad(ship, to))
+	if roads and path.is_empty():
+		_empty_until = world.time + PilotFlight.REPLAN_WAIT
 	path_goal = to
 	path_i = 0
 	# A new route starts at the first of its first points that is within ROUTE_START_TURN of the way the ship is going (its

@@ -73,10 +73,19 @@ const TABLE := {
 	"drone_min": [4000, 4000, 4000, 0, 20000, true, "drones below which a drone jumps every queue (a count)"],
 	"drone_cost": [200000, 200000, 200000, 0, 100000000, true, "treasury a first-rank drone order needs (credits)"],
 	"drone_spare": [200000, 200000, 200000, 0, 100000000, true, "spare credits a second-rank drone order needs"],
+	"drone_pause_losses": [3000, 3000, 3000, 1000, 1000000, true, "aiw_drone: drones lost inside the window that pause the paid drone orders (a count)"],
+	"drone_pause_window_s": [120000, 120000, 120000, 1000, 3600000, true, "aiw_drone: seconds a lost drone stays counted"],
+	"drone_pause_quiet_s": [120000, 120000, 120000, 1000, 3600000, true, "aiw_drone: seconds the pause lasts after the sign was last true"],
+	"cover_front_pct": [45000, 45000, 45000, 0, 100000, true, "aiw_drone: the cover's sign, our middle front under this percent of the lane"],
+	"cover_ships": [6000, 6000, 6000, 0, 63000, true, "aiw_drone: bought ships, alive or listed, up to which the cover buys"],
+	"cover_from_s": [300000, 300000, 300000, 0, 3600000, true, "aiw_drone: match second of the cover's first sample"],
+	"cover_lapse_s": [180000, 180000, 180000, 1000, 3600000, true, "aiw_drone: seconds a cover squadron is owed with nothing listed before it is given up"],
+	"cover_total_s": [300000, 300000, 300000, 1000, 3600000, true, "aiw_drone: seconds of debt in all under one sign before the cover is given up"],
 	# --- the build plan ------------------------------------------------------------------------------
 	"plan_gap_s": [0, 0, 90000, 0, 3600000, true, "seconds between two plan steps (0 = none)"],
 	"plan_reserve": [500, 500, 500, 0, 1000, true, "fraction of the next plan step's price kept back from spare spending"],
 	"plan_lookahead": [4000, 4000, 4000, 1000, 50000, true, "unfinished plan steps the Admiral may look at (a count)"],
+	"plan_mining": [0, 0, 0, 0, 1, true, "switch: the Improved Mining research is put at the end of the steps in front of the plan, so it is taken as soon as it can be; off in every profile"],
 	# --- the waypoint, repair bays and wards -----------------------------------------------------------
 	"waypoint_frac": [550, 550, 550, 0, 1000, true, "how far down the pushed lane the waypoint goes (a fraction)"],
 	"waypoint_late_frac": [660, 660, 660, 0, 1000, true, "...and once the wave is past the middle late in the match"],
@@ -166,6 +175,9 @@ const TABLE := {
 	# --- fleet play (RT8 build 8a; AdmiralFleet): the switch is off in the table and on for the computer seats of a match since T-144; the numbers are the same in every profile ---
 	"fleet_play": [0, 0, 0, 0, 1, true, "switch: the computer Admiral plays its fleet (goal lane, attack or retreat, help for outnumbered pilots) in a layer after the buying; off in the table; on for the computer seats of a match since T-144 (AdmiralProfile.for_team)"],
 	"fleet_goal_hold_s": [60000, 60000, 60000, 1000, 3600000, true, "seconds the goal lane is held before it may change (a base alarm changes it at once)"],
+	# (The switch aiw_tie, Rules.VARIANT_DEFAULTS, gives every computer's Admiral this order without the row: a recording does
+	# not carry a row that was never set, so the default is the switch's and this row stays 0.)
+	"fleet_tie_mid": [0, 0, 0, 0, 1, true, "switch: when lanes score exactly alike the goal lane is the middle, then top, then bottom, in place of top, middle, bottom; a really better score still wins; off in every profile"],
 	"fleet_retreat_below": [350, 350, 350, 0, 1000, true, "own / (own + enemy) strength in the fight area below which the fleet falls back (a fraction)"],
 	"fleet_return_above": [600, 600, 600, 0, 1000, true, "...and above which it goes back in (a fraction)"],
 	"fleet_lockout_s": [10000, 10000, 10000, 0, 600000, true, "seconds after a posture switch before the next one (counted from the switch)"],
@@ -185,6 +197,18 @@ const TABLE := {
 	"fleet_talk_gap_s": [10000, 10000, 10000, 0, 600000, true, "seconds between two talk lines of the fleet on the team's feed (a line inside the gap is dropped)"],
 	"fleet_unpark_s": [30000, 0, 30000, 0, 600000, true,"seconds a free squadron may stand parked on its Move target while an enemy ship or minion the team sees is within fleet_unpark_reach before it is sent at the nearest one (an Attack order; 0 = off; 30 in standard and weak, 0 in v0; it runs where the fleet layer does, fleet_play; never a turret)"],
 	"fleet_unpark_reach": [2600000, 2600000, 2600000, 0, 100000000, true, "world units from the centre of a parked squadron within which an enemy ship or minion the team sees now may be sent at by the unpark step (fleet_unpark_s); 0 means nothing is in reach"],
+	# --- the rule aiw_finish (AdmiralFleet, LaneInfluence, AdmiralProduction): read only while the word is on; each of its three parts has one row that turns it off alone ---
+	"finish_yard": [12000, 12000, 12000, 0, 100000000, true, "Bombers the yard wants available and listed while a lane is open (the rule aiw_finish, part A; 0 = off)"],
+	"finish_muster": [8500000, 8500000, 8500000, 0, 100000000, true, "world units before the enemy mothership at which the fleet gathers on an open lane (part B; 0 = off)"],
+	"finish_assault": [1, 1, 1, 0, 1, true, "switch: the fleet attacks the enemy mothership once enough are together (part C; 0 = off: nobody is taken, everything is counted)"],
+	"finish_near": [14000000, 14000000, 14000000, 0, 100000000, true, "world units from the enemy mothership within which a ship, or the middle of a squadron, is near"],
+	"finish_bombers": [9000, 9000, 9000, 0, 100000000, true, "Bombers, near and healthy, with which an assault starts (measured: 6 take under 20 of 100 of the hull against the late defences, 9 take 26)"],
+	"finish_power": [16200, 16200, 16200, 0, 100000000, true, "strength (points of the size count), near and healthy, with which an assault with those Bombers starts"],
+	"finish_mass": [27000, 27000, 27000, 0, 100000000, true, "strength that starts an assault without Bombers"],
+	"finish_patience_s": [120000, 120000, 120000, 0, 100000000, true, "thinks (one a second) after which half of finish_bombers and of finish_power is enough; 0 = never lowered"],
+	"finish_lead_s": [2000, 2000, 2000, 0, 100000000, true, "an escort leaves when its reckoned flight is 2 s shorter; measured, it arrives 0.8 s after the first Bomber (99 = everybody at once)"],
+	"finish_stall_s": [60000, 60000, 60000, 0, 100000000, true, "seconds without a fall of the mothership's hull after which an assault is over, and nobody is taken for as long again; 0 = never"],
+	"finish_first": [0, 0, 0, 0, 1000, true, "1000: while the yard wants Bombers for an open mothership (the rule aiw_finish) and could take a squadron of them next, the build plan takes no step and no new saving for a big ship begins; 0 = off"],
 	"fleet_merge": [0, 0, 0, 0, 1, true, "switch: the computer Admiral merges two short squadrons of one ship type that stand in one group with no seen enemy in reach; off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 	"fleet_sendhome": [0, 0, 0, 0, 1, true, "switch: the computer Admiral orders the host of a merge of two squadrons that were each below half strength home to dock and refill (a Retreat order; needs fleet_merge); off in the table; on for the computer seats of a match (AdmiralProfile.for_team)"],
 	"battlecruisers": [0, 0, 0, 0, 1, true, "switch: the computer Admiral mixes Battlecruisers into its capital ships; on for the computer seats of a match"],

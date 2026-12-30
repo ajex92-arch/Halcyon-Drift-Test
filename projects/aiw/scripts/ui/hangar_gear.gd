@@ -36,7 +36,7 @@ static func build(h: Hangar) -> void:
 		for id: String in Items.by_category(cat):
 			var d: Dictionary = Items.ITEMS[id]
 			var iid := id
-			h._make_card(g, "gear:" + id, String(d["label"]), blurb(id), w, func() -> void: buy(h, iid))
+			h._make_card(g, "gear:" + id, String(d["label"]), String(d["blurb"]), w, func() -> void: buy(h, iid))
 
 
 ## Write the footer of card `c` for gear item `id` on hangar `h`. `shop` =
@@ -95,17 +95,11 @@ static func effect_line(id: String, mk: int, hull: String) -> String:
 		var points := ArmourSections.gear_a(int(Ships.HULLS[hull]["armour"]), float(stats["hull_resist"]) * m)
 		return head + first + (" · +%d armour" % points if points > 0 else "")
 	if mk == 1:
-		return blurb(id)
+		return String(d["blurb"])
 	var phrases := PackedStringArray()
 	for k: String in stats:
 		phrases.append(_stat_words(k, float(stats[k]) * m))
 	return head + " · ".join(phrases) + "."
-
-
-## The short text of gear item `id`; in a world with energy pools an item that speaks of routing has its own (pool_blurb).
-static func blurb(id: String) -> String:
-	var d: Dictionary = Items.ITEMS[id]
-	return String(d.get("pool_blurb", d["blurb"])) if KeyMap.pools else String(d["blurb"])
 
 
 ## `n` with at most two decimals and no trailing zeros.
@@ -135,7 +129,7 @@ static func _stat_words(k: String, v: float) -> String:
 		"damage_pct":
 			return "+%s%% damage" % p
 		"redirect_cd_pct":
-			return "%s%% less wait to %sfocus shields" % [less, "" if KeyMap.pools else "switch power or "]
+			return "%s%% less wait to switch power or focus shields" % less
 		"special_cd_pct":
 			return "%s%% shorter ability cooldown" % less
 		"bounty_pct":

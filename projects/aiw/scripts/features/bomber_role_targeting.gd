@@ -27,8 +27,9 @@ func pick_target(ship: Ship, r: float) -> Unit:
 	if best != null or not Ships.has_role(ship.hull_id, "torpedo") or brain.state != "lane":
 		return best
 	# Step 1: the nearest visible small enemy pilot ship within r.
+	# (With the switch aiw_hunt on, in a lane think, not one the minion waves rule out: wave_refuses().)
 	var foe := brain.world.nearest_enemy(ship.global_position, r, ship.team,
-		func(u: Unit) -> bool: return u.kind == Unit.K_SHIP and u.size_class == Rules.SIZE_SMALL and u.visible_to(ship.team))
+		func(u: Unit) -> bool: return u.kind == Unit.K_SHIP and u.size_class == Rules.SIZE_SMALL and u.visible_to(ship.team) and not (brain.wave_pick and wave_refuses(ship, u, ship.global_position.distance_to(u.global_position))))
 	if foe == null:
 		return null
 	# Step 2: the usual hand-over to the torpedoes.

@@ -9,8 +9,8 @@ extends Button
 ## key label of the squadron's group ("F1", from the key map; hidden for a squadron in no group) and the x as its own small Button
 ## (a click on it never reaches the tag). `show_data()` writes one snapshot (a Dictionary the panel builds: name,
 ## state word, pips, hull fraction, tooltip) and sets only what changed. `compact` is the small look used when
-## there are many tags: the short name in the upper part (RtsTheme's small-tag looks) and under it the pips, the bar
-## and the badge. The panel keeps 24 of them and shows as many as it needs (pooled: no tag is made or freed while playing).
+## there are many tags: only the short name, the pips and the bar. The panel keeps 24 of them and shows as many as
+## it needs (pooled: no tag is made or freed while playing).
 ##
 ## WHO USES IT: SelectionPanel.
 
@@ -20,8 +20,6 @@ signal remove_pressed
 ## The group badge's size (pixels): 17 x 11, as the design draws it.
 const BADGE_W := 17.0
 const BADGE_H := 11.0
-## What a compact tag whose words are wider than it tries, in order: [pixels off the text size, pixels between letters].
-const NARROW := [[1, 0], [1, -1], [2, -1]]
 
 ## The three ship pips (a pip is lit for a ship alive).
 var _pips: Array[ColorRect] = []
@@ -100,15 +98,13 @@ func fit(tag_size: Vector2, small: bool) -> void:
 	_x.custom_minimum_size = Vector2(14.0, 14.0)
 	_badge.custom_minimum_size = Vector2(BADGE_W, BADGE_H)
 	_badge.size = Vector2(BADGE_W, BADGE_H)
-	_badge.position = Vector2(w - BADGE_W - 3.0, h - BADGE_H - (1.0 if small else 5.0))
+	_badge.position = Vector2(w - BADGE_W - 3.0, h - BADGE_H - 5.0)
 	_place_pips()
 	_shown = ""
 
 
-## Set the pips along the bottom, in the room the badge leaves. A compact tag's badge stands at the end of the hull
-## bar, so there the bar stops short of it.
+## Set the pips along the bottom, in the room the badge leaves.
 func _place_pips() -> void:
-	_bar_bg.size.x = maxf(0.0, size.x - (BADGE_W + 8.0 if compact and _badge.visible else 6.0))
 	var room := size.x - (25.0 if _badge.visible else 6.0)
 	_pip_step = minf(10.0, floorf(room / 3.0))
 	if _pip_step < 4.0:
@@ -140,31 +136,5 @@ func show_data(d: Dictionary) -> void:
 		_pips[i].color = Palette.ICE if i < int(d["ships"]) else Palette.with_alpha(Palette.MIST, 0.35)
 	var frac := clampf(float(d["hull"]), 0.0, 1.0)
 	_bar.position = _bar_bg.position
-	_bar.size = Vector2(_bar_bg.size.x * frac, 2.0)
-	var on := bool(d.get("on", false))
-	theme_type_variation = (&"RtsTagSmallOn" if on else &"RtsTagSmall") if compact else (&"RtsTagOn" if on else &"RtsTag")
-	_fit_words()
-
-
-## A compact tag whose words are wider than it (a long name among many tags) gets a narrower font, for this tag only:
-## smaller, then closer set. Words still too long end in dots.
-func _fit_words() -> void:
-	remove_theme_font_override("font")
-	remove_theme_font_size_override("font_size")
-	if not compact:
-		return
-	var box := get_theme_stylebox("normal")
-	var room := size.x - box.get_margin(SIDE_LEFT) - box.get_margin(SIDE_RIGHT)
-	var plain := get_theme_font("font")
-	var px := get_theme_font_size("font_size")
-	if plain.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, px).x <= room:
-		return
-	for step: Array in NARROW:
-		var thin := FontVariation.new()
-		thin.base_font = plain
-		thin.spacing_glyph = step[1]
-		var small: int = px - int(step[0])
-		add_theme_font_override("font", thin)
-		add_theme_font_size_override("font_size", small)
-		if thin.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, small).x <= room:
-			return
+	_bar.size = Vector2((size.x - 6.0) * frac, 2.0)
+	theme_type_variation = &"RtsTagOn" if bool(d.get("on", false)) else &"RtsTag"

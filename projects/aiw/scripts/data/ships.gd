@@ -160,9 +160,9 @@ extends RefCounted
 const ORDER := ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion", "destroyer", "battlecruiser"]
 
 ## The hulls the hangar's Ships tab lists, in its order: the ten of ORDER, then the Light Bomber and the Heavy Bomber (the bomber
-## listing). In the game HangarShips reads it, and TechEffects (the hull names of a size, and the hulls a research opens). The
-## two bomber hulls stay out of ORDER, so no ten-hull list changes (they have drawings and attach points of their own, but no
-## flight-time row and no yard cell yet); a computer striker picks among the three bombers by PilotChoiceRules.
+## listing). Only HangarShips reads it. The two bomber hulls stay out of ORDER, so no ten-hull table, list or check
+## changes (they have no drawing, no flight-time row and no yard cell yet); a computer striker picks among the three bombers
+## by PilotChoiceRules.
 const HANGAR_LIST := ["scout", "fighter", "lance", "bomber", "logistics", "support", "flak", "ion", "destroyer", "battlecruiser", "bomber_light", "bomber_heavy"]
 
 ## Every pilot hull: hull id -> its facts (the fields are explained at the

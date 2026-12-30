@@ -143,10 +143,8 @@ static func make_theme() -> Theme:
 	t.set_stylebox("pressed", "PrimaryButton", box(hi.darkened(0.15), hi, 8))
 	t.set_stylebox("hover_pressed", "PrimaryButton", box(hi.darkened(0.15), hi, 8))
 	t.set_stylebox("disabled", "PrimaryButton", box(Palette.with_alpha(hi, 0.35), Palette.with_alpha(hi, 0.35), 8))
-	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_disabled_color"]:
 		t.set_color(k, "PrimaryButton", Palette.VOID)
-	# Disabled, the fill is faint over the dark panel: its words ("Respawn in 6s") are ice, not near-black.
-	t.set_color("font_disabled_color", "PrimaryButton", Palette.ICE)
 	t.set_font_size("font_size", "PrimaryButton", 18)
 	# The boxes (PanelContainer looks): fill colour and see-through amount,
 	# a 1-pixel LINE border, and the space inside (see box()).
@@ -285,42 +283,6 @@ static func scroll() -> ScrollContainer:
 	s.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	s.mouse_filter = Control.MOUSE_FILTER_PASS
 	return s
-
-
-## A soft fade with a small open chevron over the last `h` pixels of scroll area `s` while more lies below it (gone at
-## the end). It is a child of the area's scroll bar, so it draws over the cards and goes when the bar goes; it takes no
-## mouse. It is looked at again only when the bar's range or place or the area's size changes.
-static func mark_more(s: ScrollContainer, h: float = 20.0) -> void:
-	var bar := s.get_v_scroll_bar()
-	var fade := Control.new()
-	fade.name = "MoreBelow"
-	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for side: int in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		fade.set_anchor(side, 1.0)
-	fade.offset_top = -h
-	bar.add_child(fade)
-	var look := func() -> void:
-		fade.offset_left = -s.size.x
-		fade.offset_right = -bar.get_combined_minimum_size().x
-		fade.visible = bar.max_value - bar.page - bar.value > 1.0
-		fade.queue_redraw()
-	fade.draw.connect(func() -> void:
-		var w := fade.size.x
-		var low := fade.size.y
-		if w < 1.0 or low < 1.0:
-			return
-		var clear := Palette.with_alpha(Palette.PANEL, 0.0)
-		var solid := Palette.with_alpha(Palette.PANEL, 0.95)
-		# The fade ends half way down, and the chevron stands on a plain strip under it, clear of any button's edge.
-		var foot := low * 0.5
-		fade.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(w, 0.0), Vector2(w, foot), Vector2(0.0, foot)]), PackedColorArray([clear, clear, solid, solid]))
-		fade.draw_rect(Rect2(0.0, foot, w, low - foot), solid)
-		var c := Vector2(w * 0.5, low - 4.0)
-		fade.draw_polyline(PackedVector2Array([c + Vector2(-6.0, -3.0), c + Vector2(0.0, 2.0), c + Vector2(6.0, -3.0)]), Palette.ICE, 1.5, true))
-	bar.changed.connect(look)
-	bar.value_changed.connect(func(_v: float) -> void: look.call())
-	s.resized.connect(look)
-	look.call()
 
 
 ## Set label (or button) `l`'s text only when it changed, so the

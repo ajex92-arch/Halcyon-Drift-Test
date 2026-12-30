@@ -193,9 +193,21 @@ func add_module(id: String) -> Dictionary:
 ## AdmiralCommand.build_drone() has checked the rules.
 func add_drone(node_id: String) -> Dictionary:
 	var item := _new_item(DRONE, node_id)
-	item["price"] = roundi(float(Structures.MINING_DRONE["cost"]))
+	item["price"] = roundi(Rules.drone_price())
 	items.append(item)
 	return item
+
+
+## The drone bay has finished the drone it was building (TeamDrones, only with "drone_fleet" on): its reserved
+## place goes (the living drone counts now), the item leaves the list and the event is filed, all in one step, so
+## no order after it can cancel a delivered drone.
+func finish_drone() -> void:
+	for it: Dictionary in items:
+		if it["kind"] == DRONE and it["running"] and not it["held"]:
+			capacity.release(1)
+			items.erase(it)
+			_push("build_done", it)
+			return
 
 
 # --- questions ------------------------------------------------------------------------
@@ -422,29 +434,15 @@ func _progress_refit(it: Dictionary) -> void:
 
 ## A ship item has arrived: its reserved places go (the living ships count now), it leaves
 ## the list, the event is filed, and a hull on repeat is queued again. A refit item is never
-## queued again (the repeat is for new ships). An item marked "once" (what a plain buy added
-## beside a Repeat, ProductionOrders.handle_produce()) is not queued again while another item
-## of its hull is listed that repeats; with none, it is, so a lit R keeps its promise when that
-## item was cancelled or its own requeue was dropped.
+## queued again (the repeat is for new ships).
 func _finish_ship(it: Dictionary) -> void:
 	capacity.release(int(it["count"]))
 	items.erase(it)
 	_push("build_done", it)
 	if bool(it.get("refit", false)):
 		return
-	var hull := str(it["what"])
-	if int(repeat.get(hull, 0)) == 1 and not (bool(it.get("once", false)) and repeating_items(hull) > 0):
+	if int(repeat.get(str(it["what"]), 0)) == 1:
 		_requeue(it)
-
-
-## How many ship items of `hull` in the list are queued again when they finish on a hull on repeat: those that are neither
-## marked "once" nor a refit.
-func repeating_items(hull: String) -> int:
-	var n := 0
-	for it: Dictionary in items:
-		if it["kind"] == SHIP and str(it["what"]) == hull and not bool(it.get("once", false)) and not bool(it.get("refit", false)):
-			n += 1
-	return n
 
 
 ## Repeat: queue the same item again at the end if the list has room for another ship item
@@ -525,6 +523,12 @@ func _blocker(it: Dictionary) -> String:
 			if b2 != "":
 				it["need_text"] = b2.trim_prefix("Needs the ").trim_prefix("Needs ")
 				return "unlock"
+		DRONE:
+			if Rules.drone_fleet():
+				if _living < 0:
+					_living = capacity.alive()
+				if not capacity.room_beside(_living, 1):
+					return "room"
 	if _line_busy(it):
 		return "line"
 	return ""
@@ -594,6 +598,8 @@ func _start(it: Dictionary) -> void:
 			ts.drone_t = float(Structures.MINING_DRONE["build"])
 			if int(it["paid"]) > 0:
 				ts.drones_paid += 1
+			if Rules.drone_fleet():
+				capacity.reserve(1)
 	_push("build_started", it)
 
 
@@ -649,6 +655,8 @@ func cancel(id: String) -> String:
 			if not refit:
 				world.squads.erase(int(it["squad"]))
 				world.squad_changes += 1
+		elif it["kind"] == DRONE and Rules.drone_fleet():
+			capacity.release(1)
 		ts.treasury += float(refund)
 		# A drone given up before the bay finished it was not paid for after all.
 		if it["kind"] == DRONE and refund > 0:

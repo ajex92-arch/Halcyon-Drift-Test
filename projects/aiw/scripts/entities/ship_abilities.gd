@@ -66,7 +66,7 @@ static func use_special(ship: Ship) -> void:
 	var world := ship.world
 	# Step 1: pay the energy and start the cooldown (gear can shorten the
 	# cooldown, but never below 30%).
-	ship.main_energy().spend(float(ship.def["special_energy"]))
+	ship.energy.spend(float(ship.def["special_energy"]))
 	ship.special_cd = float(ship.def["special_cd"]) * maxf(0.3, ship.stats.mul("special_cd_pct"))
 	var sp: String = ship.def["special"]
 	# Step 2: do what this hull's special does.

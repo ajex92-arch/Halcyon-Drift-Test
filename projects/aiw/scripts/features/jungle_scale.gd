@@ -30,8 +30,13 @@ extends RefCounted
 ##     reads skill. No random numbers are drawn.
 ##     The team must see that minion too, and a hull with the role no_hunt
 ##     never ambushes.
+##   - With the switch aiw_fifth "hunt" (the jungle pilot's team) the hunt
+##     starts at 10:00 (PilotGoals.FIFTH_FROM) and takes another prey: see
+##     _hunt_prey(). The exits and the waves are not asked. A hunted prey that
+##     reaches an enemy turret or the enemy mothership's guns is given up.
 ## Usage counts: "gank_attempts" (a jungler starts a hunt; at most one per
-## jungler per 25 seconds).
+## jungler per 25 seconds), and with "hunt" also "fifth_hunts_team<team>" at
+## the same place.
 ##
 ## WHO USES IT: FeatureRegistry installs it for --variant=jungle_scale:on.
 ## PilotAI's feature hook calls pilot_think(). Derelict.setup() calls
@@ -53,6 +58,10 @@ const EXIT_RANGE := 5000.0
 const GANK_REACH := 8000.0
 ## Seconds before the same jungler can count another gank attempt.
 const GANK_COOLDOWN := 25.0
+## (aiw_fifth "hunt".) A prey that is not hurt is taken only with a pilot of ours within this many units of it.
+const HUNT_ALLY := 1500.0
+## (aiw_fifth "hunt".) No prey nearer an enemy turret than its reach plus this many units.
+const HUNT_TURRET := 200.0
 ## Seconds between two refreshes.
 const STEP := 2.0
 ## Seconds of match time per growth step (5 minutes).
@@ -79,6 +88,8 @@ var told := false
 var gank_next := {}
 ## Jungler key -> the match time of the last think its ambush took over.
 var ambush_t := {}
+## Jungler key -> the instance id of the prey of its last hunt (aiw_fifth "hunt").
+var hunted := {}
 ## For each team, lane id -> true when the ENEMY wave on that lane is past the
 ## middle node (refreshed every STEP seconds).
 var past_middle: Array = [{}, {}]
@@ -249,22 +260,71 @@ func _target_for(team: int, ship: Ship) -> Ship:
 	return best
 
 
+## (aiw_fifth "hunt".) May no prey be at `at` for `ship`: inside the enemy mothership's guns where the team knows it
+## (KeepRule's ring), or within HUNT_TURRET of an enemy turret's reach?
+func _hunt_refused(brain: PilotAI, ship: Ship, at: Vector2) -> bool:
+	return world.teams[ship.team].known_ems_hull_dist(at) < KeepRule.ring("st") or brain.senses.enemy_turret_at(at, ship.team, HUNT_TURRET) != null
+
+
+## (aiw_fifth "hunt".) Is a pilot of our own side (not `ship`, no crew) within HUNT_ALLY of `at`?
+func _hunt_ally(ship: Ship, at: Vector2) -> bool:
+	for a: Ship in world.ships:
+		if a != ship and a.alive and a.team == ship.team and a.profile != null and not a.profile.is_crew and a.global_position.distance_to(at) <= HUNT_ALLY:
+			return true
+	return false
+
+
+## (aiw_fifth "hunt".) The prey of jungler `ship`: the nearest, within GANK_REACH, of the enemy pilots' ships smaller
+## than a frigate that our team sees, that are under GANK_HULL hull or have a pilot of ours near, that are not where
+## _hunt_refused() says no, and where the odds are even or better (PilotSenses.odds_at). null when there is none.
+func _hunt_prey(brain: PilotAI, ship: Ship) -> Ship:
+	var best: Ship = null
+	var bd := GANK_REACH
+	for s: Ship in world.ships:
+		if s.profile == null or s.profile.is_crew or not s.alive or s.team == ship.team or s.size_class >= Rules.SIZE_LARGE or not s.visible_to(ship.team):
+			continue
+		var at := s.global_position
+		var d := at.distance_to(ship.global_position)
+		if d >= bd or (s.hull_frac() >= GANK_HULL and not _hunt_ally(ship, at)) or _hunt_refused(brain, ship, at) or brain.senses.odds_at(at, ship) < 0:
+			continue
+		best = s
+		bd = d
+	return best
+
+
 ## Feature hook (PilotAI._feature_takes_over): after GANK_FROM a jungler with
 ## most of its hull hunts a gank target (see HOW IT WORKS). Returns true when
 ## it set the goal and target.
 ## Never with the match's switch off, or in a hull with the role no_hunt.
+## With aiw_fifth "hunt" from PilotGoals.FIFTH_FROM, and the prey is _hunt_prey()'s.
 func pilot_think(brain: PilotAI, ship: Ship) -> bool:
-	if not grows or not PilotGoals.in_jungle(brain) or brain.profile.role != "jungle" or world.time < GANK_FROM:
+	# (aiw_fifth "lane": no ambush; the think goes on to PilotGoals.think_jungle(), which takes the lane.)
+	if PilotGoals.fifth_on_lane(brain.profile, world.time):
 		return false
-	if ship.hull_frac() < 0.6 or brain.fallback_t > 0.0 or Ships.has_role(ship.hull_id, "no_hunt"):
-		return false
-	var prey := _target_for(brain.profile.team, ship)
-	if prey == null:
+	var hunt := PilotGoals.fifth_word(brain.profile) == "hunt"
+	if not grows or not PilotGoals.in_jungle(brain) or brain.profile.role != "jungle" or world.time < (PilotGoals.FIFTH_FROM if hunt else GANK_FROM):
 		return false
 	var key := brain.profile.team * 100 + brain.profile.slot
+	# (The prey of the last hunt, where none may be now, is given up as a hidden target is, PilotCombat: left as the
+	# target it would be picked again by PilotTargeting.pick_target().)
+	if hunt and is_instance_valid(brain.target) and brain.target.alive and brain.target.get_instance_id() == int(hunted.get(key, 0)) and _hunt_refused(brain, ship, brain.target.global_position):
+		brain.skip_id = brain.target.get_instance_id()
+		brain.skip_until = world.time + 6.0
+		brain.target = null
+		brain.lock_target = null
+	# (Nor a pilot called home against a minion wave: TeamWaveCall; nor one held at the middle: TeamMidCall.)
+	if ship.hull_frac() < 0.6 or brain.fallback_t > 0.0 or Ships.has_role(ship.hull_id, "no_hunt") or world.teams[brain.profile.team].waves.holds(brain.profile) or world.teams[brain.profile.team].mid.holds(brain.profile):
+		return false
+	var prey := _hunt_prey(brain, ship) if hunt else _target_for(brain.profile.team, ship)
+	if prey == null:
+		return false
 	if world.time >= float(gank_next.get(key, 0.0)):
 		Game.count_usage("gank_attempts")
+		if hunt:
+			Game.count_usage("fifth_hunts_team%d" % brain.profile.team)
 		gank_next[key] = world.time + GANK_COOLDOWN
+	if hunt:
+		hunted[key] = prey.get_instance_id()
 	ambush_t[key] = world.time
 	brain.target = prey
 	brain.lock_target = prey
