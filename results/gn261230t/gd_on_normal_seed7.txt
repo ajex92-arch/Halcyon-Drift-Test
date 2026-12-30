@@ -1,0 +1,287 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+preset: pick = minion_cap:on,bomber_role:both,admiral_sinks:fleet,redeploy:on,gear_mk2:on,node_persist:on,ms:nosmall,surrender:vote,jungle_scale:on,bounties:on,slipstream:on
+difficulty: none (no human seat), both teams earn x1.00
+admiral switches: team 0 Aurelian profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+admiral switches: team 1 Vhorr profile=standard log_feed=1 team_view=1 react_build_blocked=1 react_cap_full=1 react_ship_lost=1 react_under_attack=1 fleet_play=1 fleet_merge=1 fleet_sendhome=1 battlecruisers=1 scouts=1 torp_turrets=1 field_jump=1
+features: surrender, ms, minion_cap, bomber_role, slipstream, redeploy, bounties, gear_mk2, jungle_scale, node_persist, admiral_sinks
+match: role=spectator variants={ "retreat": "systems_failure", "escort_wing": "extra", "siege_fix": "off", "breach": "off", "ms_cap": "off", "attrition": "off", "surrender": "vote", "breach_extra": "off", "ms_soft": "off", "waves_late": "off", "lanespawn": "off", "eff": "off", "ms": "nosmall", "minion_cap": "on", "escort_pd": "off", "routing_payoff": "off", "jungle_big": "off", "zoom_max": "off", "bomber_role": "both", "slipstream": "on", "redeploy": "on", "recall": "off", "respawn": "off", "respawn_site": "off", "bay_shop": "off", "respawn_curve": "off", "bayA": "off", "econ": "off", "bounties": "on", "gear_mk2": "on", "buyback": "off", "doctrine": "off", "catchup": "off", "pilot_mining": "off", "ms_spend_weak": "off", "morale": "off", "group_late": "off", "salvage_core": "off", "jungle_scale": "on", "node_persist": "on", "epic": "off", "beacons": "off", "camp4": "off", "feats": "off", "assets": "off", "orders": "off", "fortify": "off", "admiral_smart": "off", "ms_move": "off", "home_vision": "off", "mutiny": "off", "admiral_sinks": "fleet", "fleet_cap": "30", "ai_calib": "off", "ail_c4_flak": "off", "capital_handling": "off", "break_turn": "off", "hangar_ledger": "off", "wing_shop": "off", "wing_camp": "on", "ai_drone_rule": "on", "cpu_templates": "on", "damage_model": "on", "order_hold": "on", "drone_stay": "on", "drone_hunt": "on", "ai_hunt_drones": "off", "drone_safe": "on", "deputy_hand": "on", "jungle_roads": "on", "move_free": "on", "move_dot": "on", "move_net": "off", "abandon_ship": "off", "aiw_hunt": "b", "aiw_ground": "off", "aiw_post": "off", "aiw_fleet": "one", "aiw_home": "off", "aiw_dock": "off", "aiw_keep": "off", "aiw_drone": "off", "aiw_mid": "off", "aiw_leash": "off", "aiw_wing": "home", "aiw_arrive": "off", "aiw_lane": "off", "aiw_rebuy": "off", "aiw_bay": "off", "aiw_finish": "off", "aiw_noblock": "on", "aiw_tie": "mid", "aiw_fifth": "off", "aiw_shop": "off", "aiw_fleetwave": "off", "aiw_postcall": "off", "aiw_siegehelp": "off" } rocks=4824 nodes=26 camps=4 route_nodes=329
+build: unknown
+YARD t=1 team=0 buys Fighter x3 (450) over the plan: the first squadron comes before the second step, treasury 704
+YARD t=1 team=1 buys Fighter x3 (450) over the plan: the first squadron comes before the second step, treasury 705
+hash t=5 48 units, b849947a
+hash t=10 50 units, 58bbb6c3
+hash t=15 52 units, f743fc2c
+hash t=20 52 units, c2927d78
+hash t=25 58 units, f35ceebb
+hash t=30 58 units, c8a44b24
+hash t=35 58 units, 2872b426
+hash t=40 58 units, 7dbcbd09
+hash t=45 64 units, 80dd0db7
+hash t=50 100 units, 5dc7af04
+hash t=55 100 units, 5ac53a61
+hash t=60 100 units, db0c7b2c
+t=1:00  sim 166.0 ms/sim-s  worst tick 32.1 ms  units=100 ships=16 minions=42 drones=12 projectiles=0 fps=269
+  Halcyon tr=230 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=520 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=230 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=520 ms=100% sh=100% flying={ "fighter": 8 }
+FLEET {"s":60,"fleet":[3,3]}
+hash t=65 100 units, 3f95c519
+hash t=70 100 units, d1c9002d
+hash t=75 100 units, 8e3fcfd2
+hash t=80 106 units, 629b5f94
+hash t=85 144 units, 60193845
+hash t=90 144 units, 6c18aadc
+hash t=95 144 units, 5b4a1b8f
+hash t=100 144 units, 5fe18fec
+hash t=105 144 units, 3f28667b
+hash t=110 144 units, ad93e02f
+hash t=115 149 units, 1b77f130
+hash t=120 186 units, 9ba092a7
+t=2:00  sim 222.7 ms/sim-s  worst tick 16.6 ms  units=186 ships=16 minions=125 drones=12 projectiles=14 fps=147
+  Halcyon tr=335 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=612 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=335 ore=0 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=610 ms=100% sh=100% flying={ "fighter": 8 }
+FLEET {"s":120,"fleet":[3,3]}
+hash t=125 181 units, c48a3da3
+hash t=130 180 units, a094c55a
+hash t=135 175 units, 5236dea5
+hash t=140 167 units, c8498f29
+hash t=145 168 units, 1d924be7
+hash t=150 169 units, 659dca53
+hash t=155 198 units, 9fc5f445
+hash t=160 194 units, c1bf0ff5
+hash t=165 188 units, 002fba6b
+hash t=170 179 units, 73d8387b
+hash t=175 171 units, cf4390f3
+hash t=180 160 units, 8fd1651c
+t=3:00  sim 284.5 ms/sim-s  worst tick 18.5 ms  units=160 ships=13 minions=99 drones=16 projectiles=31 fps=163
+  Halcyon tr=20 ore=1799 fac=3 tech=1 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=835 ms=100% sh=100% flying={ "fighter": 8 }
+  Cinder tr=20 ore=1800 fac=2 tech=0 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=832 ms=100% sh=100% flying={ "fighter": 5 }
+FLEET {"s":180,"fleet":[3,3]}
+hash t=185 162 units, 39437aa5
+hash t=190 196 units, 6c279df7
+hash t=195 188 units, 2319138d
+YARD t=197 team=0 holds Repair Bays (300): the treasury 72 and the income 9 a second do not pay it within 20 seconds, so the next item may start
+YARD t=198 team=1 holds Repair Bays (300): the treasury 74 and the income 9 a second do not pay it within 20 seconds, so the next item may start
+hash t=200 179 units, 740ba1c8
+hash t=205 173 units, 2f1eb9ef
+hash t=210 166 units, f425563a
+hash t=215 165 units, 0009bab9
+hash t=220 162 units, 29f72c3c
+hash t=225 190 units, e7780460
+hash t=230 183 units, 1dd372e4
+hash t=235 177 units, a1749049
+hash t=240 171 units, a1da39d2
+t=4:00  sim 295.1 ms/sim-s  worst tick 14.1 ms  units=171 ships=15 minions=109 drones=16 projectiles=14 fps=169
+  Halcyon tr=200 ore=1799 fac=3 tech=1 turrets=9 killed_turrets=0 K/D=0/0 avg_cr=782 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+  Cinder tr=200 ore=1800 fac=3 tech=1 turrets=9 killed_turrets=0 K/D=0/1 avg_cr=561 ms=100% sh=100% flying={ "fighter": 6, "bomber": 1 }
+FLEET {"s":240,"fleet":[3,3]}
+hash t=245 172 units, 4601880d
+hash t=250 167 units, 81fc393c
+hash t=255 165 units, 0e54cc0b
+hash t=260 189 units, 861f5962
+hash t=265 183 units, a9ba55a3
+YARD t=270 team=1 goes on with Repair Bays (300): the treasury 395 pays it now or nothing else waits
+hash t=270 182 units, d6eb9951
+YARD t=270 team=0 goes on with Repair Bays (300): the treasury 396 pays it now or nothing else waits
+hash t=275 181 units, 646c4286
+hash t=280 177 units, bd4cb95d
+hash t=285 172 units, 6747f6ce
+hash t=290 175 units, 5170d5b2
+hash t=295 197 units, 4221badc
+hash t=300 195 units, 5f7e4f7c
+t=5:00  sim 301.2 ms/sim-s  worst tick 13.3 ms  units=195 ships=15 minions=124 drones=18 projectiles=23 fps=134
+  Halcyon tr=15 ore=3900 fac=3 tech=2 turrets=9 killed_turrets=0 K/D=0/2 avg_cr=740 ms=100% sh=100% flying={ "fighter": 6, "bomber": 1 }
+  Cinder tr=195 ore=4200 fac=3 tech=2 turrets=9 killed_turrets=0 K/D=0/1 avg_cr=948 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+FLEET {"s":300,"fleet":[3,3]}
+hash t=305 188 units, 4d60e661
+hash t=310 187 units, 1eb19328
+hash t=315 183 units, def85fee
+hash t=320 174 units, f55dae4d
+hash t=325 178 units, 6b66ebc3
+hash t=330 208 units, 48b80d59
+YARD t=335 team=1 holds Platform Missiles (600): the treasury 100 and the income 15 a second do not pay it within 20 seconds, so the next item may start
+hash t=335 203 units, e996121f
+hash t=340 198 units, a07d14e6
+YARD t=340 team=0 holds Platform Missiles (600): the treasury 116 and the income 12 a second do not pay it within 20 seconds, so the next item may start
+hash t=345 193 units, d6f37966
+hash t=350 187 units, cae140ab
+hash t=355 180 units, bb50806b
+hash t=360 181 units, e0a84ce1
+t=6:00  sim 302.1 ms/sim-s  worst tick 16.1 ms  units=181 ships=16 minions=106 drones=20 projectiles=25 fps=155
+  Halcyon tr=500 ore=4200 fac=3 tech=3 turrets=9 killed_turrets=1 K/D=0/2 avg_cr=911 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+  Cinder tr=175 ore=4200 fac=3 tech=3 turrets=8 killed_turrets=0 K/D=0/2 avg_cr=880 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+FLEET {"s":360,"fleet":[3,3]}
+hash t=365 214 units, 10c9733d
+hash t=370 205 units, be48e8a9
+hash t=375 196 units, acfb47c1
+YARD t=377 team=0 goes on with Platform Missiles (600): the treasury 2 pays it now or nothing else waits
+hash t=380 193 units, 142e72f9
+hash t=385 185 units, 1d5a56d5
+hash t=390 176 units, a3341edb
+hash t=395 178 units, 3abcc561
+hash t=400 210 units, 92e3d8c3
+hash t=405 203 units, 288b3fd2
+YARD t=405 team=1 goes on with Platform Missiles (600): the treasury 228 pays it now or nothing else waits
+hash t=410 196 units, a153160d
+YARD t=413 team=0 holds Corvette Facility (900): the treasury 465 and the income 21 a second do not pay it within 20 seconds, so the next item may start
+hash t=415 186 units, b44a01dd
+hash t=420 184 units, b0efffcf
+t=7:00  sim 308.9 ms/sim-s  worst tick 13.7 ms  units=184 ships=15 minions=107 drones=22 projectiles=5 fps=163
+  Halcyon tr=665 ore=6301 fac=3 tech=3 turrets=9 killed_turrets=1 K/D=0/4 avg_cr=1170 ms=100% sh=100% flying={ "fighter": 6, "bomber": 1 }
+  Cinder tr=520 ore=6600 fac=3 tech=3 turrets=8 killed_turrets=0 K/D=0/5 avg_cr=883 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+FLEET {"s":420,"fleet":[3,3]}
+hash t=425 182 units, af3472be
+hash t=430 180 units, 60e0c8bd
+hash t=435 212 units, 054e577e
+hash t=440 208 units, 60bc945c
+hash t=445 201 units, 5205bbb6
+hash t=450 197 units, 53b103ea
+FIELD_TRIP t=407.0 team=1 reason=pilots_down dur=44.0 result=docked hull=fighter resupplies=0
+hash t=455 191 units, e6fabaf8
+hash t=460 186 units, fdfc1793
+hash t=465 183 units, 64d81728
+YARD t=465 team=1 holds Platform Missiles (600): the treasury 118 and the income 24 a second do not pay it within 20 seconds, so the next item may start
+hash t=470 216 units, 54636ec7
+YARD t=472 team=0 goes on with Corvette Facility (900): the treasury 238 pays it now or nothing else waits
+hash t=475 213 units, 6433ab2a
+hash t=480 207 units, f17ef684
+t=8:00  sim 314.9 ms/sim-s  worst tick 13.1 ms  units=207 ships=17 minions=125 drones=21 projectiles=29 fps=131
+  Halcyon tr=260 ore=7201 fac=3 tech=6 turrets=9 killed_turrets=2 K/D=0/6 avg_cr=858 ms=100% sh=100% flying={ "fighter": 6, "bomber": 1, "lance": 2 }
+  Cinder tr=160 ore=7200 fac=3 tech=4 turrets=7 killed_turrets=0 K/D=1/6 avg_cr=794 ms=100% sh=100% flying={ "fighter": 7, "bomber": 1 }
+FLEET {"s":480,"fleet":[3,3]}
+hash t=485 201 units, 531dd79d
+FIELD_TRIP t=444.5 team=0 reason=pilots_down dur=45.0 result=docked hull=fighter resupplies=0
+hash t=490 194 units, a256b8c0
+hash t=495 192 units, fecd7fe3
+hash t=500 193 units, f89c3bf5
+hash t=505 219 units, 8e5fce3a
+hash t=510 211 units, 389ed5cf
+hash t=515 207 units, 466135b2
+hash t=520 206 units, 881d5141
+hash t=525 201 units, 702bc335
+YARD t=528 team=1 goes on with Platform Missiles (600): the treasury 62 pays it now or nothing else waits
+hash t=530 183 units, f3541169
+hash t=535 183 units, 975dcec4
+FIELD_TRIP t=491.0 team=1 reason=pilots_down dur=46.0 result=docked hull=fighter resupplies=0
+hash t=540 215 units, 3b8e597e
+t=9:00  sim 320.6 ms/sim-s  worst tick 17.0 ms  units=213 ships=15 minions=133 drones=19 projectiles=14 fps=138
+  Halcyon tr=436 ore=7801 fac=3 tech=7 turrets=9 killed_turrets=2 K/D=1/6 avg_cr=842 ms=100% sh=100% flying={ "fighter": 5, "bomber": 1, "lance": 2 }
+  Cinder tr=95 ore=7500 fac=4 tech=4 turrets=7 killed_turrets=0 K/D=1/10 avg_cr=496 ms=100% sh=100% flying={ "fighter": 5, "bomber": 1, "logistics": 1 }
+FLEET {"s":540,"fleet":[3,3]}
+hash t=545 212 units, 44e5de2a
+YARD t=548 team=1 holds Platform Missiles (600): the treasury 12 and the income 15 a second do not pay it within 20 seconds, so the next item may start
+hash t=550 203 units, 40cedbce
+hash t=555 202 units, 5746386b
+hash t=560 196 units, 01e0b77f
+hash t=565 187 units, 20c566ee
+YARD t=567 team=0 buys Fighter x3 (450): the fleet is 3 of 34 wanted by 9:27, the treasury 808, 808 to spare, the income 43 a second
+hash t=570 184 units, 54a2e814
+hash t=575 216 units, 1f1917f9
+hash t=580 212 units, ccfe457d
+hash t=585 203 units, de3bc73e
+hash t=590 197 units, af952cc1
+hash t=595 188 units, aa70b955
+hash t=600 183 units, b74595ab
+t=10:00  sim 333.8 ms/sim-s  worst tick 50.9 ms  units=183 ships=20 minions=96 drones=20 projectiles=35 fps=140
+  Halcyon tr=816 ore=10801 fac=4 tech=7 turrets=9 killed_turrets=3 K/D=1/6 avg_cr=959 ms=100% sh=100% flying={ "fighter": 8, "lance": 2, "bomber": 1 }
+  Cinder tr=105 ore=9300 fac=4 tech=5 turrets=7 killed_turrets=0 K/D=1/12 avg_cr=432 ms=100% sh=100% flying={ "fighter": 7, "logistics": 1, "bomber": 1 }
+FLEET {"s":600,"fleet":[6,3]}
+hash t=605 186 units, 562d1ffb
+hash t=610 217 units, 5b5df815
+YARD t=614 team=1 holds Repair Drones II (300): the treasury 150 and the income 6 a second do not pay it within 20 seconds, so the next item may start
+hash t=615 208 units, c51902cc
+hash t=620 198 units, 4dc91c7b
+hash t=625 194 units, 7f92024a
+FIELD_TRIP t=580.0 team=1 reason=pilots_down dur=46.0 result=docked hull=fighter resupplies=0
+hash t=630 188 units, d915b753
+YARD t=631 team=1 goes on with Platform Missiles (600): the treasury 1 pays it now or nothing else waits
+YARD t=631 team=1 goes on with Repair Drones II (300): the treasury 1 pays it now or nothing else waits
+YARD t=632 team=1 holds Platform Missiles (600): the treasury 4 and the income 3 a second do not pay it within 20 seconds, so the next item may start
+hash t=635 185 units, a5b36b2c
+hash t=640 191 units, 407468dd
+hash t=645 217 units, c2a142c9
+hash t=650 208 units, 8c12606c
+hash t=655 200 units, 94e22df1
+hash t=660 196 units, 28160c4c
+t=11:00  sim 353.5 ms/sim-s  worst tick 25.8 ms  units=197 ships=18 minions=108 drones=21 projectiles=36 fps=142
+  Halcyon tr=326 ore=11101 fac=4 tech=10 turrets=9 killed_turrets=4 K/D=2/7 avg_cr=1115 ms=100% sh=100% flying={ "fighter": 7, "lance": 1, "bomber": 1, "logistics": 1 }
+  Cinder tr=85 ore=9300 fac=4 tech=6 turrets=6 killed_turrets=0 K/D=1/13 avg_cr=510 ms=99% sh=98% flying={ "fighter": 6, "logistics": 1, "bomber": 1 }
+FLEET {"s":660,"fleet":[6,3]}
+hash t=665 195 units, ba563728
+hash t=670 192 units, a9ad1a8a
+hash t=675 193 units, dc5a6b54
+YARD t=676 team=1 goes on with Platform Missiles (600): the treasury 196 pays it now or nothing else waits
+hash t=680 215 units, 25c63dc6
+hash t=685 212 units, 42062f27
+hash t=690 211 units, 3dd26ae8
+hash t=695 211 units, 6ce008f9
+hash t=700 211 units, a35a2e84
+YARD t=703 team=0 buys Lance Fighter x3 (900): the fleet is 6 of 43 wanted by 11:43, the treasury 1036, 436 to spare, the income 39 a second
+YARD t=703 team=1 holds Platform Missiles (600): the treasury 2 and the income 24 a second do not pay it within 20 seconds, so the next item may start
+hash t=705 206 units, f244e12e
+YARD t=709 team=0 buys Logistics Corvette x1 (500): the fleet is 9 of 44 wanted by 11:49, the treasury 554, -45 to spare, the income 46 a second
+hash t=710 202 units, 2d22c6cf
+FIELD_TRIP t=668.5 team=0 reason=pilots_down dur=45.0 result=docked hull=fighter resupplies=0
+hash t=715 221 units, 79e2fdc6
+hash t=720 217 units, 118189d2
+t=12:00  sim 325.6 ms/sim-s  worst tick 14.5 ms  units=218 ships=19 minions=127 drones=20 projectiles=41 fps=137
+  Halcyon tr=266 ore=14701 fac=4 tech=11 turrets=9 killed_turrets=5 K/D=2/8 avg_cr=1401 ms=100% sh=100% flying={ "fighter": 8, "lance": 1, "logistics": 1, "bomber": 1 }
+  Cinder tr=50 ore=11400 fac=4 tech=7 turrets=7 killed_turrets=0 K/D=1/13 avg_cr=777 ms=97% sh=75% flying={ "fighter": 5, "logistics": 1, "bomber": 1, "lance": 1 }
+FLEET {"s":720,"fleet":[6,3]}
+hash t=725 215 units, 93477f49
+hash t=730 205 units, d8d2d5b4
+hash t=735 197 units, 5a9806fb
+FIELD_TRIP t=728.0 team=1 reason=pilots_down dur=11.0 result=destroyed hull=fighter resupplies=2
+hash t=740 190 units, 99ee9121
+hash t=745 193 units, 0523cb27
+YARD t=749 team=0 buys Fighter x3 (450): the fleet is 10 of 46 wanted by 12:29, the treasury 679, 79 to spare, the income 34 a second
+hash t=750 216 units, 97f91774
+hash t=755 207 units, 2ab7f416
+hash t=760 204 units, c4fa123e
+hash t=765 202 units, 32163653
+YARD t=769 team=1 goes on with Platform Missiles (600): the treasury 0 pays it now or nothing else waits
+hash t=770 204 units, 74331e7f
+hash t=775 202 units, 0c11b6aa
+hash t=780 203 units, 97e979c0
+t=13:00  sim 341.2 ms/sim-s  worst tick 13.4 ms  units=203 ships=26 minions=102 drones=21 projectiles=9 fps=139
+  Halcyon tr=501 ore=15001 fac=5 tech=11 turrets=9 killed_turrets=6 K/D=2/9 avg_cr=1182 ms=100% sh=100% flying={ "fighter": 11, "logistics": 2, "lance": 4, "bomber": 1 }
+  Cinder tr=30 ore=11400 fac=4 tech=7 turrets=6 killed_turrets=0 K/D=1/16 avg_cr=667 ms=96% sh=57% flying={ "fighter": 6, "logistics": 1, "bomber": 1 }
+FLEET {"s":780,"fleet":[13,3]}
+hash t=785 225 units, 75e41fe6
+hash t=790 220 units, adf53200
+hash t=795 217 units, 759b6f9c
+hash t=800 207 units, 75ade1bd
+hash t=805 204 units, 826080fa
+hash t=810 201 units, 0960f186
+YARD t=813 team=1 holds Platform Missiles (600): the treasury 237 and the income 6 a second do not pay it within 20 seconds, so the next item may start
+YARD t=814 team=1 goes on with Platform Missiles (600): the treasury 40 pays it now or nothing else waits
+hash t=815 204 units, 129c8e11
+YARD t=816 team=1 holds Platform Missiles (600): the treasury 226 and the income 9 a second do not pay it within 20 seconds, so the next item may start
+hash t=820 226 units, 9bcc33a4
+hash t=825 221 units, 7c065707
+YARD t=826 team=1 goes on with Platform Missiles (600): the treasury 36 pays it now or nothing else waits
+hash t=830 213 units, 8941fb4f
+YARD t=832 team=1 holds Platform Missiles (600): the treasury 234 and the income 15 a second do not pay it within 20 seconds, so the next item may start
+YARD t=833 team=1 goes on with Platform Missiles (600): the treasury 37 pays it now or nothing else waits
+hash t=835 212 units, a5d219df
+hash t=840 207 units, 6750112e
+t=14:00  sim 362.8 ms/sim-s  worst tick 15.5 ms  units=207 ships=24 minions=110 drones=21 projectiles=22 fps=136
+  Halcyon tr=691 ore=18301 fac=5 tech=11 turrets=9 killed_turrets=6 K/D=2/11 avg_cr=1368 ms=100% sh=100% flying={ "fighter": 10, "logistics": 2, "lance": 3, "flak": 2 }
+  Cinder tr=55 ore=12600 fac=4 tech=7 turrets=6 killed_turrets=0 K/D=2/18 avg_cr=854 ms=94% sh=44% flying={ "fighter": 6, "bomber": 1 }
+FLEET {"s":840,"fleet":[13,3]}
+hash t=845 204 units, 682c977a
+hash t=850 203 units, 3e74738a
+FIELD_TRIP t=842.0 team=1 reason=pilots_down dur=12.0 result=destroyed hull=fighter resupplies=0
+hash t=855 225 units, 5bb6c48c
+hash t=860 224 units, 58205c0a
+YARD t=861 team=1 holds Platform Missiles (600): the treasury 226 and the income 18 a second do not pay it within 20 seconds, so the next item may start
+hash t=865 218 units, d972799b
+hash t=870 216 units, d9d90bc7
+hash t=875 214 units, be5eb005
+hash t=880 211 units, da551b6f
+hash t=885 208 units, 325714b9
+FIELD_TRIP t=836.5 team=0 reason=pilots_down dur=51.0 result=docked hull=flak resupplies=0
+hash t=890 225 units, 42fff453
+hash t=895 219 units, 33db5994
+hash t=900 214 units, cff990a6
+DET_HASH END t=900 214 units, cff990a6
