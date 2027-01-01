@@ -1,0 +1,7 @@
+cores: 4
+setup: os=Windows image=win25-vs2026-20261213.340.1 cpu="AMD EPYC 9V74 80-Core Processor                " godot=4.7.2 cache=on godot_cache=hit import_cache=hit godot_s=1 import_s=0 setup_s=10 timeout=timeout
+seed 26123117 exit 0 wall_s 834
+seed 26123118 exit 0 wall_s 1064
+seed 26123119 exit 0 wall_s 1100
+seed 26123120 exit 0 wall_s 1126
+seed 26123116 exit 0 wall_s 1153
